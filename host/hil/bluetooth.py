@@ -147,15 +147,46 @@ def _devices():
             "GetManagedObjects",
         ]
     )
-    if r.returncode != 0:
-        raise RuntimeError(f"can't enumerate BlueZ devices: {(r.stdout + r.stderr).strip()}")
     prefix = adapter_path() + "/dev_"
+    if r.returncode != 0:
+        return _devices_one_by_one(prefix, (r.stdout + r.stderr).strip())
     out = {}
     for path, ifaces in json.loads(r.stdout)["data"][0].items():
         dev = ifaces.get("org.bluez.Device1")
         if dev and path.startswith(prefix) and "/" not in path[len(prefix) :]:
             props = {k: v.get("data") for k, v in dev.items()}
             out[props.get("Address", "")] = props
+    return out
+
+
+def _devices_one_by_one(prefix, why):
+    """_devices() without GetManagedObjects: systemd 257's busctl (Debian 13 / Raspberry Pi OS trixie) can't
+    render BlueZ's reply as JSON ("Failed to create new json object: Invalid argument"; 259 can), though a single
+    object's Properties.GetAll works. So list the device objects and ask each one."""
+    r = _run(["busctl", "--list", "tree", _BLUEZ])
+    if r.returncode != 0:
+        raise RuntimeError(f"can't enumerate BlueZ devices: {why}")
+    out = {}
+    for path in (ln.strip() for ln in r.stdout.splitlines()):
+        if not path.startswith(prefix) or "/" in path[len(prefix) :]:
+            continue
+        g = _run(
+            [
+                "busctl",
+                "--json=short",
+                "call",
+                _BLUEZ,
+                path,
+                "org.freedesktop.DBus.Properties",
+                "GetAll",
+                "s",
+                "org.bluez.Device1",
+            ]
+        )
+        if g.returncode != 0:
+            continue  # removed between the listing and now
+        props = {k: v.get("data") for k, v in json.loads(g.stdout)["data"][0].items()}
+        out[props.get("Address", "")] = props
     return out
 
 
