@@ -70,7 +70,9 @@ class SerialDev:
             try:
                 # dsrdtr/rtscts off so opening a USB-CDC port doesn't block on
                 # modem lines and doesn't pulse a UART-bridge board into reset.
-                result[0] = serial.Serial(
+                # serial_for_url: a device path, or rfc2217://host:port for a
+                # board on another rig (tester/rfc2217_serve.py).
+                result[0] = serial.serial_for_url(
                     self.port, self.baud, timeout=0.2, dsrdtr=False, rtscts=False
                 )
             except (serial.SerialException, OSError) as e:  # noqa: BLE001

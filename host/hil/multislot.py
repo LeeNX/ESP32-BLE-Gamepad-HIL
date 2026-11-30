@@ -280,8 +280,8 @@ class Console:
     def __init__(self, port):
         import serial  # pyserial: only the console side needs it
 
-        self.ser = serial.Serial()
-        self.ser.port, self.ser.baudrate, self.ser.timeout = port, 115200, 0.2
+        self.ser = serial.serial_for_url(port, do_not_open=True)  # a path or rfc2217://
+        self.ser.baudrate, self.ser.timeout = 115200, 0.2
         self.ser.dtr = self.ser.rts = False
         self.ser.open()
 

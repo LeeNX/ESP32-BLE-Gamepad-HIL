@@ -73,7 +73,7 @@ if not exe:
     )
     sys.exit(0)
 
-ser = serial.Serial(args.port, 115200, timeout=0.2)
+ser = serial.serial_for_url(args.port, 115200, timeout=0.2)  # a path or rfc2217://
 
 
 def cmd(c, timeout=2.0):

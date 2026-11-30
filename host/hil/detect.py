@@ -36,7 +36,8 @@ def _reason(board, cfg, probe):
     for p in (port, flash):
         if "CHANGE-ME" in p:
             return "port not set (CHANGE-ME)"
-        if not Path(p).exists():
+        # rfc2217://host:port: a board on another rig (tester/rfc2217_serve.py), checked when it's opened
+        if "://" not in p and not Path(p).exists():
             return f"no device at {p}"
     if probe:
         chip = _CHIP.get(board, board)
