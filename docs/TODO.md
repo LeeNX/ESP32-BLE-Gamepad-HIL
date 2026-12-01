@@ -78,6 +78,16 @@ These ESP32-BLE-Gamepad features have **no firmware command and no test**:
     Parameters Request and found the kept-bond reconnect bug. But a failure
     there could be the controller. A second UB500 is the same controller as
     mimir's, so any difference would be the architecture or the kernel.
+  - Find out why the Pi drops input reports. In the first CI runs
+    (2026-12-01) reconnect was 3/3 on every board, but the Pi lost two
+    reports in a row: an esp32dev button 8 release + button 9 press
+    (8bbe98a), then an esp32c3 button 6 release + button 7 press and one
+    esp32s3 `ry` move (5c69489). mimir passed the same tests each time, so
+    the onboard controller (Bluetooth and Wi-Fi share its radio) is the
+    first suspect. `wlan0` is up again (192.168.101.17) next to `eth0`. The
+    Wi-Fi-off test in the PoC was for the reconnect bug, not this. Two A/B
+    runs: one with `wlan0` down (root, so ansible), and one on a UB500.
+    Settle this before turning on the arm64 gate.
   - linux-hid-sinput ships modules for the Raspberry Pi kernels
     (`rpt-rpi-v8`). Check that its weekly new-kernel workflow picks up new
     Pi kernels as well as Ubuntu's, or the target goes red after every Pi
