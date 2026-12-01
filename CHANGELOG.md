@@ -36,13 +36,17 @@ What a bump means:
 
 ### Fixed
 
-- **A fresh pair after a profile switch could reuse the old bond**, leaving the kernel with the previous profile's
-  HID descriptor from BlueZ's GATT cache (esp32c3 minimal after maxfeat, 2026-12-01: `test_kernel_received_intact`
-  failed on every retry, since phase 2 reuses phase 1's link). The bond removal before a fresh pair is now checked;
-  if `bluetoothctl remove` didn't take, the rig falls back to D-Bus `RemoveDevice` and fails loudly if the bond still
-  stands. A device the scan finds still bonded is dropped before pairing, as `pair` reports success on the old keys.
-  Phase 1 also compares the kernel's descriptor with the firmware's (`RMAP?`) and re-pairs from scratch once when
-  they differ.
+- **A stale HID device left behind by bluetoothd no longer stands in for the live one.** On mimir (2026-12-01) a
+  UHID device from 14:02 UTC kept the esp32c3's maxfeat descriptor as `hidraw0` through every later connection, and
+  `hidraw.find_node` took the lowest-numbered match, so the minimal profile's `test_kernel_received_intact` failed on
+  every retry (and after a fresh re-pair). `hidraw.find_node` and `evdev_utils.find_gamepad` now take the newest HID
+  device for the board (the kernel's HID sequence number only grows); `hidraw.find_nodes` lists them all, and phase 1
+  logs a warning when there's more than one (`sudo systemctl restart bluetooth` clears the stale one).
+- **Fresh pairs are checked.** The bond removal before a fresh pair (profile switch) was fire and forget: when
+  `bluetoothctl remove` didn't take, `pair` reported success on the old keys. It's now verified, with a fallback to
+  D-Bus `RemoveDevice` and a loud failure if the bond still stands, and a device the scan finds still bonded is
+  dropped before pairing. Phase 1 also compares the kernel's descriptor with the firmware's (`RMAP?`) and re-pairs
+  from scratch once when they differ.
 
 ## [0.10.0] — 2026-12-01
 

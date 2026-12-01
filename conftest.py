@@ -461,6 +461,12 @@ def bt_mac(rigcfg, connected_dut, pytestconfig):
     # database from an older bond (another profile or library build: same layout, different Report Map value), and
     # nothing later in the run can fix that -- phase 2 and its retries all reuse this link. Re-pair from scratch, once;
     # if it's still wrong, test_descriptor's test_kernel_received_intact reports it.
+    nodes = hidraw.find_nodes(mac=mac)
+    if len(nodes) > 1:
+        print(
+            f"[bt] {name}: {len(nodes)} HID devices for {mac} ({', '.join(nodes)}): bluetoothd left a stale "
+            f"one behind; using the newest, {nodes[0]}. `sudo systemctl restart bluetooth` clears it."
+        )
     stale = _stale_descriptor(mac, connected_dut)
     if stale:
         print(

@@ -1,11 +1,13 @@
 """Locate the DUT's evdev node and capture input events from it."""
 
+import os
 import select
 import time
 
 import evdev
 from evdev import ecodes
 
+from hil.hidraw import hid_seq
 from hil.names import name_matches
 
 # ABS_HAT0X..ABS_HAT3Y -- the 8 hat axis codes, kept separate from stick axes.
@@ -28,15 +30,26 @@ def _open(path):
         return None
 
 
+def _newest_first(paths):
+    """/dev/input/eventN paths, the newest HID device behind them first. bluetoothd can leave a stale UHID device
+    behind with the same name (see hil.hidraw.find_node); the live link's is the most recent one."""
+    return sorted(
+        paths,
+        key=lambda p: hid_seq(f"/sys/class/input/{os.path.basename(p)}/device/device"),
+        reverse=True,
+    )
+
+
 def find_gamepad(name_contains, timeout=25.0):
     """The DUT can expose several event nodes (gamepad, consumer control, ...).
-    Return the one that carries both keys and stick axes."""
+    Return the one that carries both keys and stick axes (of the newest HID
+    device, should there be a stale one with the same name)."""
     deadline = time.time() + timeout
     last_seen = []
     while time.time() < deadline:
         last_seen = []
         fallback = None  # a keys-only node, used only if nothing better shows up
-        for path in evdev.list_devices():
+        for path in _newest_first(evdev.list_devices()):
             dev = _open(path)
             if dev is None:
                 continue
