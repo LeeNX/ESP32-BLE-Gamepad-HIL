@@ -34,18 +34,33 @@ What a bump means:
   each job summary with the BLE host (arch, distro, kernel, BlueZ, controller); `summarize.py` and `healthsummary.py`
   take `--title`; `host/hil/junit_add.py` appends a case to a junit file.
 
+## [0.10.0] — 2026-12-01
+
+### Added
+
 - **Test the rig's boards from a second BLE host** (manual path, `docs/remote-ble-host.md`). `tester/rfc2217_serve.py`
   serves the boards' consoles over RFC2217 on 127.0.0.1, for an ssh tunnel from the other host. By default it holds the
   rig lock for its whole lifetime, so CI can't reflash the boards between a session's connections, and SIGTERM / Ctrl-C
   mark the rig idle again. `tester/remote-host-check.sh` runs on the other host: per board it clears bonds, runs the
-  suite, then fresh-pair + kept-bond reconnect rounds (or `sinput_hil.py` with `--profile sinput`). The harness opens
-  every board port with `serial.serial_for_url()`, so `--port rfc2217://localhost:4001` works everywhere a device path
-  did. A Raspberry Pi 3B+ used this to find the ESP32-BLE-Gamepad reconnect bug (lemmingDev/ESP32-BLE-Gamepad#362).
+  suite, then fresh-pair + kept-bond reconnect rounds (or `sinput_hil.py` with `--profile sinput`). The reconnect is
+  strict: one connect with the stored keys, no pairing fallback, and the link must stay up 5 s. At start-up the server
+  also makes the rig's own BlueZ forget the boards it serves (by the name each board reports), so the rig doesn't
+  reconnect to them during a remote session. The harness opens every board port with `serial.serial_for_url()`, so
+  `--port rfc2217://localhost:4001` works everywhere a device path did. A Raspberry Pi 3B+ used this to find the
+  ESP32-BLE-Gamepad reconnect bug (lemmingDev/ESP32-BLE-Gamepad#362).
+- **pytest `--device-name`**: the name a board advertises, for a board built with a `--name` / `$HIL_DEVICE_NAME`
+  override and tested with `--no-flash` (no bundle manifest to say so). `tester/remote-host-check.sh` passes what the
+  board reports with `NAME?`.
 
 ### Fixed
 
 - **BlueZ device listing on systemd 257** (Debian 13 / Raspberry Pi OS trixie). Its `busctl` can't render
-  `GetManagedObjects` as JSON, so `hil.bluetooth` failed to list devices; it now falls back to asking each device object.
+  `GetManagedObjects` as JSON, so `hil.bluetooth` failed to list devices; it now falls back to asking each device object,
+  and for a device whose properties it can't render either (nearby phones and TVs with manufacturer data), to reading
+  just Address / Alias / Connected. A device that still can't be read is an error, not "no device".
+
+- **A serial port that opens after its attempt timed out is closed, not leaked** (`hil.serialdev`). A leaked
+  `rfc2217://` session would hold the board's only client slot on the server.
 
 - **`tester/bootstrap-sinput.sh` works on x86 testers and with current driver releases.** It only took
   `sinput-modules-*_<digits.dots>_arm64.deb`, from the Pi days, so it refused Ubuntu's
@@ -1107,7 +1122,8 @@ descriptor + latency suite, and the Tailscale-based CI. Plus:
   `HIL_RIG_ENABLED=true` is set — so a fork with no tester wired gets a clean
   skipped run, not a failure on the missing Tailscale secret.
 
-[Unreleased]: https://github.com/LeeNX/ESP32-BLE-Gamepad-HIL/compare/v0.9.0...HEAD
+[Unreleased]: https://github.com/LeeNX/ESP32-BLE-Gamepad-HIL/compare/v0.10.0...HEAD
+[0.10.0]: https://github.com/LeeNX/ESP32-BLE-Gamepad-HIL/releases/tag/v0.10.0
 [0.9.0]: https://github.com/LeeNX/ESP32-BLE-Gamepad-HIL/releases/tag/v0.9.0
 [0.8.0]: https://github.com/LeeNX/ESP32-BLE-Gamepad-HIL/releases/tag/v0.8.0
 [0.7.0]: https://github.com/LeeNX/ESP32-BLE-Gamepad-HIL/releases/tag/v0.7.0
