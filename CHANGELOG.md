@@ -44,9 +44,8 @@ What a bump means:
   logs a warning when there's more than one (`sudo systemctl restart bluetooth` clears the stale one).
 - **Fresh pairs are checked.** The bond removal before a fresh pair (profile switch) was fire and forget: when
   `bluetoothctl remove` didn't take, `pair` reported success on the old keys. It's now verified, with a fallback to
-  D-Bus `RemoveDevice` and a loud failure if the bond still stands, and a device the scan finds still bonded is
-  dropped before pairing. Phase 1 also compares the kernel's descriptor with the firmware's (`RMAP?`) and re-pairs
-  from scratch once when they differ.
+  D-Bus `RemoveDevice` and a loud failure if the bond still stands. Phase 1 also compares the kernel's descriptor with
+  the firmware's (`RMAP?`) and, best effort, re-pairs from scratch once when they differ.
 
 ## [0.10.0] — 2026-12-01
 

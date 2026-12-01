@@ -457,10 +457,11 @@ def bt_mac(rigcfg, connected_dut, pytestconfig):
     # otherwise it's only ever phase 1 (here) racing it, not phase 2 too.
     find_gamepad(name, timeout=30).close()
 
-    # The kernel must hold the descriptor this firmware generates. One it doesn't means BlueZ served a cached GATT
-    # database from an older bond (another profile or library build: same layout, different Report Map value), and
-    # nothing later in the run can fix that -- phase 2 and its retries all reuse this link. Re-pair from scratch, once;
-    # if it's still wrong, test_descriptor's test_kernel_received_intact reports it.
+    # The kernel must hold the descriptor this firmware generates, and nothing later in the run can fix it if it
+    # doesn't: phase 2 and its retries all reuse this link. The one case seen (mimir 2026-12-01) was a stale UHID
+    # device bluetoothd left behind, which hidraw.find_node now steps around; a mismatch on the newest device has no
+    # known cause, so re-pair from scratch once and say so. Best effort: if the re-pair itself fails, carry on and let
+    # test_descriptor's test_kernel_received_intact (and whatever else breaks) report it.
     nodes = hidraw.find_nodes(mac=mac)
     if len(nodes) > 1:
         print(
@@ -472,16 +473,22 @@ def bt_mac(rigcfg, connected_dut, pytestconfig):
         print(
             f"[bt] {name}: the kernel holds a stale HID descriptor ({stale}); re-pairing from scratch"
         )
-        with _flock("pair.lock"):
-            with bluetooth.BtCtl() as btctl:
-                mac = bluetooth.ensure_paired(btctl, name, known_mac=None, want_fresh=True)
-                connected_dut.wait_connected()
-        find_gamepad(name, timeout=30).close()
-        stale = _stale_descriptor(mac, connected_dut)
-        print(
-            f"[bt] {name}: after the re-pair: "
-            + (f"still stale ({stale})" if stale else "descriptor OK")
-        )
+        try:
+            with _flock("pair.lock"):
+                with bluetooth.BtCtl() as btctl:
+                    mac = bluetooth.ensure_paired(btctl, name, known_mac=None, want_fresh=True)
+                    connected_dut.wait_connected()
+            find_gamepad(name, timeout=30).close()
+        except (RuntimeError, TimeoutError) as e:  # SerialError is a RuntimeError
+            print(
+                f"[bt] {name}: the re-pair failed ({e}); carrying on, the tests will report the state"
+            )
+        else:
+            stale = _stale_descriptor(mac, connected_dut)
+            print(
+                f"[bt] {name}: after the re-pair: "
+                + (f"still stale ({stale})" if stale else "descriptor OK")
+            )
 
     _merge_state(name, {"mac": mac, "profile": rigcfg["profile"]})
     print(f"[bt] {name} -> {mac}")

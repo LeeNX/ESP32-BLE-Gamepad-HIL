@@ -311,9 +311,9 @@ def forget(btctl, mac, timeout=5.0):
     """Drop `mac`'s bond for a fresh pair, and make sure it's really gone.
 
     `btctl.remove` only types `remove` into bluetoothctl, which doesn't say whether BlueZ did it. A bond left
-    behind turns the "fresh" pair into a reconnect on the old keys, with BlueZ's cached GATT data -- after a profile
-    switch, the old HID descriptor (test_descriptor's test_kernel_received_intact, esp32c3 2026-12-01). So check,
-    then try RemoveDevice over D-Bus, which reports BlueZ's reason; raise if the bond still stands."""
+    behind turns the "fresh" pair (a profile switch) into a reconnect on the old keys: `pair` reports
+    AlreadyExists, which counts as success. So check, then try RemoveDevice over D-Bus, which reports BlueZ's
+    reason; raise if the bond still stands."""
     btctl.remove(mac)
     if not is_bonded(mac):
         return
@@ -323,8 +323,7 @@ def forget(btctl, mac, timeout=5.0):
     while is_bonded(mac):
         if time.time() > deadline:
             raise RuntimeError(
-                f"{mac} is still bonded after RemoveDevice -- a fresh pair would reuse the old bond and "
-                "BlueZ's cached GATT data (the HID descriptor included)"
+                f"{mac} is still bonded after RemoveDevice -- a fresh pair would just reuse the old bond"
             )
         time.sleep(0.5)
 
@@ -643,14 +642,6 @@ def ensure_paired(btctl, name_contains, known_mac=None, want_fresh=False):
                 f"no BLE device named ~{name_contains!r} found to pair "
                 "(is the board powered and advertising? check `bluetoothctl scan on`)"
             )
-
-    # Past this point a pair must be a *fresh* one. Pairing a device that's still bonded "succeeds" at once on the
-    # old keys, and BlueZ then serves its cached GATT database -- the old profile's HID descriptor included (the
-    # database hash covers the layout, not the Report Map's value). Drop any bond the scan found, then let
-    # discovery bring the (now unbonded) device back before pairing it.
-    if is_bonded(mac):
-        forget(btctl, mac)
-        mac = btctl.scan_find(name_contains) or mac
 
     # A connection already in flight makes `pair` fail with
     # org.bluez.Error.InProgress -- settle the link down first.
