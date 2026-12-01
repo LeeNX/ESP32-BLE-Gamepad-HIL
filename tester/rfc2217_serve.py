@@ -1,17 +1,25 @@
 #!/usr/bin/env python3
-"""Serve rig boards' command consoles over RFC2217, for a second BLE host (EXPERIMENTAL, arm64 Pi PoC).
+"""Serve rig boards' command consoles over RFC2217, so a second BLE host can test them (a manual path).
 
-The boards stay on this rig, which keeps flashing them. Another host -- the BLE central under test -- talks to a
+The boards stay on this rig, which flashes them. Another host -- the BLE central under test -- talks to a
 board's hil_runner console with `port = "rfc2217://localhost:<tcp port>"` through a forward-only ssh tunnel
-(docs/TODO.md, "Second BLE host"). Run from ~/ESP32-BLE-Gamepad-HIL as the test user, with PYTHONPATH=host:
+(docs/remote-ble-host.md). Run from ~/ESP32-BLE-Gamepad-HIL as the test user, with PYTHONPATH=host:
 
   rfc2217_serve.py esp32dev=4001 [esp32c3=4002 ...]     # board name (hil_config port) or a device path
   rfc2217_serve.py --bind 127.0.0.1 /dev/ttyUSB0=4001
 
 Listens on 127.0.0.1 only by default: the tunnel is the access control. A board's serial port is opened only
-while a client is connected (one client per board), and the rig lock is held for as long as any client is: a CI
-run here waits for the remote session, and a remote client is turned away while this rig is busy. Opening the
-port resets a board on an auto-reset bridge, just as a local open does.
+while a client is connected (one client per board); opening it resets a board on an auto-reset bridge, just as
+a local open does.
+
+The rig lock (tester/rig-lock.sh's flock), --lock:
+  server  (default) taken at start-up and held until the server exits; refuses to start while the rig is busy.
+          A remote session is many short connections (one per pytest run or script), and CI must not slip in
+          between them and reflash the boards mid-session. CI waits for the lock (about 45 minutes), so stop
+          the server when the session is done.
+  client  held only while at least one client is connected; another run can take the rig between connections.
+  none    no lock: a dev box, not the rig.
+SIGTERM / Ctrl-C release the lock and mark the rig idle.
 """
 
 import argparse
@@ -19,6 +27,7 @@ import fcntl
 import logging
 import os
 import pathlib
+import signal
 import socket
 import sys
 import threading
@@ -36,7 +45,7 @@ log = logging.getLogger("rfc2217")
 
 class RigLock:
     """The rig's flock (tester/rig-lock.sh's file), shared by every session in this process: held while any
-    client is connected, released when the last one leaves."""
+    user holds it -- each connected client, plus the server itself with --lock server."""
 
     def __init__(self, enabled):
         self.enabled, self.users, self.fd = enabled, 0, None
@@ -61,10 +70,20 @@ class RigLock:
     def release(self):
         with self.mu:
             self.users -= 1
-            if self.users == 0 and self.fd is not None:
-                riglock.write("idle", 0)
-                os.close(self.fd)  # drops the flock
-                self.fd = None
+            if self.users == 0:
+                self._drop()
+
+    def close(self):
+        """Server exit: drop the lock whoever still holds it."""
+        with self.mu:
+            self.users = 0
+            self._drop()
+
+    def _drop(self):
+        if self.fd is not None:
+            riglock.write("idle", 0)
+            os.close(self.fd)  # drops the flock
+            self.fd = None
 
 
 class Session:
@@ -86,7 +105,8 @@ class Session:
                 data = self.ser.read(self.ser.in_waiting or 1)
                 if data:
                     self.write(b"".join(self.pm.escape(data)))
-            except (OSError, serial.SerialException) as e:
+            # TypeError: pyserial's read() on a port run() just closed (fd None)
+            except (OSError, TypeError, serial.SerialException) as e:
                 if self.alive:  # not just run() closing the port under us
                     log.warning("%s: serial read: %s", self.name, e)
                     try:  # the port went away: end the session, or run() waits on the client forever
@@ -156,7 +176,10 @@ def main(argv):
     ap.add_argument("maps", nargs="+", metavar="BOARD|DEVICE=PORT")
     ap.add_argument("--bind", default="127.0.0.1")
     ap.add_argument(
-        "--no-lock", action="store_true", help="don't take the rig lock (a dev box, not the rig)"
+        "--lock",
+        choices=("server", "client", "none"),
+        default="server",
+        help="hold the rig lock for the server's lifetime (default), only while clients are connected, or not",
     )
     ap.add_argument("-v", "--verbose", action="store_true", help="log RFC2217 negotiation")
     a = ap.parse_args(argv)
@@ -166,8 +189,8 @@ def main(argv):
         stream=sys.stderr,
     )
     boards = load_config().get("board", {})
-    rig = RigLock(not a.no_lock)
-    threads = []
+    rig = RigLock(a.lock != "none")
+    devices = []
     for m in a.maps:
         src, _, tcp = m.rpartition("=")
         if not src or not tcp.isdigit():
@@ -175,15 +198,29 @@ def main(argv):
         device = src if "/" in src else boards.get(src, {}).get("port", "")
         if not device or "CHANGE-ME" in device or not pathlib.Path(device).exists():
             ap.error(f"{src}: no serial device ({device or 'not in hil_config'})")
-        t = threading.Thread(target=serve, args=(src, device, a.bind, int(tcp), rig), daemon=True)
-        t.start()
-        threads.append(t)
+        devices.append((src, device, int(tcp)))
+
+    if a.lock == "server":
+        names = " ".join(f"{n}={t}" for n, _, t in devices)
+        if not rig.acquire(f"rfc2217 server {names} (remote BLE host session)"):
+            print("rfc2217_serve: the rig is busy -- see tester/rig-status.sh", file=sys.stderr)
+            return 75  # EX_TEMPFAIL, as CI's lock wait uses
+    # SIGTERM (kill, systemd stop) runs the finally below, like Ctrl-C
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
+
     try:
+        threads = []
+        for name, device, tcp in devices:
+            t = threading.Thread(target=serve, args=(name, device, a.bind, tcp, rig), daemon=True)
+            t.start()
+            threads.append(t)
         while all(t.is_alive() for t in threads):
             time.sleep(1)
+        return 1  # a listener died (bind failed?)
     except KeyboardInterrupt:
         return 0
-    return 1  # a listener died (bind failed?)
+    finally:
+        rig.close()
 
 
 if __name__ == "__main__":
