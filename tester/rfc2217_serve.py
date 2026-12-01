@@ -221,17 +221,17 @@ def main(argv):
             ap.error(f"{src}: no serial device ({device or 'not in hil_config'})")
         devices.append((src, device, int(tcp)))
 
-    if a.lock == "server":
-        names = " ".join(f"{n}={t}" for n, _, t in devices)
-        if not rig.acquire(f"rfc2217 server {names} (remote BLE host session)"):
-            print("rfc2217_serve: the rig is busy -- see tester/rig-status.sh", file=sys.stderr)
-            return 75  # EX_TEMPFAIL, as CI's lock wait uses
-        # board names only: a DEVICE=PORT map has no known advertised name
-        forget_rig_bonds([n for n, _, _ in devices if "/" not in n])
-    # SIGTERM (kill, systemd stop) runs the finally below, like Ctrl-C
+    # SIGTERM (kill, systemd stop) runs the finally below, like Ctrl-C. Installed before the lock is taken, so a
+    # SIGTERM during start-up (the unbond can take seconds) still marks the rig idle.
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
-
     try:
+        if a.lock == "server":
+            names = " ".join(f"{n}={t}" for n, _, t in devices)
+            if not rig.acquire(f"rfc2217 server {names} (remote BLE host session)"):
+                print("rfc2217_serve: the rig is busy -- see tester/rig-status.sh", file=sys.stderr)
+                return 75  # EX_TEMPFAIL, as CI's lock wait uses
+            # board names only: a DEVICE=PORT map has no known advertised name
+            forget_rig_bonds([n for n, _, _ in devices if "/" not in n])
         threads = []
         for name, device, tcp in devices:
             t = threading.Thread(target=serve, args=(name, device, a.bind, tcp, rig), daemon=True)

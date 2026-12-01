@@ -42,8 +42,11 @@ starting encryption
   leaves them bonded and trusted, and the rig then keeps reconnecting to them
   and takes boards away from the remote host.
 - **The tunnel** is the access control: nothing listens on the LAN. The
-  remote host's key on the rig is forward-only (below), so it gets the board
-  ports and nothing else: no shell, no flashing.
+  remote host's key on the rig is forward-only (below): no shell, and no
+  other ports. It is still full access to the board connections it forwards.
+  They carry DTR/RTS, so esptool over `rfc2217://` can put a board with an
+  auto-reset bridge into its bootloader and flash it. Treat the tunnel key
+  like access to the boards themselves.
 - **The harness** opens ports with `serial.serial_for_url()`, so anything that
   takes a board's port (`--port`, `tester/slot.py`, `tester/sinput_hil.py`,
   `tester/bp32_hil.py`, `tester/sdl3_compare.py`) accepts

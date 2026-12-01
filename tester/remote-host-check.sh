@@ -13,7 +13,8 @@
 #   --rounds N   fresh-pair + kept-bond-reconnect rounds per board (default 3; 0 skips them)
 #
 # Per board: clear the board's bonds and forget it here, run the functional suite (pytest --no-flash), then
-# N rounds of a fresh pair (pytest -k connection --repair) followed by a reconnect with the kept bond. The
+# N rounds of a fresh pair (pytest -k connection --repair) followed by a strict reconnect with the kept bond
+# (one connect, no pairing fallback, link must stay up). A round counts only if both pass. The
 # reconnect is what found the conn-param/encryption collision on a Raspberry Pi (ESP32-BLE-Gamepad #362).
 # Prints one verdict line per board; exits 1 if anything failed.
 set -u
@@ -61,23 +62,50 @@ if "OK" not in ask("CLEARBONDS"):
 PY
 }
 
-# Reconnect with the bond the last pairing left; prints "reconnect OK in Ns" or "reconnect FAIL ...".
+# True (0) while this host still knows a device by the board's name (bonded or just cached).
+known_here() {
+  "$PY" -W ignore -c 'import sys; from hil import bluetooth as bt
+sys.exit(0 if any(bt.name_matches(n, sys.argv[1]) for n in bt.known_devices().values()) else 1)' "HILpad $1"
+}
+
+# Reconnect with the bond the last pairing left, strictly: drop the link, then ONE connect with the stored
+# keys -- no pairing, no retry (ensure_paired would fall back to both) -- and the link must still be up 5 s
+# after GATT resolves (a failed encryption drops it within seconds). Prints "reconnect OK in Ns" or
+# "reconnect FAIL ...".
 reconnect() {
   timeout 150 "$PY" -W ignore - "HILpad $1" <<'PY'
 import sys, time
 from hil import bluetooth as bt
 name = sys.argv[1]
 mac = next((m for m, n in bt.known_devices().items() if bt.name_matches(n, name)), None)
-if mac is None:
-    sys.exit("reconnect FAIL: no bonded device left by the pairing")
+if mac is None or not bt.is_bonded(mac):
+    sys.exit("reconnect FAIL: no bond left by the pairing")
 with bt.BtCtl() as c:
+    c.send(f"untrust {mac}")  # BlueZ must not reconnect it by itself: this test does
+    c.send(f"disconnect {mac}")
+    for _ in range(10):
+        if not bt.is_connected(mac):
+            break
+        time.sleep(1)
+    time.sleep(3)
     t = time.monotonic()
-    try:
-        bt.ensure_paired(c, name, known_mac=mac)
-        print(f"reconnect OK in {time.monotonic() - t:.1f}s")
-    except RuntimeError as e:
-        print(f"reconnect FAIL after {time.monotonic() - t:.1f}s: {str(e)[:70]}")
-    c.send(f"untrust {mac}")
+    c.connect(mac)
+    why = None
+    if not bt.is_connected(mac):
+        why = "connect failed"
+    elif not bt.wait_services_resolved(mac):
+        why = "GATT services never resolved"
+    else:
+        took = time.monotonic() - t
+        time.sleep(5)
+        if not bt.is_connected(mac):
+            why = "link dropped within 5 s of connecting"
+        elif not bt.is_bonded(mac):
+            why = "bond gone after the reconnect"
+    if why:
+        print(f"reconnect FAIL after {time.monotonic() - t:.1f}s: {why}")
+    else:
+        print(f"reconnect OK in {took:.1f}s")
     c.send(f"disconnect {mac}")
     time.sleep(2)
 PY
@@ -116,7 +144,17 @@ for m in "${maps[@]}"; do
   forget "$board"
   ok=0
   for r in $(seq 1 "$rounds"); do
-    pytest_q 300 --repair -k connection | tail -1 | sed "s/^/   pair $r: /"
+    # A round counts only if the old bond is really gone, the fresh pair passes, and the strict reconnect works.
+    if known_here "$board"; then
+      echo "   round $r: FAIL, $board still known on this host after forgetting it"
+      forget "$board"; continue
+    fi
+    pair_out=$(pytest_q 300 --repair -k connection); pair_rc=$?
+    echo "   pair $r: $(tail -1 <<<"$pair_out")"
+    if [ $pair_rc -ne 0 ]; then
+      echo "   round $r: FAIL, fresh pair rc=$pair_rc"
+      forget "$board"; continue
+    fi
     res=$(reconnect "$board" 2>&1 | tail -1)
     echo "   $res"
     [[ $res == "reconnect OK"* ]] && ok=$((ok + 1))

@@ -166,7 +166,7 @@ def _devices_one_by_one(prefix, why):
     r = _run(["busctl", "--list", "tree", _BLUEZ])
     if r.returncode != 0:
         raise RuntimeError(f"can't enumerate BlueZ devices: {why}")
-    out = {}
+    out, failed = {}, []
     for path in (ln.strip() for ln in r.stdout.splitlines()):
         if not path.startswith(prefix) or "/" in path[len(prefix) :]:
             continue
@@ -183,10 +183,24 @@ def _devices_one_by_one(prefix, why):
                 "org.bluez.Device1",
             ]
         )
-        if g.returncode != 0:
-            continue  # removed between the listing and now
-        props = {k: v.get("data") for k, v in json.loads(g.stdout)["data"][0].items()}
+        try:
+            if g.returncode != 0:
+                raise ValueError((g.stdout + g.stderr).strip())
+            props = {k: v.get("data") for k, v in json.loads(g.stdout)["data"][0].items()}
+        except (ValueError, KeyError, IndexError, AttributeError) as e:
+            failed.append((path, str(e)[:120]))
+            continue
         out[props.get("Address", "")] = props
+    if failed:
+        # Only a device removed since the listing may be skipped: an empty or partial answer must mean "not
+        # there", never "couldn't ask" (remove_matching relies on it to clear bonds).
+        now = _run(["busctl", "--list", "tree", _BLUEZ])
+        still = {ln.strip() for ln in now.stdout.splitlines()} if now.returncode == 0 else None
+        lost = [(p, e) for p, e in failed if still is None or p in still]
+        if lost:
+            raise RuntimeError(
+                f"can't read BlueZ device {lost[0][0]}: {lost[0][1]} ({len(lost)} unreadable; {why})"
+            )
     return out
 
 

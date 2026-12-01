@@ -64,7 +64,10 @@ class SerialDev:
         and a half-open one can make serial.Serial() *block* rather than raise --
         so each attempt runs in a thread with a hard timeout."""
         last = ["never returned"]
-        result = [None]
+        # The first attempt to open wins; any other that opens later (after its join timed out) closes its port.
+        # A leaked rfc2217:// session would keep tester/rfc2217_serve.py's one client slot for that board.
+        mu = threading.Lock()
+        won = {"port": None, "open": True}
 
         def attempt():
             try:
@@ -72,19 +75,34 @@ class SerialDev:
                 # modem lines and doesn't pulse a UART-bridge board into reset.
                 # serial_for_url: a device path, or rfc2217://host:port for a
                 # board on another rig (tester/rfc2217_serve.py).
-                result[0] = serial.serial_for_url(
+                s = serial.serial_for_url(
                     self.port, self.baud, timeout=0.2, dsrdtr=False, rtscts=False
                 )
             except (serial.SerialException, OSError) as e:  # noqa: BLE001
                 last[0] = repr(e)
+                return
+            with mu:
+                if won["open"] and won["port"] is None:
+                    won["port"] = s
+                    return
+            try:
+                s.close()
+            except (serial.SerialException, OSError):
+                pass
 
         for _ in range(20):
             t = threading.Thread(target=attempt, daemon=True)
             t.start()
             t.join(timeout=4.0)
-            if result[0] is not None:
-                return result[0]
+            with mu:
+                if won["port"] is not None:
+                    won["open"] = False
+                    return won["port"]
             time.sleep(1.0)
+        with mu:
+            won["open"] = False
+            if won["port"] is not None:  # opened in the last moment: use it after all
+                return won["port"]
         raise SerialError(f"could not open {self.port}: {last[0]}")
 
     def _reopen(self):
