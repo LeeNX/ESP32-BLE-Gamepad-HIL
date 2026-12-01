@@ -118,6 +118,54 @@ These ESP32-BLE-Gamepad features have **no firmware command and no test**:
   moving a desktop test into `host/tests/` behind a transport fixture over
   keeping a parallel copy, and fold the desktop-only `local` profile into a
   shared one if its only reason to exist is history.
+- [ ] **Android as a host (manual-pair lane, like desktop).** Android is a
+  big gamepad platform with its own Bluetooth stack, and nothing tests it
+  today. It has the same problem as desktop: the first pairing needs a
+  human. Stock Android has no command-line "pair", just as macOS
+  `blueutil` can't do a first BLE pair (`desktop/pair-assist.py`). So
+  share the approach: pair once by hand, then automate everything after
+  it. Plan:
+  - **Phone:** a spare Android 12+ phone or tablet on USB to mimir, with
+    USB debugging authorised for the bot user's adb key (one tap on the
+    phone the first time) and kept awake with `svc power stayon usb`.
+    Android supports BLE HID gamepads natively, so no app is needed for
+    input.
+  - **Input checks, no root:** `adb shell getevent -lt` streams input
+    events (the Android counterpart of the evdev tests: send a button or
+    axis on the HIL console, expect the event). `dumpsys input` shows how
+    Android classified and mapped the device (keycodes, axes, the
+    GAS/BRAKE trigger mapping). `dumpsys bluetooth_manager` shows bond and
+    connection state.
+  - **Pairing, three steps up:** (1) PoC: pair by hand once, automate
+    input checks, disconnect and kept-bond reconnect; (2) drive the
+    Settings pairing screens with `uiautomator dump` + `input tap`
+    (fragile across Android versions and skins); (3) a small test APK,
+    installed by adb, that pairs with `createBond()`. Only (3) can be
+    CI-grade, and only half of it is easy:
+    - *Pairing* is public API. On Android 12+ it needs only the runtime
+      `BLUETOOTH_CONNECT` permission, which `pm grant` can give an
+      adb-installed APK. The system may still show a pairing-consent
+      dialog for a Just Works pair, so expect one `uiautomator` tap.
+    - *Unpairing* is not public. `BluetoothDevice.removeBond()` is hidden
+      and needs `BLUETOOTH_PRIVILEGED`, a signature/privileged permission
+      that `pm grant` can't give. The public
+      `CompanionDeviceManager.removeBond()` needs API 36 and an
+      associated device. So unbonding means one of: a phone on Android 16+
+      with the board associated through the companion-device flow; a
+      rooted, `userdebug` or system-signed build; or tapping Settings
+      "Forget" through `uiautomator`. Try these on a real device before
+      counting (3) as the CI plan.
+  - **Rig:** a phone lane like the Bluepad32 one, under the rig lock.
+  - **Why now:** many phone controllers support the LL Connection
+    Parameters Request procedure, like the Pi's Broadcom that hit the
+    kept-bond reconnect bug (fixed in the library by asking for connection
+    parameters after encryption, LeeNX/ESP32-BLE-Gamepad#4; upstream
+    issue lemmingDev/ESP32-BLE-Gamepad#362). A phone would show whether
+    Android hits it too, and the library documents SInput/XInput as
+    unsupported on Android, which only a real device can check.
+  - If desktop's manual-pair flow gets reworked first (item above), shape
+    it so the Android lane can reuse it: "pair by hand once, then a
+    bonded-only test run" is the same flow on both.
 - [ ] **Hardware qualification runner (side project).** Telling the bad
   CP2102 DevKit apart took ad-hoc scripts on 2026-11-18: a serial-only
   flood, `BURST` with no BLE connection, `BURST` while connected (with the
