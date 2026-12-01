@@ -260,7 +260,7 @@ def main(argv):
     ap.add_argument(
         "--unbond",
         action="store_true",
-        help="unbond the served boards from this rig's BlueZ at start-up (always done with --lock server)",
+        help="unbond the served boards from this rig's BlueZ at start-up (always done with --lock server; not with --lock client)",
     )
     ap.add_argument("-v", "--verbose", action="store_true", help="log RFC2217 negotiation")
     a = ap.parse_args(argv)
@@ -269,6 +269,12 @@ def main(argv):
         format="%(asctime)s %(name)s %(message)s",
         stream=sys.stderr,
     )
+    if a.unbond and a.lock == "client":
+        # The unbond talks to the boards (NAME?) and to this rig's BlueZ at start-up, before any client connects --
+        # so before --lock client would take the lock: it could unbond a running session's boards.
+        ap.error(
+            "--unbond needs the lock held at start-up: --lock server, or --lock none when the caller holds it"
+        )
     cfg = load_config()
     boards, rig_cfg = cfg.get("board", {}), cfg.get("rig", {})
     rig = RigLock(a.lock != "none")

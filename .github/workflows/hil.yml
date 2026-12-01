@@ -165,6 +165,19 @@ jobs:
           has() { [[ " $TARGETS " == *" $1 "* ]] && echo true || echo false; }
           x64=$(has x64) bp32=$(has bp32) arm64=$(has arm64)
           [ "$HIL_MATRIX" = none ] && bp32=false
+          # The observer matrix needs an observer and a DUT, and the quick matrix rotates esp32dev in as the observer.
+          if [ "$bp32" = true ]; then
+            # shellcheck disable=SC2086  # count the board list's words
+            set -- $BOARDS
+            if [ $# -lt 2 ]; then
+              echo "::error::bp32 needs at least two boards (an observer and a DUT), got '$BOARDS'; drop bp32 from targets"
+              exit 1
+            fi
+            if [ "$HIL_MATRIX" = quick ] && [[ " $BOARDS " != *" esp32dev "* ]]; then
+              echo "::error::the quick observer matrix uses esp32dev as the observer: add esp32dev to boards, or matrix: full"
+              exit 1
+            fi
+          fi
           # Every selected target's profiles, so none is left without bundles: x64's, the bp32 matrix's (quick:
           # sinput, under matrix/, which the suite skips; full: minimal maxfeat sinput) and arm64's.
           want=""
@@ -283,6 +296,10 @@ jobs:
     name: x64 (rig as BLE host)
     needs: [plan, build]
     if: needs.plan.outputs.x64 == 'true'
+    # Each rig job: up to 45 min waiting for the rig lock (rig-session) plus its own worst normal run (x64: the weekly
+    # --bench sweep, ~1.5 h), with room to spare -- a cap on a hung session (a held lock, an ssh that never returns),
+    # not a budget. GitHub's default is 6 h.
+    timeout-minutes: 240
     runs-on: ubuntu-latest
     steps:
       - name: Checkout harness            # the rig-session action, the summary scripts, test-reporter source links
@@ -302,9 +319,19 @@ jobs:
           tester-user: ${{ secrets.HIL_TESTER_USER }}
           tester-ssh-key: ${{ secrets.HIL_TESTER_SSH_KEY }}
           what: "x64: flash+test ${{ env.HIL_MODE }} ${{ env.TEST_FILTER }}"
-          env: HIL_MODE TEST_FILTER
+          env: HIL_MODE TEST_FILTER PROFILES
           body: |
             export HIL_TEST_FILTER="$TEST_FILTER"
+            # test-all.sh tests every bundle it finds, and the shared build also holds the other targets' profiles
+            # (arm64's may differ from x64's): give it a dir of links to x64's own profiles only.
+            x64dir="$HOME/hil-bundles.x64"
+            { rm -rf "$x64dir" && mkdir "$x64dir"; } || { echo "::error::tester: can't make $x64dir"; exit 1; }
+            for b in "$HOME"/hil-bundles/*/; do
+              b=${b%/}
+              p=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("profile",""))' "$b/manifest.json" 2>/dev/null)
+              [[ " $PROFILES " == *" $p "* ]] && ln -s "$b" "$x64dir/"
+            done
+            export HIL_BUNDLE_DIR="$x64dir"
             # --by-board landed in rig v0.2.0; if RIG_SHA predates it, fall back to the sequential functional run
             # rather than feeding pytest a bad arg.
             mode="$HIL_MODE"
@@ -368,15 +395,16 @@ jobs:
           reporter: java-junit
 
   # bp32: the observer matrix. After x64 whatever its verdict (the targets are independent); never after a failed
-  # build. Gated by the tester step's exit code (no junit).
+  # build, nor once the run is cancelled (`!cancelled()`, not `always()`). Gated by the tester step's exit code (no junit).
   bp32:
     name: bp32 (observer matrix)
     needs: [plan, build, observers, x64]
     if: >-
-      always()
+      !cancelled()
       && needs.plan.outputs.bp32 == 'true'
       && needs.build.result == 'success'
       && needs.observers.result == 'success'
+    timeout-minutes: 150  # lock wait + the weekly full matrix (see x64)
     runs-on: ubuntu-latest
     steps:
       - name: Checkout harness
@@ -422,17 +450,18 @@ jobs:
           name: hil-results-bp32
           path: results/
 
-  # arm64: the remote Pi as the BLE central. Last, whatever x64 and bp32 concluded.
+  # arm64: the remote Pi as the BLE central. Last, whatever x64 and bp32 concluded (unless the run is cancelled).
   arm64:
     name: arm64 (remote Pi as BLE host)
     needs: [plan, build, x64, bp32]
     if: >-
-      always()
+      !cancelled()
       && needs.plan.outputs.arm64 == 'true'
       && needs.build.result == 'success'
     # Report-only until the lane has proven stable: its check still goes red, the workflow doesn't. Set the repo
     # variable HIL_ARM64_GATE=true to make it gate like x64.
     continue-on-error: ${{ vars.HIL_ARM64_GATE != 'true' }}
+    timeout-minutes: 120  # lock wait + the weekly three profiles, ~35 min (see x64)
     runs-on: ubuntu-latest
     env:
       HIL_ARM64_HOST: ${{ vars.HIL_ARM64_HOST || 'hil-arm64' }}

@@ -109,15 +109,24 @@ sys.exit(0 if b"OK" in s.read(2000) else 1)
 PY
   done
 }
-# EXIT replaces rig_lock_acquire's own trap, so stop its health sampler here too: left running, it held the CI
-# session's lock fd and ssh output open after this script ended (the rig stayed locked, the job never finished).
-trap 'stop_server; _rl_health_stop' EXIT
+# EXIT replaces rig_lock_acquire's own trap, so do its work here too: stop the health sampler (left running, it held
+# the CI session's lock fd and ssh output open after this script ended -- the rig stayed locked, the job never
+# finished) and, when this script took the lock itself (run by hand), mark the rig idle with the exit status. Under
+# CI the enclosing session holds the lock and writes the idle status.
+# shellcheck disable=SC2329  # run by the EXIT trap
+on_exit() {
+  local rc=$?
+  stop_server
+  if [[ ${HIL_RIG_LOCK_HELD:-} == "$$" ]]; then _rl_on_exit "$rc"; else _rl_health_stop; fi
+}
+trap on_exit EXIT
 trap 'stop_server; exit 143' INT TERM
 
 # The remote side of one session: assignment lines first (printf %q), then a literal body.
 remote() {  # <profile> <first: 1|0>
   {
-    printf 'RIG_SHA=%q RDIR=%q PROFILE=%q FIRST=%q ROUNDS=%q\n' "${RIG_SHA:-}" "$RDIR" "$1" "$2" "$ROUNDS"
+    printf 'RIG_SHA=%q SESSION=%q RDIR=%q PROFILE=%q FIRST=%q ROUNDS=%q\n' \
+      "${RIG_SHA:-}" "$SESSION" "$RDIR" "$1" "$2" "$ROUNDS"
     printf 'MAPS=(%s)\n' "$(printf '%q ' "${maps[@]}")"
     cat <<'REMOTE'
 set -u
@@ -131,7 +140,9 @@ if [ "$FIRST" = 1 ]; then
       || { echo "::error::remote host: commit $RIG_SHA not reachable from its origin"; exit 3; }
     git clean --quiet -ffdx -e /hil_config.local.toml -e /.venv -e /.venvs
   fi
-  rm -rf results && mkdir results
+  rm -rf results && mkdir results || { echo "::error::remote host: can't reset results/"; exit 3; }
+  # This run's mark: the rig copies the results back only when it's there, never an earlier run's.
+  printf '%s\n' "$SESSION" > results/.ci-session
   PYTHONPATH=host python3 -m hil.sysinfo > results/host-env.json 2>/dev/null || true
   PYTHONPATH=host python3 -m hil.sysinfo --dynamic-only > results/rig-health-start.json 2>/dev/null || true
 fi
@@ -144,8 +155,10 @@ REMOTE
   } | "${SSH[@]}" -o ExitOnForwardFailure=yes "${fwd[@]}" "$HOST" bash -s
 }
 
+# Names this run's results on the remote host (CI: the rig session's id).
+SESSION=${RIG_SESSION:-manual-$(date +%Y%m%d-%H%M%S)-$$}
 echo "ci-arm64: remote host $HOST, boards ${wired[*]}, profiles ${PROFILES[*]}, rounds $ROUNDS"
-failed=0 infra=0 first=1
+failed=0 infra=0 first=1 ran=0
 declare -A WIPED=()
 for prof in "${PROFILES[@]}"; do
   echo; echo "==== arm64 $prof"
@@ -186,20 +199,37 @@ for prof in "${PROFILES[@]}"; do
 
   rrc=0
   remote "$prof" "$first" || rrc=$?
-  first=0
+  first=0 ran=1
   stop_server
   case $rrc in
     0) ;;
     1) failed=1 ;;
-    *) echo "::error::ci-arm64: remote session for $prof ended with rc=$rrc (not a test verdict)"; infra=1 ;;
+    # Not a verdict (the remote host's lock, its checkout, ssh): stop the sweep -- the next profile would start
+    # from whatever state this one left (a first session that never reset the checkout or results/).
+    *) echo "::error::ci-arm64: remote session for $prof ended with rc=$rrc (not a test verdict)"; infra=1; break ;;
   esac
 done
 
-# Pull the remote host's results, whatever happened (a partial run still has its junit).
-if ! "${SSH[@]}" "$HOST" "tar -C \"\$HOME/$RDIR/results\" -cf - ." | tar -xf - -C "$OUT"; then
-  echo "::warning::ci-arm64: couldn't copy the remote host's results"
+# Pull the remote host's results when a session ran, whatever it concluded (a partial run still has its junit) --
+# and only if they're this run's (results/.ci-session), never an earlier run's left there.
+if ((ran)); then
+  got=0
+  for _ in 1 2 3; do
+    # shellcheck disable=SC2016  # $HOME expands on the remote host
+    if "${SSH[@]}" "$HOST" 'cd "$HOME/'"$RDIR"'/results" && [ "$(cat .ci-session 2>/dev/null)" = '"$(printf %q "$SESSION")"' ] && tar -cf - .' \
+      | tar -xf - -C "$OUT"; then
+      got=1; break
+    fi
+    sleep 5
+  done
+  if ((!got)); then
+    echo "::error::ci-arm64: couldn't copy this run's results from the remote host (3 tries)"
+    infra=1
+  fi
+  rm -f "$OUT/.ci-session"
+  # A session ran, so the remote host bonded the boards: clear them for the next run's pairing.
+  clear_bonds
 fi
-clear_bonds
 echo; cat "$OUT/remote-verdicts.md" 2>/dev/null
 ((infra)) && exit 3
 exit $failed

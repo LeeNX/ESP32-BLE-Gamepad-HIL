@@ -60,6 +60,8 @@ runs:
       shell: bash
       env:
         RIG_SHA: ${{ github.sha }}
+        # One id per job attempt: names this session's results snapshot on the tester (and the remote host's run).
+        RIG_SESSION: ${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}
         RIG_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         HIL_RUN_WHAT: ${{ inputs.what }}
         SESSION_ENV: ${{ inputs.env }}
@@ -91,7 +93,8 @@ runs:
         # stdin from /dev/null so nothing in it can read the rest of this script.
         rc=0
         {
-          printf 'RIG_SHA=%q RIG_RUN_URL=%q HIL_RUN_WHAT=%q\n' "$RIG_SHA" "$RIG_RUN_URL" "$HIL_RUN_WHAT"
+          printf 'RIG_SHA=%q RIG_SESSION=%q RIG_RUN_URL=%q HIL_RUN_WHAT=%q\n' \
+            "$RIG_SHA" "$RIG_SESSION" "$RIG_RUN_URL" "$HIL_RUN_WHAT"
           for v in $SESSION_ENV; do printf '%s=%q\n' "$v" "${!v-}"; done
           cat <<'PRE'
         # No `bash -e` (the body's failures must reach the end of this script), so every setup step checks itself.
@@ -109,10 +112,14 @@ runs:
         git fetch --quiet --prune origin || echo "::warning::tester: git fetch failed, trying the commit as is"
         git reset --quiet --hard "$RIG_SHA" \
           || { echo "::error::tester: rig commit $RIG_SHA not reachable from origin"; exit 1; }
-        git clean --quiet -ffdx -e /hil_config.local.toml -e /.venv -e /.venvs
-        rm -rf results && mkdir results || { echo "::error::tester: can't reset results/"; exit 1; }
-        [ -d "$HOME/hil-bundles.ci" ] && { rm -rf "$HOME/hil-bundles"; mv "$HOME/hil-bundles.ci" "$HOME/hil-bundles"; }
-        export HIL_RIG_LOCK_HELD=$$ HIL_RUN_PID=$$ HIL_RUN_WHO=CI HIL_RUN_URL="$RIG_RUN_URL" HIL_RUN_WHAT
+        git clean --quiet -ffdx -e /hil_config.local.toml -e /.venv -e /.venvs \
+          || { echo "::error::tester: git clean failed -- the checkout may hold another revision's files"; exit 1; }
+        { rm -rf results && mkdir results; } || { echo "::error::tester: can't reset results/"; exit 1; }
+        if [ -d "$HOME/hil-bundles.ci" ]; then
+          rm -rf "$HOME/hil-bundles" || { echo "::error::tester: can't remove the old ~/hil-bundles"; exit 1; }
+          mv "$HOME/hil-bundles.ci" "$HOME/hil-bundles" || { echo "::error::tester: can't swap the bundles in"; exit 1; }
+        fi
+        export HIL_RIG_LOCK_HELD=$$ HIL_RUN_PID=$$ HIL_RUN_WHO=CI HIL_RUN_URL="$RIG_RUN_URL" HIL_RUN_WHAT RIG_SESSION
         export HIL_BUNDLE_STAGE="$HOME/hil-bundles.ci"
         tester/rig-lock.sh --status-write busy || true
         # The host's fingerprint (hil.hostsummary) and its health around the session (hil.healthsummary).
@@ -126,11 +133,32 @@ runs:
         ) </dev/null
         brc=$?
         health end
+        # Snapshot results/ while the lock is still held, under this session's id: the runner pulls only that, so it
+        # can't pick up a later local run's files, nor (when the lock wait timed out above) an earlier run's.
+        snap="$HOME/hil-results.ci/$RIG_SESSION"
+        # (a snapshot the runner never collected -- its copy failed -- goes after a week)
+        find "$HOME/hil-results.ci" -mindepth 1 -maxdepth 1 -mtime +7 -exec rm -rf {} + 2>/dev/null
+        { rm -rf "$snap" && mkdir -p "$snap" && cp -a results/. "$snap/"; } \
+          || echo "::error::tester: couldn't snapshot results/ for the runner"
         tester/rig-lock.sh --status-write idle "$brc" || true
         exit $brc
         POST
         } | ssh hil-tester bash -s || rc=$?
-        # always pull results back (even on a test failure) for the report + artifact
-        mkdir -p results
-        rsync -a hil-tester:ESP32-BLE-Gamepad-HIL/results/ results/ || true
+        # Pull this session's snapshot (also after a test failure: the report + artifact need it). None exists when
+        # the session never got the lock or past its setup -- then there are no results to publish, by design.
+        rm -rf results && mkdir -p results
+        if ssh hil-tester test -d "hil-results.ci/$RIG_SESSION"; then
+          for try in 1 2 3; do
+            rsync -a "hil-tester:hil-results.ci/$RIG_SESSION/" results/ && { got=1; break; }
+            sleep 10
+          done
+          if [ -n "${got:-}" ]; then
+            ssh hil-tester rm -rf "hil-results.ci/$RIG_SESSION" || true
+          else
+            echo "::error::couldn't copy the session's results back from the tester (3 tries)"
+            [ "$rc" = 0 ] && rc=1  # a passing session with no results to show isn't a pass
+          fi
+        else
+          echo "::warning::no results snapshot from this session on the tester (it stopped before its body ran)"
+        fi
         exit $rc
