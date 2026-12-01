@@ -19,11 +19,11 @@ import pytest
 
 REPO = pathlib.Path(__file__).resolve().parent
 sys.path.insert(0, str(REPO / "host"))
-from hil import bluetooth  # noqa: E402
+from hil import bluetooth, hidraw  # noqa: E402
 from hil.config import load as load_config  # noqa: E402
 from hil.evdev_utils import Capture, find_all_nodes, find_gamepad  # noqa: E402
 from hil.mcustats import McuLog  # noqa: E402
-from hil.serialdev import SerialDev  # noqa: E402
+from hil.serialdev import SerialDev, SerialError  # noqa: E402
 
 STATE = pathlib.Path.home() / ".cache" / "esp32-hil" / "state.json"
 
@@ -389,6 +389,20 @@ def _reconnect_bond(name, mac, connected_dut, timeout=90):
     )
 
 
+def _stale_descriptor(mac, dut):
+    """How the kernel's HID descriptor for `mac` differs from the one the firmware generated (`RMAP?`), as a short
+    string -- or None when they match, or when either side can't be read (test_descriptor says why)."""
+    node = hidraw.find_node(mac=mac)
+    if not node:
+        return None
+    try:
+        kern = hidraw.descriptor_via_sysfs(node)
+        fw = dut.report_descriptor()
+    except (OSError, SerialError):
+        return None
+    return None if kern == fw else f"kernel {len(kern)}B, firmware {len(fw)}B"
+
+
 @pytest.fixture(scope="session")
 def bt_mac(rigcfg, connected_dut, pytestconfig):
     name = rigcfg["device_name"]
@@ -442,6 +456,27 @@ def bt_mac(rigcfg, connected_dut, pytestconfig):
     # no wait of its own, so block here until the node genuinely exists --
     # otherwise it's only ever phase 1 (here) racing it, not phase 2 too.
     find_gamepad(name, timeout=30).close()
+
+    # The kernel must hold the descriptor this firmware generates. One it doesn't means BlueZ served a cached GATT
+    # database from an older bond (another profile or library build: same layout, different Report Map value), and
+    # nothing later in the run can fix that -- phase 2 and its retries all reuse this link. Re-pair from scratch, once;
+    # if it's still wrong, test_descriptor's test_kernel_received_intact reports it.
+    stale = _stale_descriptor(mac, connected_dut)
+    if stale:
+        print(
+            f"[bt] {name}: the kernel holds a stale HID descriptor ({stale}); re-pairing from scratch"
+        )
+        with _flock("pair.lock"):
+            with bluetooth.BtCtl() as btctl:
+                mac = bluetooth.ensure_paired(btctl, name, known_mac=None, want_fresh=True)
+                connected_dut.wait_connected()
+        find_gamepad(name, timeout=30).close()
+        stale = _stale_descriptor(mac, connected_dut)
+        print(
+            f"[bt] {name}: after the re-pair: "
+            + (f"still stale ({stale})" if stale else "descriptor OK")
+        )
+
     _merge_state(name, {"mac": mac, "profile": rigcfg["profile"]})
     print(f"[bt] {name} -> {mac}")
     yield mac

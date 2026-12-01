@@ -34,6 +34,16 @@ What a bump means:
   each job summary with the BLE host (arch, distro, kernel, BlueZ, controller); `summarize.py` and `healthsummary.py`
   take `--title`; `host/hil/junit_add.py` appends a case to a junit file.
 
+### Fixed
+
+- **A fresh pair after a profile switch could reuse the old bond**, leaving the kernel with the previous profile's
+  HID descriptor from BlueZ's GATT cache (esp32c3 minimal after maxfeat, 2026-12-01: `test_kernel_received_intact`
+  failed on every retry, since phase 2 reuses phase 1's link). The bond removal before a fresh pair is now checked;
+  if `bluetoothctl remove` didn't take, the rig falls back to D-Bus `RemoveDevice` and fails loudly if the bond still
+  stands. A device the scan finds still bonded is dropped before pairing, as `pair` reports success on the old keys.
+  Phase 1 also compares the kernel's descriptor with the firmware's (`RMAP?`) and re-pairs from scratch once when
+  they differ.
+
 ## [0.10.0] — 2026-12-01
 
 ### Added
