@@ -152,3 +152,71 @@ These ESP32-BLE-Gamepad features have **no firmware command and no test**:
   reports the bench measures, adds a GATT service the descriptor and
   device-info tests would see, and can't help before pairing, for flashing,
   or when BLE itself is the fault.
+
+## Long-run (soak) testing on an idle rig
+
+The rig sits idle most of the day. Use that time for what CI runs can't catch
+because they last minutes: memory leaks, slow heap fragmentation, counters that
+wrap, reconnect paths that fail on the thousandth try, and thermal drift. CI
+must still win: a soak gives the rig up within a few minutes of a CI run asking
+for it.
+
+- [ ] **Preemptible lock holder.** Today `rig.lock` (`tester/rig-lock.sh`, and
+  the raw `flock -w 2700` in `.github/workflows/hil.yml`) has one kind of
+  holder. Add a second: `host/hil/riglock.py write busy` gains
+  `mode=soak preemptible=1 yield_eta_s=N` (plus board, firmware, started), and
+  `tester/rig-status.sh` shows them.
+- [ ] **CI asks the rig to yield instead of only waiting.** In `hil.yml`, before
+  the `flock`: if `rig-status.json` says the holder is a preemptible soak,
+  write a yield request (`~/.cache/esp32-hil/yield-request`, with the run id)
+  and log a notice like `Rig held by soak test (esp32s3, 14h in); yield
+  requested, expect free in ~4 min`. Then wait on the same `flock` as now. A
+  CI or local holder is never asked to yield, so those runs queue exactly as
+  they do today. Local `scripts/hil.sh` / `test-all.sh` runs do the same.
+- [ ] **No grab-back race.** `flock` doesn't queue waiters fairly, so a soak
+  that releases the lock could take it straight back. CI writes a "pending"
+  marker before it waits and removes it once it holds the lock. The soak
+  won't start or resume while a pending marker or yield request exists, or
+  until the rig has been idle for a cooldown (15–30 min, configurable).
+  Markers older than the CI wait timeout count as stale and are ignored.
+- [ ] **Soak runner (`tester/soak.sh <board>`).** Short cycles (1–5 min) so
+  yielding is fast: input bursts across buttons / axes / hats, a
+  disconnect / reconnect, battery and Output / Feature report traffic. After
+  each cycle, sample `STATS?` (`up`, `heap`, `heap_min`, `heap_big`, `reset`,
+  CPU / BT load, temperature) and the host side (report latency p50 / p99,
+  missed reports, reconnect count and time, BlueZ `bluetoothd` RSS) and
+  append one row to `results/soak-<board>-<start>.csv`, reusing
+  `host/hil/mcustats.py`'s parser. Check for a yield request between cycles.
+  If there is one, disconnect cleanly, clear host BlueZ state the way the
+  matrix bond / observer reset does (the next CI run must not inherit the
+  soak's bond or connection), write `ended=preempted run=<id>`, and release
+  the lock.
+- [ ] **Same firmware image for the whole session.** A leak test only means
+  something if the device keeps running without a reflash or reset. Use the
+  ordinary CI firmware (the most honest leak test), not a heap-tracing build.
+  CI reflashes when it runs, so a preempted session ends there and the next
+  one starts fresh. A soak reports length so short sessions aren't read as
+  clean results. An unexpected `reset=` value (panic, watchdog, brownout)
+  mid-session is itself a finding: stop and keep the evidence (serial log,
+  `STATS?` history, kernel log).
+- [ ] **Scheduling and rotation.** A systemd timer on the rig (every ~10 min)
+  starts or resumes a soak when the rig is idle, nothing is pending and the
+  cooldown has passed. Rotate one board per day (by day of year, mod the
+  enabled boards) so each board gets long runs in turn. Open: pin a board for
+  a targeted investigation, or soak the Bluepad32 observer lanes too. Once the
+  remote-host work (arm64 Pi, PR #97) lands, the Pi could drive the soak over
+  RFC2217 and leave mimir's adapter alone, but it must still take the same
+  lock, since the boards are the shared resource.
+- [ ] **Reporting.** A `summarize.py`-style pass per session: duration, cycles,
+  end reason, heap trend (least-squares slope of `heap` and `heap_min` in
+  bytes per hour, ignoring the first ~30 min of warm-up), largest-free-block
+  trend (fragmentation), latency drift and reconnect failures. Flag
+  "free heap falling N B/h" and "heap_min still falling after 6 h". Keep a
+  per-board history so a library bump that starts leaking shows up as a
+  step change between sessions, like the bench trend history above.
+- [ ] **Rig wear and health.** Near-continuous serial and BLE traffic for
+  20+ hours a day loads a USB bus that has already flaked (CP2102 reply loss,
+  hub port `-121`). The rig-lock health sampler already runs for as long as
+  the lock is held. Have the soak stop itself (and say so in `rig-status.sh`)
+  on USB disconnects, `-121` errors, adapter wedges or a temperature ceiling,
+  rather than burning a week on a hardware fault.
