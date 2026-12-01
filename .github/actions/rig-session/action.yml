@@ -65,10 +65,26 @@ runs:
         SESSION_ENV: ${{ inputs.env }}
         SESSION_BODY: ${{ inputs.body }}
       run: |
+        # A fresh runner's tailnet route to the tester isn't always up by the first connection (run 46687341051's
+        # arm64 job: "Connection timed out" at the rsync below, minutes after x64 and bp32 got through). Wait for
+        # ssh to answer before anything else: idempotent, so safe to retry, unlike the session itself.
+        for try in 1 2 3 4 5; do
+          ssh -o ConnectTimeout=20 hil-tester true && break
+          if [ "$try" = 5 ]; then echo "::error::tester unreachable over ssh after 5 tries"; exit 255; fi
+          echo "::warning::tester not reachable over ssh (try $try/5), retrying in $((try * 10))s"
+          sleep $((try * 10))
+        done
         # bundles are build artifacts (not in git) -- push them to a *staging* dir; the session swaps it into
         # ~/hil-bundles under the rig lock. A plain `rsync --delete` straight to ~/hil-bundles races a concurrent
-        # local run doing the same before either holds the lock.
-        if [ -d bundles ]; then rsync -a --delete bundles/ hil-tester:hil-bundles.ci/; fi
+        # local run doing the same before either holds the lock. Retried too: re-syncing a staging dir is harmless.
+        if [ -d bundles ]; then
+          for try in 1 2 3; do
+            rsync -a --delete bundles/ hil-tester:hil-bundles.ci/ && break
+            if [ "$try" = 3 ]; then echo "::error::couldn't copy the bundles to the tester"; exit 255; fi
+            echo "::warning::bundle rsync failed (try $try/3), retrying in 15s"
+            sleep 15
+          done
+        fi
         # The tester runs the exact rig commit under test: fetch + hard-reset its own checkout to it (keeps only
         # the gitignored local config). Variables go first as assignment lines (printf %q-quoted), so the
         # remote script itself stays literal; the body runs in a subshell so its `exit` ends only the body, with
