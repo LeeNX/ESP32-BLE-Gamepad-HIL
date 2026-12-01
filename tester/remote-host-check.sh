@@ -87,6 +87,8 @@ with bt.BtCtl() as c:
         if not bt.is_connected(mac):
             break
         time.sleep(1)
+    else:  # the old link would pass every check below without a reconnect
+        sys.exit("reconnect FAIL: the old link never dropped")
     time.sleep(3)
     t = time.monotonic()
     c.connect(mac)

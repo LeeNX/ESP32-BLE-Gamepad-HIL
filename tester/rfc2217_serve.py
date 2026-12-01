@@ -33,6 +33,7 @@ import os
 import pathlib
 import signal
 import socket
+import subprocess
 import sys
 import threading
 import time
@@ -155,7 +156,8 @@ def forget_rig_bonds(names):
             gone = bluetooth.remove_matching(f"HILpad {name}")
             if gone:
                 log.info("%s: unbonded from this rig: %s", name, " ".join(gone))
-        except RuntimeError as e:
+        # RuntimeError from BlueZ, plus busctl missing / bluetoothd hung
+        except (RuntimeError, OSError, subprocess.SubprocessError) as e:
             log.warning("%s: unbond from this rig failed: %s", name, e)
 
 
