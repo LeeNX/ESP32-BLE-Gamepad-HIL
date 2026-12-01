@@ -237,7 +237,8 @@ tester/test.sh ~/hil-bundles/esp32dev-default-<sha>/ --bench
 Useful pytest options: `--bundle <dir>` (flash a bundle via esptool),
 `--no-flash`, `--no-pair`, `--repair` (drop bond + pair fresh), `--profile`,
 `--bench` (latency / throughput sweep), `--update-golden` (rewrite the HID
-descriptor golden files).
+descriptor golden files), `--device-name` (the advertised name, for a board
+built with a name override and tested with `--no-flash`).
 
 After an **intentional descriptor change** (a new profile, a changed layout),
 regenerate the goldens with [`scripts/update-goldens.py`](scripts/update-goldens.py) —

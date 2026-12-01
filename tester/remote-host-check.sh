@@ -145,7 +145,7 @@ PY
 pytest_q() {
   local secs=$1 out rc; shift
   out=$(timeout "$secs" "$PY" -m pytest -q -p no:cacheprovider -W ignore::DeprecationWarning \
-    --board "$board" --no-flash --profile "$profile" --port "$url" "$@" 2>&1); rc=$?
+    --board "$board" --no-flash --profile "$profile" --port "$url" --device-name "$name" "$@" 2>&1); rc=$?
   grep -E "^(FAILED|ERROR)|passed|failed|error" <<<"$out" | tail -6
   [ $rc -eq 124 ] && echo "timed out after ${secs}s"
   return $rc
