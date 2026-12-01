@@ -21,8 +21,8 @@ The rig lock (tester/rig-lock.sh's flock), --lock:
   none    no lock: a dev box, not the rig.
 SIGTERM / Ctrl-C release the lock and mark the rig idle.
 
-With --lock server it also makes this rig's own BlueZ forget the boards it serves ("HILpad <board>" or, for a
-local-profile build, "HILdev <board>"), so the rig
+With --lock server it also makes this rig's own BlueZ forget the boards it serves (by the name each board
+reports with NAME?, else the configured names), so the rig
 doesn't keep reconnecting to them and take a board away from the remote host. A rig run that ends without its
 cleanup (a by-board run on its own; CI's matrix teardown does unbond) leaves them bonded and trusted here.
 """
@@ -79,15 +79,15 @@ class RigLock:
             if self.users == 0:
                 self._drop()
 
-    def close(self):
-        """Server exit: drop the lock whoever still holds it."""
+    def close(self, rc=0):
+        """Server exit: drop the lock whoever still holds it, recording the server's exit status."""
         with self.mu:
             self.users = 0
-            self._drop()
+            self._drop(rc)
 
-    def _drop(self):
+    def _drop(self, rc=0):
         if self.fd is not None:
-            riglock.write("idle", 0)
+            riglock.write("idle", rc)
             os.close(self.fd)  # drops the flock
             self.fd = None
 
@@ -144,24 +144,67 @@ class Session:
         self.alive = False
 
 
-def forget_rig_bonds(names):
+def advertised_name(device):
+    """The name the board advertises, from hil_runner's NAME? (covers every build-time override), or None."""
+    try:
+        ser = serial.Serial()
+        ser.port, ser.baudrate, ser.timeout = device, 115200, 0.3
+        ser.dtr = ser.rts = False  # don't hold an auto-reset board in reset or in its bootloader
+        ser.open()
+    except (OSError, serial.SerialException):
+        return None
+    try:
+        time.sleep(1.5)  # opening may reset the board: let it boot
+        ser.reset_input_buffer()
+        ser.write(b"NAME?\n")
+        deadline = time.monotonic() + 2
+        while time.monotonic() < deadline:
+            line = ser.readline().decode(errors="replace").strip()
+            if line.startswith("NAME "):
+                return line[5:].strip() or None
+        return None
+    except (OSError, serial.SerialException):
+        return None
+    finally:
+        ser.close()
+
+
+def forget_rig_bonds(boards, cfg):
     """Unbond the served boards from this rig's BlueZ (see the module docstring). Best effort: a failure is
-    logged, not fatal -- the remote session can still work if nothing here reconnects."""
+    logged, not fatal -- the remote session can still work if nothing here reconnects.
+
+    boards: [(board name, device)]. Each board's name is what it reports (NAME?); if it doesn't answer, the
+    configured device_name / local_device_name and the HILpad / HILdev defaults. Matched by name_matches, so
+    serving esp32dev leaves a bonded "HILpad esp32dev2" alone."""
     try:
         from hil import bluetooth  # BlueZ over busctl: only the rig needs it, and only here
+        from hil.names import name_matches
     except ImportError as e:
         log.warning("can't unbond the boards from this rig (%s)", e)
         return
-    for name in names:
-        try:  # "HILpad <board>", or "HILdev <board>" for a local-profile build (firmware/include/hil_profile.h)
-            gone = [
-                m for p in ("HILpad", "HILdev") for m in bluetooth.remove_matching(f"{p} {name}")
-            ]
+    for board, device in boards:
+        asked = advertised_name(device)
+        if asked:
+            names = {asked}
+        else:
+            prefixes = {"HILpad", "HILdev", cfg.get("device_name") or "HILpad"}
+            names = {f"{p} {board}" for p in prefixes}
+            if cfg.get("local_device_name"):
+                names.add(cfg["local_device_name"])
+            log.info(
+                "%s: no NAME? reply, unbonding by the configured names: %s", board, sorted(names)
+            )
+        try:
+            gone = []
+            for mac, n in bluetooth.known_devices().items():
+                if any(name_matches(n, want) for want in names):
+                    bluetooth.remove(mac)
+                    gone.append(mac)
             if gone:
-                log.info("%s: unbonded from this rig: %s", name, " ".join(gone))
+                log.info("%s: unbonded from this rig: %s", board, " ".join(gone))
         # RuntimeError from BlueZ, plus busctl missing / bluetoothd hung
         except (RuntimeError, OSError, subprocess.SubprocessError) as e:
-            log.warning("%s: unbond from this rig failed: %s", name, e)
+            log.warning("%s: unbond from this rig failed: %s", board, e)
 
 
 def serve(name, device, bind, tcp_port, rig):
@@ -214,7 +257,8 @@ def main(argv):
         format="%(asctime)s %(name)s %(message)s",
         stream=sys.stderr,
     )
-    boards = load_config().get("board", {})
+    cfg = load_config()
+    boards, rig_cfg = cfg.get("board", {}), cfg.get("rig", {})
     rig = RigLock(a.lock != "none")
     devices = []
     for m in a.maps:
@@ -229,14 +273,14 @@ def main(argv):
     # SIGTERM (kill, systemd stop) runs the finally below, like Ctrl-C. Installed before the lock is taken, so a
     # SIGTERM during start-up (the unbond can take seconds) still marks the rig idle.
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
+    rc = 0  # recorded in the rig status when the lock is dropped: 0 for a normal stop (Ctrl-C, SIGTERM)
     try:
         if a.lock == "server":
             names = " ".join(f"{n}={t}" for n, _, t in devices)
             if not rig.acquire(f"rfc2217 server {names} (remote BLE host session)"):
                 print("rfc2217_serve: the rig is busy -- see tester/rig-status.sh", file=sys.stderr)
                 return 75  # EX_TEMPFAIL, as CI's lock wait uses
-            # board names only: a DEVICE=PORT map has no known advertised name
-            forget_rig_bonds([n for n, _, _ in devices if "/" not in n])
+            forget_rig_bonds([(n, d) for n, d, _ in devices], rig_cfg)
         threads = []
         for name, device, tcp in devices:
             t = threading.Thread(target=serve, args=(name, device, a.bind, tcp, rig), daemon=True)
@@ -244,11 +288,12 @@ def main(argv):
             threads.append(t)
         while all(t.is_alive() for t in threads):
             time.sleep(1)
-        return 1  # a listener died (bind failed?)
+        rc = 1  # a listener died (bind failed?)
+        return rc
     except KeyboardInterrupt:
-        return 0
+        return rc
     finally:
-        rig.close()
+        rig.close(rc)
 
 
 if __name__ == "__main__":
