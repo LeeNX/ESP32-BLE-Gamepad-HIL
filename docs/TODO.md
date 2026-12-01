@@ -172,7 +172,7 @@ for it.
   and log a notice like `Rig held by soak test (esp32s3, 14h in); yield
   requested, expect free in ~4 min`. Then wait on the same `flock` as now. A
   CI or local holder is never asked to yield, so those runs queue exactly as
-  they do today. Local `scripts/hil.sh` / `test-all.sh` runs do the same.
+  they do today. Local `tester/test.sh` / `test-all.sh` runs do the same.
 - [ ] **No grab-back race.** `flock` doesn't queue waiters fairly, so a soak
   that releases the lock could take it straight back. CI writes a "pending"
   marker before it waits and removes it once it holds the lock. The soak
@@ -203,11 +203,12 @@ for it.
   starts or resumes a soak when the rig is idle, nothing is pending and the
   cooldown has passed. Rotate one board per day (by day of year, mod the
   enabled boards) so each board gets long runs in turn. Open: pin a board for
-  a targeted investigation, or soak the Bluepad32 observer lanes too. Once the
-  remote-host work (arm64 Pi, PR #97) lands, the Pi could drive the soak over
-  RFC2217 and leave mimir's adapter alone, but it must still take the same
-  lock, since the boards are the shared resource.
-- [ ] **Reporting.** A `summarize.py`-style pass per session: duration, cycles,
+  a targeted investigation, or soak the Bluepad32 observer lanes too. The
+  remote-host tooling (`tester/rfc2217_serve.py`, v0.10.0) lets the arm64 Pi
+  drive the soak over RFC2217 and leave mimir's adapter alone. It must still
+  take the same lock (the server's default `--lock server` does), since the
+  boards are the shared resource.
+- [ ] **Reporting.** A `host/hil/summarize.py`-style pass per session: duration, cycles,
   end reason, heap trend (least-squares slope of `heap` and `heap_min` in
   bytes per hour, ignoring the first ~30 min of warm-up), largest-free-block
   trend (fragmentation), latency drift and reconnect failures. Flag
