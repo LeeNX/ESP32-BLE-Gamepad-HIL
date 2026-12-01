@@ -690,8 +690,8 @@ The workflows:
 - **`.github/workflows/lint.yml`** — formatting + linting (ruff, shellcheck,
   markdownlint, taplo, actionlint) via `pre-commit`. Runs on every push and PR,
   no hardware. See [CONTRIBUTING.md](CONTRIBUTING.md).
-- **`.github/workflows/hil.yml`** — the hardware suite and the observer matrix,
-  below.
+- **`.github/workflows/hil.yml`** — the hardware targets (x64 suite, bp32
+  observer matrix, arm64 remote host), below.
 - **`.github/workflows/observer.yml`** — builds the observer firmware on any
   push or PR touching it, and is the reusable workflow `hil.yml` and
   `release.yml` call to build it.
@@ -701,24 +701,41 @@ The workflows:
 `.github/workflows/hil.yml` runs entirely on **GitHub-hosted runners** — no
 self-hosted runner, no inbound ports on your network:
 
+- **plan** — which **test targets** run, and the profiles to build for them.
+  Push, schedule and `repository_dispatch` run all three; a `workflow_dispatch`
+  picks any subset with `targets` (`x64 bp32 arm64`).
 - **build** — `pip install platformio`, `builder/build.sh`, upload the bundles.
-  All 3 boards (`esp32dev` + `esp32c3` + `esp32s3`) × the profiles for this
-  trigger: `minimal maxfeat sinput` on a push, `+ specials` on the weekly
-  schedule, or whatever a `profiles` dispatch input asks for.
+  All 3 boards (`esp32dev` + `esp32c3` + `esp32s3`) × every profile the
+  selected targets need.
 - **observers** — the Bluepad32 observer bundles, via `observer.yml`, **in
   parallel with build**: they share nothing, and building them after the
-  firmware held the rig back ~5 min. Skipped when the observer matrix is off.
-- **hil-test** — once both are done, brings up an **ephemeral Tailscale node** for the job
+  firmware held the rig back ~5 min. Only when bp32 runs.
+- **The three targets**, one job each, one after another (they share the
+  boards), each whatever the one before it concluded:
+
+  | target | BLE central | what | check | artifact |
+  |---|---|---|---|---|
+  | **x64** | the rig (mimir: x86_64, Ubuntu, UB500) | the suite: `test-all.sh --by-board` (push) or `--bench` (schedule); `minimal maxfeat sinput` on a push, `+ specials` on the schedule, or the `profiles` input | HIL x64 | `hil-results` |
+  | **bp32** | each board in turn, as a Bluepad32 observer | the observer matrix, `tester/test-matrix.sh`: quick (1 rotation, sinput) or full (schedule); dispatch `matrix` | (the job's exit code) | `hil-results-bp32` |
+  | **arm64** | a Raspberry Pi 3B+ (arm64, Raspberry Pi OS, Broadcom) | `tester/ci-arm64.sh`: per board the suite + 3 fresh-pair / kept-bond-reconnect rounds; `maxfeat` on a push, `minimal maxfeat sinput` on the schedule, or `arm64_profiles` | HIL arm64 | `hil-results-arm64` |
+
+  Each brings up an **ephemeral Tailscale node** for the job
   (`tailscale/github-action`), `rsync`s the bundles to the tester over the
   tailnet, `ssh`es in to **`git reset --hard`** the tester's own checkout to the
   rig commit under test (`git clean -ffdx` keeps only the gitignored
-  `hil_config.local.toml`, so the checkout never drifts), runs the test batch
-  and then the observer matrix under the same rig lock, pulls `results/` back
-  (even on failure), and publishes the report — the Summary tab carries the
-  matrix verdicts and Bluepad32's gaps too.
+  `hil_config.local.toml`, so the checkout never drifts), runs under the rig
+  lock, pulls `results/` back (even on failure), and writes its own job
+  summary (`.github/actions/rig-session`). The arm64 job flashes on the rig, then
+  the rig ssh's to the Pi with reverse forwards to the boards' consoles
+  ([docs/remote-ble-host.md](docs/remote-ble-host.md#the-ci-target)). arm64 is
+  **report-only** for now: its check goes red, the workflow doesn't, until the
+  repo variable `HIL_ARM64_GATE` is `true`.
 
-The **run page's Summary tab** gets a rolled-up view
-(`host/hil/summarize.py results/junit-*.xml`): a board × profile matrix with
+Each target's job summary opens with its **BLE host** (`host/hil/hostsummary.py`:
+host name, arch, distro, kernel, BlueZ, controller), and the arm64 one with the
+per-board verdicts of each profile. The suites then get a rolled-up view
+(`host/hil/summarize.py results/junit-*.xml`; arm64's includes one
+`reconnect::round_N` case per round): a board × profile matrix with
 per-bundle test time, **test time per MCU**, a per-feature-area
 pass/fail/skip table across every bundle, failures inline, and the skips that
 look like a real gap (missing golden, unreadable hidraw, absent dep) — the

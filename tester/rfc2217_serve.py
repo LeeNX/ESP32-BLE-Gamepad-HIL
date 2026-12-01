@@ -18,10 +18,11 @@ The rig lock (tester/rig-lock.sh's flock), --lock:
           between them and reflash the boards mid-session. CI waits for the lock (about 45 minutes), so stop
           the server when the session is done.
   client  held only while at least one client is connected; another run can take the rig between connections.
-  none    no lock: a dev box, not the rig.
+  none    no lock: a dev box, not the rig -- or a caller that already holds it (CI: tester/ci-arm64.sh, which
+          runs under the CI job's lock and passes --lock none --unbond).
 SIGTERM / Ctrl-C release the lock and mark the rig idle.
 
-With --lock server it also makes this rig's own BlueZ forget the boards it serves (by the name each board
+With --lock server (or --unbond) it also makes this rig's own BlueZ forget the boards it serves (by the name each board
 reports with NAME?, else the configured names), so the rig
 doesn't keep reconnecting to them and take a board away from the remote host. A rig run that ends without its
 cleanup (a by-board run on its own; CI's matrix teardown does unbond) leaves them bonded and trusted here.
@@ -256,6 +257,11 @@ def main(argv):
         default="server",
         help="hold the rig lock for the server's lifetime (default), only while clients are connected, or not",
     )
+    ap.add_argument(
+        "--unbond",
+        action="store_true",
+        help="unbond the served boards from this rig's BlueZ at start-up (always done with --lock server)",
+    )
     ap.add_argument("-v", "--verbose", action="store_true", help="log RFC2217 negotiation")
     a = ap.parse_args(argv)
     logging.basicConfig(
@@ -286,6 +292,7 @@ def main(argv):
             if not rig.acquire(f"rfc2217 server {names} (remote BLE host session)"):
                 print("rfc2217_serve: the rig is busy -- see tester/rig-status.sh", file=sys.stderr)
                 return 75  # EX_TEMPFAIL, as CI's lock wait uses
+        if a.lock == "server" or a.unbond:
             forget_rig_bonds([(n, d) for n, d, _ in devices], rig_cfg)
         threads = []
         for name, device, tcp in devices:

@@ -1,6 +1,7 @@
 """Rig health for the job summary: the tester host's state at the start and end of a run.
 
     python3 host/hil/healthsummary.py results/          # -> stdout (Markdown)
+    python3 host/hil/healthsummary.py results/arm64/ --title "Remote host health (arm64)"
 
 Reads results/rig-health-start.json and results/rig-health-end.json (`hil.sysinfo --dynamic-only`
 samples that hil.yml takes under the rig lock, around the suite + matrix). Prints nothing if neither
@@ -100,9 +101,9 @@ def _delta(n, reset):
     return f" (**+{n}** this run)" if n else " (+0 this run)"
 
 
-def render(start, end):
+def render(start, end, title="Rig health"):
     first, when = (start, "start") if start else (end, "end")
-    lines = ["### Rig health", ""]
+    lines = [f"### {title}", ""]
     booted = _booted(first)
     lines += [
         f"Up {_duration(first.get('uptime_s'))}"
@@ -195,14 +196,22 @@ def render(start, end):
 
 
 def main(argv):
-    if len(argv) != 1:
+    args, title = list(argv), "Rig health"
+    if "--title" in args:
+        i = args.index("--title")
+        if i + 1 >= len(args):
+            print(__doc__, file=sys.stderr)
+            return 2
+        title = args[i + 1]
+        del args[i : i + 2]
+    if len(args) != 1:
         print(__doc__, file=sys.stderr)
         return 2
-    results = Path(argv[0])
+    results = Path(args[0])
     start = _load(results / "rig-health-start.json")
     end = _load(results / "rig-health-end.json")
     if start or end:
-        print(render(start, end))
+        print(render(start, end, title))
     return 0
 
 

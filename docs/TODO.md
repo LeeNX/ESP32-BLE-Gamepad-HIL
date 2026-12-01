@@ -54,17 +54,20 @@ These ESP32-BLE-Gamepad features have **no firmware command and no test**:
 
 ## Reporting / infrastructure
 
-- [ ] **Second BLE host as a CI lane.** `docs/remote-ble-host.md` is the
-  manual path (a Raspberry Pi 3B+ against mimir's boards over RFC2217). A lane
-  needs the remote host in the ansible role first: the bot user and its keys,
-  everything `tester/bootstrap-host.sh` does, `rfkill unblock bluetooth` in
-  sudoers to match mimir, `tester/bootstrap-sinput.sh` plus staging the next
-  kernel's `hid-sinput` module **before** the role reboots, `HIL_BT_ADAPTER`,
-  `systemd-journal` group, and the forward-only tunnel key in mimir's
-  `authorized_keys` (added by hand on 2026-11-30). Then start
-  `tester/rfc2217_serve.py` per run (a user systemd unit, or over ssh from
-  the remote host's job) and run `tester/remote-host-check.sh` after mimir's
-  own run, under the same lock.
+- [ ] **The arm64 remote host in the ansible role.** The CI target exists
+  (`hil.yml` arm64 job, `tester/ci-arm64.sh`), but the Pi and its access were
+  set up by hand. The role needs: the bot user and its keys, everything
+  `tester/bootstrap-host.sh` does, `rfkill unblock bluetooth` in sudoers to
+  match mimir, `tester/bootstrap-sinput.sh` plus staging the next kernel's
+  `hid-sinput` module **before** the role reboots, `HIL_BT_ADAPTER`, the
+  `systemd-journal` group, the forward-only tunnel key in mimir's
+  `authorized_keys` (manual path, added by hand 2026-11-30), and for CI (added
+  by hand 2026-12-01): mimir bot's `~/.ssh/id_hil-arm64` + its `Host hil-arm64`
+  entry in `~/.ssh/config` + the Pi's host key in its `known_hosts`, and on the
+  Pi the matching `authorized_keys` line
+  (`from="192.168.101.32,192.168.101.33",restrict,port-forwarding,permitlisten="4001",permitlisten="4002",permitlisten="4003"`).
+- [ ] **Gate on arm64.** Once the arm64 target has a run of green pushes, set
+  the repo variable `HIL_ARM64_GATE=true` so a red arm64 job fails the workflow.
 - [ ] **Feature-tag markers + a generated coverage gate.** `@pytest.mark.feature("hats")`
   on each test; a script diffs the tag set against a canonical feature list and
   warns (or fails) on anything untested. Self-maintaining version of the list

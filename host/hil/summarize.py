@@ -2,6 +2,7 @@
 
     python -m hil.summarize results/junit-*.xml                 # -> stdout
     python -m hil.summarize results/junit-*.xml --out results/summary.md
+    python -m hil.summarize results/arm64/junit-*.xml --title "HIL arm64"   # heading, default "HIL"
 
 Board and profile come from the filename (`junit-<board>-<profile>.xml`, the
 name tester/test.sh writes). The report has a bundle matrix, a feature-area
@@ -236,13 +237,13 @@ def collect(paths):
     return bundles, areas, failures, gap_skips
 
 
-def render(bundles, areas, failures, gap_skips, run_seconds=None, flash_line=""):
+def render(bundles, areas, failures, gap_skips, run_seconds=None, flash_line="", title="HIL"):
     tot = {k: sum(b[k] for b in bundles.values()) for k in ("pass", "fail", "skip", "xfail")}
     head = f"{tot['pass']} passed · {tot['fail']} failed · {tot['skip']} skipped"
     if tot["xfail"]:
         head += f" · {tot['xfail']} xfailed"
     n = len(bundles)
-    out = [f"## HIL — {n} bundle{'' if n == 1 else 's'} · {head}", ""]
+    out = [f"## {title} — {n} bundle{'' if n == 1 else 's'} · {head}", ""]
 
     out += [
         "| board / profile | pass | fail | skip | xfail | retries | flash | test time | wall time |",
@@ -339,17 +340,31 @@ def main(argv):
             print("summarize.py: --run-seconds needs a number", file=sys.stderr)
             return 2
         args = args[:i] + args[i + 2 :]
+    title = "HIL"
+    if "--title" in args:
+        i = args.index("--title")
+        if i + 1 >= len(args):
+            print("summarize.py: --title needs a heading", file=sys.stderr)
+            return 2
+        title = args[i + 1]
+        args = args[:i] + args[i + 2 :]
     paths = [a for a in args if not a.startswith("-")]
     if not paths:
         print(
-            "usage: summarize.py <junit.xml>... [--out FILE] [--run-seconds N]",
+            "usage: summarize.py <junit.xml>... [--out FILE] [--run-seconds N] [--title HEADING]",
             file=sys.stderr,
         )
         return 2
 
     bundles, areas, failures, gap_skips = collect(paths)
     report = render(
-        bundles, areas, failures, gap_skips, run_seconds=run_seconds, flash_line=flash_totals(paths)
+        bundles,
+        areas,
+        failures,
+        gap_skips,
+        run_seconds=run_seconds,
+        flash_line=flash_totals(paths),
+        title=title,
     )
     sys.stdout.write(report)
     if out_file:

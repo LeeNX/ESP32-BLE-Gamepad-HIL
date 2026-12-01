@@ -1,0 +1,120 @@
+# One session on the physical rig (hil.yml's x64, bp32 and arm64 jobs): join the tailnet, ssh to the tester,
+# stage ./bundles/ there, then -- under the rig lock -- reset the tester's checkout to the commit under test,
+# swap the bundles in, sample host health, run `body`, and pull results/ back into ./results/.
+#
+# The step fails with body's exit status, after results/ is copied back (also on a failure), so the calling
+# job's summary and report steps still have something to read.
+name: HIL rig session
+description: Run a script on the HIL tester under the rig lock, with the checkout at the commit under test.
+
+inputs:
+  ts-oauth-client-id: {required: true, description: Tailscale OAuth client id (secret TS_OAUTH_CLIENT_ID)}
+  ts-oauth-secret: {required: true, description: Tailscale OAuth secret (secret TS_OAUTH_SECRET)}
+  tester-host: {required: true, description: the tester's Tailscale MagicDNS name (secret HIL_TESTER_HOST)}
+  tester-user: {required: true, description: ssh user on the tester (secret HIL_TESTER_USER)}
+  tester-ssh-key: {required: true, description: private key authorised on the tester (secret HIL_TESTER_SSH_KEY)}
+  what:
+    required: true
+    description: what the run does, for the rig status (tester/rig-status.sh)
+  env:
+    required: false
+    default: ""
+    description: names of the caller's environment variables to set on the tester (whitespace-separated)
+  body:
+    required: true
+    description: >-
+      bash run on the tester in ~/ESP32-BLE-Gamepad-HIL, under the lock, with an empty results/ and
+      HIL_RIG_LOCK_HELD exported; its exit status is the step's
+
+runs:
+  using: composite
+  steps:
+    - name: Join tailnet (ephemeral)
+      uses: tailscale/github-action@v4
+      with:
+        oauth-client-id: ${{ inputs.ts-oauth-client-id }}
+        oauth-secret: ${{ inputs.ts-oauth-secret }}
+        tags: tag:ci
+
+    - name: Set up SSH to the tester
+      shell: bash
+      env:
+        KEY: ${{ inputs.tester-ssh-key }}
+        HOST: ${{ inputs.tester-host }}
+        USER_: ${{ inputs.tester-user }}
+      run: |
+        mkdir -p ~/.ssh && chmod 700 ~/.ssh
+        printf '%s\n' "$KEY" > ~/.ssh/hil_tester
+        chmod 600 ~/.ssh/hil_tester
+        cat >> ~/.ssh/config <<EOF
+        Host hil-tester
+          HostName $HOST
+          User $USER_
+          IdentityFile ~/.ssh/hil_tester
+          StrictHostKeyChecking accept-new
+          ConnectTimeout 20
+          ServerAliveInterval 30
+        EOF
+
+    - name: Run on the tester
+      shell: bash
+      env:
+        RIG_SHA: ${{ github.sha }}
+        RIG_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        HIL_RUN_WHAT: ${{ inputs.what }}
+        SESSION_ENV: ${{ inputs.env }}
+        SESSION_BODY: ${{ inputs.body }}
+      run: |
+        # bundles are build artifacts (not in git) -- push them to a *staging* dir; the session swaps it into
+        # ~/hil-bundles under the rig lock. A plain `rsync --delete` straight to ~/hil-bundles races a concurrent
+        # local run doing the same before either holds the lock.
+        if [ -d bundles ]; then rsync -a --delete bundles/ hil-tester:hil-bundles.ci/; fi
+        # The tester runs the exact rig commit under test: fetch + hard-reset its own checkout to it (keeps only
+        # the gitignored local config). Variables go first as assignment lines (printf %q-quoted), so the
+        # remote script itself stays literal; the body runs in a subshell so its `exit` ends only the body, with
+        # stdin from /dev/null so nothing in it can read the rest of this script.
+        rc=0
+        {
+          printf 'RIG_SHA=%q RIG_RUN_URL=%q HIL_RUN_WHAT=%q\n' "$RIG_SHA" "$RIG_RUN_URL" "$HIL_RUN_WHAT"
+          for v in $SESSION_ENV; do printf '%s=%q\n' "$v" "${!v-}"; done
+          cat <<'PRE'
+        # No `bash -e` (the body's failures must reach the end of this script), so every setup step checks itself.
+        cd ~/ESP32-BLE-Gamepad-HIL || { echo "::error::tester: no checkout at ~/ESP32-BLE-Gamepad-HIL"; exit 1; }
+        # One physical rig: take the lock *before* touching the checkout, so a concurrent local run isn't
+        # reset/cleaned out from under itself. Raw flock (not tester/rig-lock.sh): the git reset below may
+        # rewrite that script. Waits ~45 min, then fails loudly with the holder.
+        CACHE="${XDG_CACHE_HOME:-$HOME/.cache}/esp32-hil"; mkdir -p "$CACHE"
+        exec 9>"$CACHE/rig.lock"
+        flock -w 2700 9 || {
+          echo "::error::HIL rig is busy -- another run holds it:"
+          cat "$CACHE/rig-status.json" 2>/dev/null || true
+          exit 75
+        }
+        git fetch --quiet --prune origin || echo "::warning::tester: git fetch failed, trying the commit as is"
+        git reset --quiet --hard "$RIG_SHA" \
+          || { echo "::error::tester: rig commit $RIG_SHA not reachable from origin"; exit 1; }
+        git clean --quiet -ffdx -e /hil_config.local.toml -e /.venv -e /.venvs
+        rm -rf results && mkdir results || { echo "::error::tester: can't reset results/"; exit 1; }
+        [ -d "$HOME/hil-bundles.ci" ] && { rm -rf "$HOME/hil-bundles"; mv "$HOME/hil-bundles.ci" "$HOME/hil-bundles"; }
+        export HIL_RIG_LOCK_HELD=$$ HIL_RUN_PID=$$ HIL_RUN_WHO=CI HIL_RUN_URL="$RIG_RUN_URL" HIL_RUN_WHAT
+        export HIL_BUNDLE_STAGE="$HOME/hil-bundles.ci"
+        tester/rig-lock.sh --status-write busy || true
+        # The host's fingerprint (hil.hostsummary) and its health around the session (hil.healthsummary).
+        PYTHONPATH=host python3 -m hil.sysinfo > results/host-env.json 2>/dev/null || true
+        health() { PYTHONPATH=host python3 -m hil.sysinfo --dynamic-only > "results/rig-health-$1.json" 2>/dev/null || true; }
+        health start
+        (
+        PRE
+          printf '%s\n' "$SESSION_BODY"
+          cat <<'POST'
+        ) </dev/null
+        brc=$?
+        health end
+        tester/rig-lock.sh --status-write idle "$brc" || true
+        exit $brc
+        POST
+        } | ssh hil-tester bash -s || rc=$?
+        # always pull results back (even on a test failure) for the report + artifact
+        mkdir -p results
+        rsync -a hil-tester:ESP32-BLE-Gamepad-HIL/results/ results/ || true
+        exit $rc
