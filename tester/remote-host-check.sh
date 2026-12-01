@@ -38,7 +38,16 @@ done
 
 # $1 is the board's advertised name, as it reports it (NAME?): "HILpad <board>", or "HILdev <board>" with the
 # local profile.
-forget() { "$PY" -m hil.bluetooth remove-matching "$1" >/dev/null 2>&1; }
+# Forget it on this host: the exact name, or it followed by a space (a kernel per-node name). Not
+# `hil.bluetooth remove-matching`, a substring match that would also take "HILpad esp32dev2".
+forget() {
+  "$PY" -W ignore -c 'import sys
+from hil import bluetooth as bt
+want = sys.argv[1]
+for mac, n in bt.known_devices().items():
+    if n == want or n.startswith(want + " "):
+        bt.remove(mac)' "$1" >/dev/null 2>&1
+}
 
 # CLEARBONDS on the board, after checking it answers and runs the expected profile; prints the board's
 # advertised name. A full bond store makes a newly paired host's CCC write fail with Insufficient Encryption,
@@ -79,7 +88,8 @@ try:
 except Exception as e:  # noqa: BLE001 -- any failure means absence is not confirmed
     print(f"device listing failed: {e}", file=sys.stderr)
     sys.exit(2)
-sys.exit(0 if any(bt.name_matches(n, sys.argv[1]) for n in devs.values()) else 1)' "$1"
+want = sys.argv[1]
+sys.exit(0 if any(n == want or n.startswith(want + " ") for n in devs.values()) else 1)' "$1"
 }
 
 # Reconnect with the bond the last pairing left, strictly: drop the link, then ONE connect with the stored
@@ -91,7 +101,7 @@ reconnect() {
 import sys, time
 from hil import bluetooth as bt
 name = sys.argv[1]
-mac = next((m for m, n in bt.known_devices().items() if bt.name_matches(n, name)), None)
+mac = next((m for m, n in bt.known_devices().items() if n == name or n.startswith(name + " ")), None)
 if mac is None or not bt.is_bonded(mac):
     sys.exit("reconnect FAIL: no bond left by the pairing")
 with bt.BtCtl() as c:

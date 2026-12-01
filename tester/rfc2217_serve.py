@@ -169,16 +169,22 @@ def advertised_name(device):
         ser.close()
 
 
+def same_board(name, wanted):
+    """The exact advertised name, or it followed by a space (a kernel per-node name like "HILpad esp32dev
+    Consumer Control"). Stricter than hil.names.name_matches, which also takes "HILpad esp32dev-backup": a bond
+    removed here is another board's to re-pair."""
+    return name == wanted or name.startswith(wanted + " ")
+
+
 def forget_rig_bonds(boards, cfg):
     """Unbond the served boards from this rig's BlueZ (see the module docstring). Best effort: a failure is
     logged, not fatal -- the remote session can still work if nothing here reconnects.
 
     boards: [(board name, device)]. Each board's name is what it reports (NAME?); if it doesn't answer, the
-    configured device_name / local_device_name and the HILpad / HILdev defaults. Matched by name_matches, so
-    serving esp32dev leaves a bonded "HILpad esp32dev2" alone."""
+    configured device_name / local_device_name and the HILpad / HILdev defaults. Matched by same_board, so
+    serving esp32dev leaves a bonded "HILpad esp32dev2" or "HILpad esp32dev-backup" alone."""
     try:
         from hil import bluetooth  # BlueZ over busctl: only the rig needs it, and only here
-        from hil.names import name_matches
     except ImportError as e:
         log.warning("can't unbond the boards from this rig (%s)", e)
         return
@@ -197,7 +203,7 @@ def forget_rig_bonds(boards, cfg):
         try:
             gone = []
             for mac, n in bluetooth.known_devices().items():
-                if any(name_matches(n, want) for want in names):
+                if any(same_board(n, want) for want in names):
                     bluetooth.remove(mac)
                     gone.append(mac)
             if gone:
