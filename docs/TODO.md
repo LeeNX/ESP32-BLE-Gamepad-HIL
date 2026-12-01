@@ -153,23 +153,23 @@ These ESP32-BLE-Gamepad features have **no firmware command and no test**:
   device-info tests would see, and can't help before pairing, for flashing,
   or when BLE itself is the fault.
 
-## Long-run (soak) testing on an idle rig
+## Idle soak: long-run testing on an idle rig
 
-The rig sits idle most of the day. Use that time for what CI runs can't catch
-because they last minutes: memory leaks, slow heap fragmentation, counters that
-wrap, reconnect paths that fail on the thousandth try, and thermal drift. CI
-must still win: a soak gives the rig up within a few minutes of a CI run asking
-for it.
+The rig sits idle most of the day. An **idle soak** uses that time for what CI
+runs can't catch because they last minutes: memory leaks, slow heap
+fragmentation, counters that wrap, reconnect paths that fail on the thousandth
+try, and thermal drift. CI must still win: an idle soak gives the rig up within
+a few minutes of a CI run asking for it.
 
 - [ ] **Preemptible lock holder.** Today `rig.lock` (`tester/rig-lock.sh`, and
   the raw `flock -w 2700` in `.github/workflows/hil.yml`) has one kind of
   holder. Add a second: `host/hil/riglock.py write busy` gains
-  `mode=soak preemptible=1 yield_eta_s=N` (plus board, firmware, started), and
+  `mode=idle-soak preemptible=1 yield_eta_s=N` (plus board, firmware, started), and
   `tester/rig-status.sh` shows them.
 - [ ] **CI asks the rig to yield instead of only waiting.** In `hil.yml`, before
-  the `flock`: if `rig-status.json` says the holder is a preemptible soak,
+  the `flock`: if `rig-status.json` says the holder is a preemptible idle soak,
   write a yield request (`~/.cache/esp32-hil/yield-request`, with the run id)
-  and log a notice like `Rig held by soak test (esp32s3, 14h in); yield
+  and log a notice like `Rig held by idle soak (esp32s3, 14h in); yield
   requested, expect free in ~4 min`. Then wait on the same `flock` as now. A
   CI or local holder is never asked to yield, so those runs queue exactly as
   they do today. Local `tester/test.sh` / `test-all.sh` runs do the same.
@@ -179,13 +179,13 @@ for it.
   won't start or resume while a pending marker or yield request exists, or
   until the rig has been idle for a cooldown (15–30 min, configurable).
   Markers older than the CI wait timeout count as stale and are ignored.
-- [ ] **Soak runner (`tester/soak.sh <board>`).** Short cycles (1–5 min) so
+- [ ] **Idle-soak runner (`tester/idle-soak.sh <board>`).** Short cycles (1–5 min) so
   yielding is fast: input bursts across buttons / axes / hats, a
   disconnect / reconnect, battery and Output / Feature report traffic. After
   each cycle, sample `STATS?` (`up`, `heap`, `heap_min`, `heap_big`, `reset`,
   CPU / BT load, temperature) and the host side (report latency p50 / p99,
   missed reports, reconnect count and time, BlueZ `bluetoothd` RSS) and
-  append one row to `results/soak-<board>-<start>.csv`, reusing
+  append one row to `results/idle-soak-<board>-<start>.csv`, reusing
   `host/hil/mcustats.py`'s parser. Check for a yield request between cycles.
   If there is one, disconnect cleanly, clear host BlueZ state the way the
   matrix bond / observer reset does (the next CI run must not inherit the
