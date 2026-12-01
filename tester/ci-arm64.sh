@@ -109,7 +109,9 @@ sys.exit(0 if b"OK" in s.read(2000) else 1)
 PY
   done
 }
-trap 'stop_server' EXIT
+# EXIT replaces rig_lock_acquire's own trap, so stop its health sampler here too: left running, it held the CI
+# session's lock fd and ssh output open after this script ended (the rig stayed locked, the job never finished).
+trap 'stop_server; _rl_health_stop' EXIT
 trap 'stop_server; exit 143' INT TERM
 
 # The remote side of one session: assignment lines first (printf %q), then a literal body.
