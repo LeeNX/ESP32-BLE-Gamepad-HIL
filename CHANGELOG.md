@@ -18,6 +18,8 @@ What a bump means:
 
 ## [Unreleased]
 
+## [0.10.0] — 2026-12-01
+
 ### Added
 
 - **Test the rig's boards from a second BLE host** (manual path, `docs/remote-ble-host.md`). `tester/rfc2217_serve.py`
@@ -1104,7 +1106,8 @@ descriptor + latency suite, and the Tailscale-based CI. Plus:
   `HIL_RIG_ENABLED=true` is set — so a fork with no tester wired gets a clean
   skipped run, not a failure on the missing Tailscale secret.
 
-[Unreleased]: https://github.com/LeeNX/ESP32-BLE-Gamepad-HIL/compare/v0.9.0...HEAD
+[Unreleased]: https://github.com/LeeNX/ESP32-BLE-Gamepad-HIL/compare/v0.10.0...HEAD
+[0.10.0]: https://github.com/LeeNX/ESP32-BLE-Gamepad-HIL/releases/tag/v0.10.0
 [0.9.0]: https://github.com/LeeNX/ESP32-BLE-Gamepad-HIL/releases/tag/v0.9.0
 [0.8.0]: https://github.com/LeeNX/ESP32-BLE-Gamepad-HIL/releases/tag/v0.8.0
 [0.7.0]: https://github.com/LeeNX/ESP32-BLE-Gamepad-HIL/releases/tag/v0.7.0
