@@ -81,7 +81,10 @@ mac = next((m for m, n in bt.known_devices().items() if bt.name_matches(n, name)
 if mac is None or not bt.is_bonded(mac):
     sys.exit("reconnect FAIL: no bond left by the pairing")
 with bt.BtCtl() as c:
-    c.send(f"untrust {mac}")  # BlueZ must not reconnect it by itself: this test does
+    # BlueZ must not reconnect it by itself (a trusted bond auto-reconnects): this test does, explicitly
+    bt.untrust(mac)
+    if bt._device_prop(mac, "Trusted") != "false":
+        sys.exit("reconnect FAIL: could not untrust the device, BlueZ may reconnect it by itself")
     c.send(f"disconnect {mac}")
     for _ in range(10):
         if not bt.is_connected(mac):
