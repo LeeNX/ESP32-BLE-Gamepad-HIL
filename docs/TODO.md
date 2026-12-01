@@ -165,7 +165,14 @@ a few minutes of a CI run asking for it.
   the raw `flock -w 2700` in `.github/workflows/hil.yml`) has one kind of
   holder. Add a second: `host/hil/riglock.py write busy` gains
   `mode=idle-soak preemptible=1 yield_eta_s=N` (plus board, firmware, started), and
-  `tester/rig-status.sh` shows them.
+  `tester/rig-status.sh` shows them. Every writer of the busy status needs
+  this, not only `riglock.py`'s callers: `tester/rfc2217_serve.py` takes the
+  lock and writes `busy` itself (`--lock server`, its default). So the server
+  needs a way to pass the fields through (for example `--holder-mode
+  idle-soak`), and a way to get a yield request to a remote runner (the
+  runner checks for it over its ssh link, or the server drops its clients
+  and releases the lock). Until then, an idle soak driven from a remote host
+  is **not** preemptible, and CI waits for it like any other holder.
 - [ ] **CI asks the rig to yield instead of only waiting.** In `hil.yml`, before
   the `flock`: if `rig-status.json` says the holder is a preemptible idle soak,
   write a yield request (`~/.cache/esp32-hil/yield-request`, with the run id)
@@ -175,10 +182,14 @@ a few minutes of a CI run asking for it.
   they do today. Local `tester/test.sh` / `test-all.sh` runs do the same.
 - [ ] **No grab-back race.** `flock` doesn't queue waiters fairly, so a soak
   that releases the lock could take it straight back. CI writes a "pending"
-  marker before it waits and removes it once it holds the lock. The soak
-  won't start or resume while a pending marker or yield request exists, or
-  until the rig has been idle for a cooldown (15–30 min, configurable).
-  Markers older than the CI wait timeout count as stale and are ignored.
+  marker before it waits. CI owns both the marker and the yield request: each
+  carries the run id and a timestamp, and CI removes both once it holds the
+  lock, and from an exit trap if the job fails or is cancelled first. The
+  soak won't start or resume while either exists, or until the rig has been
+  idle for a cooldown (15–30 min, configurable). Either file older than the CI
+  wait timeout (`flock -w 2700`) is stale: the soak ignores and removes it, so
+  a job killed too hard for its trap to run (runner lost, `SIGKILL`) can't
+  stop idle soaks for good.
 - [ ] **Idle-soak runner (`tester/idle-soak.sh <board>`).** Short cycles (1–5 min) so
   yielding is fast: input bursts across buttons / axes / hats, a
   disconnect / reconnect, battery and Output / Feature report traffic. After
