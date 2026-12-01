@@ -139,15 +139,28 @@ These ESP32-BLE-Gamepad features have **no firmware command and no test**:
   - **Pairing, three steps up:** (1) PoC: pair by hand once, automate
     input checks, disconnect and kept-bond reconnect; (2) drive the
     Settings pairing screens with `uiautomator dump` + `input tap`
-    (fragile across Android versions and skins); (3) a small test APK
-    calling `createBond()` / `removeBond()`, installed by adb with
-    `pm grant`. Only (3) is CI-grade.
+    (fragile across Android versions and skins); (3) a small test APK,
+    installed by adb, that pairs with `createBond()`. Only (3) can be
+    CI-grade, and only half of it is easy:
+    - *Pairing* is public API. On Android 12+ it needs only the runtime
+      `BLUETOOTH_CONNECT` permission, which `pm grant` can give an
+      adb-installed APK. The system may still show a pairing-consent
+      dialog for a Just Works pair, so expect one `uiautomator` tap.
+    - *Unpairing* is not public. `BluetoothDevice.removeBond()` is hidden
+      and needs `BLUETOOTH_PRIVILEGED`, a signature/privileged permission
+      that `pm grant` can't give. The public
+      `CompanionDeviceManager.removeBond()` needs API 36 and an
+      associated device. So unbonding means one of: a phone on Android 16+
+      with the board associated through the companion-device flow; a
+      rooted, `userdebug` or system-signed build; or tapping Settings
+      "Forget" through `uiautomator`. Try these on a real device before
+      counting (3) as the CI plan.
   - **Rig:** a phone lane like the Bluepad32 one, under the rig lock.
   - **Why now:** many phone controllers support the LL Connection
     Parameters Request procedure, like the Pi's Broadcom that hit the
     kept-bond reconnect bug (fixed in the library by asking for connection
-    parameters after encryption, LeeNX/ESP32-BLE-Gamepad branch
-    `fix-conn-params-after-encryption`). A phone would show whether
+    parameters after encryption, LeeNX/ESP32-BLE-Gamepad#4; upstream
+    issue lemmingDev/ESP32-BLE-Gamepad#362). A phone would show whether
     Android hits it too, and the library documents SInput/XInput as
     unsupported on Android, which only a real device can check.
   - If desktop's manual-pair flow gets reworked first (item above), shape
