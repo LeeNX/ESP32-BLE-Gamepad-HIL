@@ -24,6 +24,7 @@ _VENDORS = {
     29: "Qualcomm",
     70: "MediaTek",
     93: "Realtek",
+    305: "Cypress (Broadcom)",  # the Raspberry Pi 3B+'s CYW43455
 }
 
 
@@ -32,10 +33,11 @@ def host_line(env):
     if not s:
         return ""
     a = s.get("adapter") or {}
-    ctrl = a.get("name") or a.get("hci") or "?"
-    vendor = _VENDORS.get(a.get("manufacturer_id"))
-    if vendor and vendor.lower() not in ctrl.lower():
-        ctrl = f"{ctrl} ({vendor})"
+    # BlueZ's controller name is its alias, which defaults to the host name: say nothing new, so leave it out then
+    name = a.get("name") if a.get("name") not in (None, "", s.get("hostname")) else None
+    mid = a.get("manufacturer_id")
+    vendor = _VENDORS.get(mid) or (f"manufacturer {mid}" if mid is not None else None)
+    ctrl = " ".join(x for x in (vendor, f"({name})" if name else None) if x) or "?"
     parts = [
         f"**{s.get('hostname') or '?'}**",
         s.get("arch") or "?",
