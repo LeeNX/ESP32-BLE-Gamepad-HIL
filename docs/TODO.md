@@ -65,6 +65,21 @@ These ESP32-BLE-Gamepad features have **no firmware command and no test**:
   `tester/rfc2217_serve.py` per run (a user systemd unit, or over ssh from
   the remote host's job) and run `tester/remote-host-check.sh` after mimir's
   own run, under the same lock.
+- [ ] **What the arm64 lane runs, and on which controller.** Notes from the
+  Pi PoC (2026-11-30), for whichever form the lane takes:
+  - Functional and `sinput` profiles only, **no `--bench`**. Serial over the
+    network adds jitter, so its latency numbers wouldn't compare with
+    mimir's.
+  - Pick the controller on purpose: the Pi's onboard Broadcom gives more
+    coverage (it is the one that supports the LL Connection Parameters
+    Request and found the kept-bond reconnect bug), but a failure there
+    could be the controller. A second UB500 is the same controller as
+    mimir's, so any difference is the architecture or the kernel. Label
+    which one in the run header.
+  - linux-hid-sinput ships modules for the Raspberry Pi kernels
+    (`rpt-rpi-v8`). Check that its weekly new-kernel workflow picks up new
+    Pi kernels as well as Ubuntu's, or the lane goes red after every Pi
+    kernel bump.
 - [ ] **Feature-tag markers + a generated coverage gate.** `@pytest.mark.feature("hats")`
   on each test; a script diffs the tag set against a canonical feature list and
   warns (or fails) on anything untested. Self-maintaining version of the list
