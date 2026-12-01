@@ -20,6 +20,10 @@ The rig lock (tester/rig-lock.sh's flock), --lock:
   client  held only while at least one client is connected; another run can take the rig between connections.
   none    no lock: a dev box, not the rig.
 SIGTERM / Ctrl-C release the lock and mark the rig idle.
+
+With --lock server it also makes this rig's own BlueZ forget the boards it serves ("HILpad <board>"), so the rig
+doesn't keep reconnecting to them and take a board away from the remote host. A rig run that ends without its
+cleanup (a by-board run on its own; CI's matrix teardown does unbond) leaves them bonded and trusted here.
 """
 
 import argparse
@@ -138,6 +142,23 @@ class Session:
         self.alive = False
 
 
+def forget_rig_bonds(names):
+    """Unbond the served boards from this rig's BlueZ (see the module docstring). Best effort: a failure is
+    logged, not fatal -- the remote session can still work if nothing here reconnects."""
+    try:
+        from hil import bluetooth  # BlueZ over busctl: only the rig needs it, and only here
+    except ImportError as e:
+        log.warning("can't unbond the boards from this rig (%s)", e)
+        return
+    for name in names:
+        try:
+            gone = bluetooth.remove_matching(f"HILpad {name}")
+            if gone:
+                log.info("%s: unbonded from this rig: %s", name, " ".join(gone))
+        except RuntimeError as e:
+            log.warning("%s: unbond from this rig failed: %s", name, e)
+
+
 def serve(name, device, bind, tcp_port, rig):
     srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
@@ -205,6 +226,8 @@ def main(argv):
         if not rig.acquire(f"rfc2217 server {names} (remote BLE host session)"):
             print("rfc2217_serve: the rig is busy -- see tester/rig-status.sh", file=sys.stderr)
             return 75  # EX_TEMPFAIL, as CI's lock wait uses
+        # board names only: a DEVICE=PORT map has no known advertised name
+        forget_rig_bonds([n for n, _, _ in devices if "/" not in n])
     # SIGTERM (kill, systemd stop) runs the finally below, like Ctrl-C
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
 

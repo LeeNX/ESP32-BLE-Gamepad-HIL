@@ -36,6 +36,11 @@ starting encryption
   45 minutes for the lock, so **stop the server when you're done**. Ctrl-C
   or SIGTERM releases the lock and marks the rig idle. `--lock client` holds
   it only while a client is connected; `--lock none` is for a dev box.
+- **The rig's own bonds.** With the default lock, the server also makes the
+  rig's BlueZ forget the boards it serves. A rig run that ends without its
+  cleanup (a board-by-board run on its own; CI's matrix teardown does unbond)
+  leaves them bonded and trusted, and the rig then keeps reconnecting to them
+  and takes boards away from the remote host.
 - **The tunnel** is the access control: nothing listens on the LAN. The
   remote host's key on the rig is forward-only (below), so it gets the board
   ports and nothing else: no shell, no flashing.
@@ -122,6 +127,10 @@ line there, or its next run may drop it.
 
 ## Gotchas
 
+- **"No BLE device found" on some boards only?** Check that nothing else is
+  connected to them: `CONN?` on the board's console, and
+  `bluetoothctl devices Connected` on the rig. The server unbonds the rig at
+  start-up, but another host that bonded a board can still reconnect.
 - **Clear bonds between hosts.** A board holds only a few bonds. Once the
   store is full, a newly paired host pairs but gets no input: its CCC write is
   rejected with Insufficient Encryption. `remote-host-check.sh` clears them
