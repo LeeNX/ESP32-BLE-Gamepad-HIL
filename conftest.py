@@ -64,6 +64,13 @@ def pytest_addoption(parser):
     )
     parser.addoption("--repair", action="store_true", help="drop the existing bond and pair fresh")
     parser.addoption(
+        "--device-name",
+        default=None,
+        help="the name the board advertises, when it was built with a --name / $HIL_DEVICE_NAME "
+        "override and --no-flash leaves no bundle manifest to say so (tester/remote-host-check.sh "
+        "passes what the board reports with NAME?)",
+    )
+    parser.addoption(
         "--bench",
         action="store_true",
         help="run the slow latency/throughput benchmark tests "
@@ -107,7 +114,7 @@ def rigcfg(pytestconfig):
     # actual override is carried in the bundle manifest -- see the `manifest`
     # fixture and test_connection.py::test_advertised_name.
     prefix = "HILdev" if b.get("profile") == "local" else cfg["rig"]["device_name"]
-    b["device_name"] = f"{prefix} {board}"
+    b["device_name"] = pytestconfig.getoption("device_name") or f"{prefix} {board}"
     for key in ("port", "flash_port"):
         if "CHANGE-ME" in b[key]:
             pytest.exit(

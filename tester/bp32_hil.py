@@ -83,7 +83,7 @@ def section(title):
 
 # ---------------------------------------------------------------------------------------------------------------
 # Gamepad board: hil_runner, sinput profile
-pad = serial.Serial(args.gamepad_port, 115200, timeout=0.2)
+pad = serial.serial_for_url(args.gamepad_port, 115200, timeout=0.2)  # a path or rfc2217://
 
 
 def cmd(c, timeout=2.0):
@@ -110,14 +110,14 @@ class Bluepad32:
         # A board whose console bridge has no RTS -> EN (the esp32c3's FTDI: TX/RX/GND) keeps running instead, and a
         # gamepad that kept its bond has already reconnected to it -- its "HIL ready" long gone. reset_port, the
         # chip's own USB-Serial/JTAG, resets it the same way (RTS with DTR low), as esptool's hard reset does.
-        self.ser = serial.Serial()
-        self.ser.port, self.ser.baudrate, self.ser.timeout = port, 115200, 0.2
+        self.ser = serial.serial_for_url(port, do_not_open=True)  # a path or rfc2217://
+        self.ser.baudrate, self.ser.timeout = 115200, 0.2
         self.ser.dtr, self.ser.rts = False, True
         self.ser.open()
         self.rst = None
         if reset_port:
-            self.rst = serial.Serial()
-            self.rst.port, self.rst.dtr, self.rst.rts = reset_port, False, True
+            self.rst = serial.serial_for_url(reset_port, do_not_open=True)
+            self.rst.dtr, self.rst.rts = False, True
             self.rst.open()
         self.lock = threading.Lock()
         self.state, self.ready, self.features, self.log = None, None, None, []

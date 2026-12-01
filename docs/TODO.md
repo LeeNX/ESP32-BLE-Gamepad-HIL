@@ -37,9 +37,34 @@ These ESP32-BLE-Gamepad features have **no firmware command and no test**:
   platform (no FF usage in the descriptor).
 - [ ] **TX power level** (`setTXPowerLevel`) — checkable from the advertising
   data during a scan.
+- [ ] **Kept-bond reconnect.** No test drops a bonded link and checks that
+  the host reconnects with the stored keys. That's the case that broke on a
+  Raspberry Pi (the library's connection-parameter request collided with the
+  host starting encryption, ESP32-BLE-Gamepad #362), and CI stayed green on
+  every host. `tester/remote-host-check.sh` does it from outside pytest. Move
+  it into `host/tests/` (disconnect, reconnect with the bond, check the link
+  is encrypted and input still arrives) so every host checks it on every run.
+- [ ] **Connection interval actually granted.** `test_conn_interval_recorded`
+  (`host/tests/test_latency.py`) accepts 5-100 ms, and its comment says the
+  library doesn't request an interval, which isn't true: it asks for
+  7.5-8.75 ms (after encryption since LeeNX/ESP32-BLE-Gamepad#4). If the
+  request stopped working, only the weekly bench numbers would drift. Assert
+  the requested range on the default builds, or read `PEERINFO?` on every
+  run (trustworthy from NimBLE-Arduino 2.6.0).
 
 ## Reporting / infrastructure
 
+- [ ] **Second BLE host as a CI lane.** `docs/remote-ble-host.md` is the
+  manual path (a Raspberry Pi 3B+ against mimir's boards over RFC2217). A lane
+  needs the remote host in the ansible role first: the bot user and its keys,
+  everything `tester/bootstrap-host.sh` does, `rfkill unblock bluetooth` in
+  sudoers to match mimir, `tester/bootstrap-sinput.sh` plus staging the next
+  kernel's `hid-sinput` module **before** the role reboots, `HIL_BT_ADAPTER`,
+  `systemd-journal` group, and the forward-only tunnel key in mimir's
+  `authorized_keys` (added by hand on 2026-11-30). Then start
+  `tester/rfc2217_serve.py` per run (a user systemd unit, or over ssh from
+  the remote host's job) and run `tester/remote-host-check.sh` after mimir's
+  own run, under the same lock.
 - [ ] **Feature-tag markers + a generated coverage gate.** `@pytest.mark.feature("hats")`
   on each test; a script diffs the tag set against a canonical feature list and
   warns (or fails) on anything untested. Self-maintaining version of the list

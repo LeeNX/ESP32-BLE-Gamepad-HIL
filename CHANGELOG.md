@@ -18,7 +18,20 @@ What a bump means:
 
 ## [Unreleased]
 
+### Added
+
+- **Test the rig's boards from a second BLE host** (manual path, `docs/remote-ble-host.md`). `tester/rfc2217_serve.py`
+  serves the boards' consoles over RFC2217 on 127.0.0.1, for an ssh tunnel from the other host. By default it holds the
+  rig lock for its whole lifetime, so CI can't reflash the boards between a session's connections, and SIGTERM / Ctrl-C
+  mark the rig idle again. `tester/remote-host-check.sh` runs on the other host: per board it clears bonds, runs the
+  suite, then fresh-pair + kept-bond reconnect rounds (or `sinput_hil.py` with `--profile sinput`). The harness opens
+  every board port with `serial.serial_for_url()`, so `--port rfc2217://localhost:4001` works everywhere a device path
+  did. A Raspberry Pi 3B+ used this to find the ESP32-BLE-Gamepad reconnect bug (lemmingDev/ESP32-BLE-Gamepad#362).
+
 ### Fixed
+
+- **BlueZ device listing on systemd 257** (Debian 13 / Raspberry Pi OS trixie). Its `busctl` can't render
+  `GetManagedObjects` as JSON, so `hil.bluetooth` failed to list devices; it now falls back to asking each device object.
 
 - **`tester/bootstrap-sinput.sh` works on x86 testers and with current driver releases.** It only took
   `sinput-modules-*_<digits.dots>_arm64.deb`, from the Pi days, so it refused Ubuntu's

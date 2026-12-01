@@ -147,9 +147,9 @@ def _devices():
             "GetManagedObjects",
         ]
     )
-    if r.returncode != 0:
-        raise RuntimeError(f"can't enumerate BlueZ devices: {(r.stdout + r.stderr).strip()}")
     prefix = adapter_path() + "/dev_"
+    if r.returncode != 0:
+        return _devices_one_by_one(prefix, (r.stdout + r.stderr).strip())
     out = {}
     for path, ifaces in json.loads(r.stdout)["data"][0].items():
         dev = ifaces.get("org.bluez.Device1")
@@ -157,6 +157,72 @@ def _devices():
             props = {k: v.get("data") for k, v in dev.items()}
             out[props.get("Address", "")] = props
     return out
+
+
+def _devices_one_by_one(prefix, why):
+    """_devices() without GetManagedObjects: systemd 257's busctl (Debian 13 / Raspberry Pi OS trixie) can't
+    render BlueZ's reply as JSON ("Failed to create new json object: Invalid argument"; 259 can), though a single
+    object's Properties.GetAll works. So list the device objects and ask each one."""
+    r = _run(["busctl", "--list", "tree", _BLUEZ])
+    if r.returncode != 0:
+        raise RuntimeError(f"can't enumerate BlueZ devices: {why}")
+    out, failed = {}, []
+    for path in (ln.strip() for ln in r.stdout.splitlines()):
+        if not path.startswith(prefix) or "/" in path[len(prefix) :]:
+            continue
+        g = _run(
+            [
+                "busctl",
+                "--json=short",
+                "call",
+                _BLUEZ,
+                path,
+                "org.freedesktop.DBus.Properties",
+                "GetAll",
+                "s",
+                "org.bluez.Device1",
+            ]
+        )
+        try:
+            if g.returncode != 0:
+                raise ValueError((g.stdout + g.stderr).strip())
+            props = {k: v.get("data") for k, v in json.loads(g.stdout)["data"][0].items()}
+        except (ValueError, KeyError, IndexError, AttributeError):
+            # The same busctl bug hits GetAll for some devices too (nearby phones / TVs with manufacturer
+            # data): read just the properties callers use, each a plain type busctl can render.
+            try:
+                props = _device_props_basic(path)
+            except (ValueError, KeyError, AttributeError) as e:
+                failed.append((path, str(e)[:120]))
+                continue
+        out[props.get("Address", "")] = props
+    if failed:
+        # Only a device removed since the listing may be skipped: an empty or partial answer must mean "not
+        # there", never "couldn't ask" (remove_matching relies on it to clear bonds).
+        now = _run(["busctl", "--list", "tree", _BLUEZ])
+        still = {ln.strip() for ln in now.stdout.splitlines()} if now.returncode == 0 else None
+        lost = [(p, e) for p, e in failed if still is None or p in still]
+        if lost:
+            raise RuntimeError(
+                f"can't read BlueZ device {lost[0][0]}: {lost[0][1]} ({len(lost)} unreadable; {why})"
+            )
+    return out
+
+
+_BASIC_PROPS = ("Address", "Alias", "Connected")  # what known_devices() / connected_devices() read
+
+
+def _device_props_basic(path):
+    """{prop: value} for _BASIC_PROPS of one device, via get-property (one JSON line per property)."""
+    g = _run(
+        ["busctl", "--json=short", "get-property", _BLUEZ, path, "org.bluez.Device1", *_BASIC_PROPS]
+    )
+    if g.returncode != 0:
+        raise ValueError((g.stdout + g.stderr).strip())
+    values = [json.loads(ln)["data"] for ln in g.stdout.splitlines() if ln.strip()]
+    if len(values) != len(_BASIC_PROPS):
+        raise ValueError(f"expected {len(_BASIC_PROPS)} properties, got {len(values)}")
+    return dict(zip(_BASIC_PROPS, values))
 
 
 def is_services_resolved(mac):
