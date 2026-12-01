@@ -187,9 +187,14 @@ def _devices_one_by_one(prefix, why):
             if g.returncode != 0:
                 raise ValueError((g.stdout + g.stderr).strip())
             props = {k: v.get("data") for k, v in json.loads(g.stdout)["data"][0].items()}
-        except (ValueError, KeyError, IndexError, AttributeError) as e:
-            failed.append((path, str(e)[:120]))
-            continue
+        except (ValueError, KeyError, IndexError, AttributeError):
+            # The same busctl bug hits GetAll for some devices too (nearby phones / TVs with manufacturer
+            # data): read just the properties callers use, each a plain type busctl can render.
+            try:
+                props = _device_props_basic(path)
+            except (ValueError, KeyError, AttributeError) as e:
+                failed.append((path, str(e)[:120]))
+                continue
         out[props.get("Address", "")] = props
     if failed:
         # Only a device removed since the listing may be skipped: an empty or partial answer must mean "not
@@ -202,6 +207,22 @@ def _devices_one_by_one(prefix, why):
                 f"can't read BlueZ device {lost[0][0]}: {lost[0][1]} ({len(lost)} unreadable; {why})"
             )
     return out
+
+
+_BASIC_PROPS = ("Address", "Alias", "Connected")  # what known_devices() / connected_devices() read
+
+
+def _device_props_basic(path):
+    """{prop: value} for _BASIC_PROPS of one device, via get-property (one JSON line per property)."""
+    g = _run(
+        ["busctl", "--json=short", "get-property", _BLUEZ, path, "org.bluez.Device1", *_BASIC_PROPS]
+    )
+    if g.returncode != 0:
+        raise ValueError((g.stdout + g.stderr).strip())
+    values = [json.loads(ln)["data"] for ln in g.stdout.splitlines() if ln.strip()]
+    if len(values) != len(_BASIC_PROPS):
+        raise ValueError(f"expected {len(_BASIC_PROPS)} properties, got {len(values)}")
+    return dict(zip(_BASIC_PROPS, values))
 
 
 def is_services_resolved(mac):
