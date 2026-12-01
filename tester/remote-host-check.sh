@@ -36,11 +36,14 @@ done
 [ ${#maps[@]} -gt 0 ] || { echo "remote-host-check: no BOARD=PORT given (see --help)" >&2; exit 2; }
 [ -x "$PY" ] || { echo "remote-host-check: no python at $PY (set HIL_VENV or HIL_PY)" >&2; exit 2; }
 
-forget() { "$PY" -m hil.bluetooth remove-matching "HILpad $1" >/dev/null 2>&1; }
+# $1 is the board's advertised name, as it reports it (NAME?): "HILpad <board>", or "HILdev <board>" with the
+# local profile.
+forget() { "$PY" -m hil.bluetooth remove-matching "$1" >/dev/null 2>&1; }
 
-# CLEARBONDS on the board, after checking it answers and runs the expected profile. A full bond store makes a
-# newly paired host's CCC write fail with Insufficient Encryption, which would look like a remote-host fault.
-clear_bonds() {
+# CLEARBONDS on the board, after checking it answers and runs the expected profile; prints the board's
+# advertised name. A full bond store makes a newly paired host's CCC write fail with Insufficient Encryption,
+# which would look like a remote-host fault.
+board_setup() {
   "$PY" -W ignore - "$1" "$profile" <<'PY'
 import sys, time
 import serial
@@ -57,8 +60,12 @@ def ask(c):
 cfg = ask("CONFIG?")
 if f"profile={profile}" not in cfg:
     sys.exit(f"board at {url} is not running profile={profile}: {cfg.strip()[-120:] or 'no reply'}")
+name = next((ln[5:].strip() for ln in ask("NAME?").splitlines() if ln.startswith("NAME ")), "")
+if not name:
+    sys.exit(f"NAME? got no name from {url}")
 if "OK" not in ask("CLEARBONDS"):
     sys.exit(f"CLEARBONDS got no OK from {url}")
+print(name)
 PY
 }
 
@@ -72,7 +79,7 @@ try:
 except Exception as e:  # noqa: BLE001 -- any failure means absence is not confirmed
     print(f"device listing failed: {e}", file=sys.stderr)
     sys.exit(2)
-sys.exit(0 if any(bt.name_matches(n, sys.argv[1]) for n in devs.values()) else 1)' "HILpad $1"
+sys.exit(0 if any(bt.name_matches(n, sys.argv[1]) for n in devs.values()) else 1)' "$1"
 }
 
 # Reconnect with the bond the last pairing left, strictly: drop the link, then ONE connect with the stored
@@ -80,7 +87,7 @@ sys.exit(0 if any(bt.name_matches(n, sys.argv[1]) for n in devs.values()) else 1
 # after GATT resolves (a failed encryption drops it within seconds). Prints "reconnect OK in Ns" or
 # "reconnect FAIL ...".
 reconnect() {
-  timeout 150 "$PY" -W ignore - "HILpad $1" <<'PY'
+  timeout 150 "$PY" -W ignore - "$1" <<'PY'
 import sys, time
 from hil import bluetooth as bt
 name = sys.argv[1]
@@ -94,7 +101,8 @@ with bt.BtCtl() as c:
         sys.exit("reconnect FAIL: could not untrust the device, BlueZ may reconnect it by itself")
     c.send(f"disconnect {mac}")
     for _ in range(10):
-        if not bt.is_connected(mac):
+        # explicit "false" only: is_connected() is also False when the query itself fails
+        if bt._device_prop(mac, "Connected") == "false":
             break
         time.sleep(1)
     else:  # the old link would pass every check below without a reconnect
@@ -138,41 +146,41 @@ for m in "${maps[@]}"; do
   board=${m%%=*} port=${m#*=}
   case $port in *://*) url=$port ;; *) url=rfc2217://localhost:$port ;; esac
   echo "== $board ($url, profile $profile)"
-  forget "$board"
-  if ! clear_bonds "$url"; then
+  if ! name=$(board_setup "$url"); then
     verdicts+=("FAIL  $board: console check failed"); failed=1; continue
   fi
+  forget "$name"
 
   if [ "$profile" = sinput ]; then
-    out=$(timeout 600 "$PY" -W ignore tester/sinput_hil.py "$url" "HILpad $board" --cycles 3 2>&1); rc=$?
+    out=$(timeout 600 "$PY" -W ignore tester/sinput_hil.py "$url" "$name" --cycles 3 2>&1); rc=$?
     grep -E "GAPS|PASSED|FAILED|FAIL" <<<"$out" | tail -4
-    forget "$board"
+    forget "$name"
     if [ $rc -eq 0 ]; then verdicts+=("PASS  $board: sinput"); else verdicts+=("FAIL  $board: sinput rc=$rc"); failed=1; fi
     continue
   fi
 
   pytest_q 900
   suite_rc=$?
-  forget "$board"
+  forget "$name"
   ok=0
   for r in $(seq 1 "$rounds"); do
     # A round counts only if the old bond is really gone, the fresh pair passes, and the strict reconnect works.
-    known_here "$board"; known=$?
+    known_here "$name"; known=$?
     if [ $known -ne 1 ]; then
       if [ $known -eq 0 ]; then why="still known on this host after forgetting it"; else why="couldn't confirm the old bond is gone"; fi
       echo "   round $r: FAIL, $board $why"
-      forget "$board"; continue
+      forget "$name"; continue
     fi
     pair_out=$(pytest_q 300 --repair -k connection); pair_rc=$?
     echo "   pair $r: $(tail -1 <<<"$pair_out")"
     if [ $pair_rc -ne 0 ]; then
       echo "   round $r: FAIL, fresh pair rc=$pair_rc"
-      forget "$board"; continue
+      forget "$name"; continue
     fi
-    res=$(reconnect "$board" 2>&1 | tail -1)
+    res=$(reconnect "$name" 2>&1 | tail -1)
     echo "   $res"
     [[ $res == "reconnect OK"* ]] && ok=$((ok + 1))
-    forget "$board"
+    forget "$name"
   done
   v="suite rc=$suite_rc, reconnect $ok/$rounds"
   if [ $suite_rc -eq 0 ] && [ $ok -eq "$rounds" ]; then verdicts+=("PASS  $board: $v"); else verdicts+=("FAIL  $board: $v"); failed=1; fi

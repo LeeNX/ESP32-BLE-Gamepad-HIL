@@ -21,7 +21,8 @@ The rig lock (tester/rig-lock.sh's flock), --lock:
   none    no lock: a dev box, not the rig.
 SIGTERM / Ctrl-C release the lock and mark the rig idle.
 
-With --lock server it also makes this rig's own BlueZ forget the boards it serves ("HILpad <board>"), so the rig
+With --lock server it also makes this rig's own BlueZ forget the boards it serves ("HILpad <board>" or, for a
+local-profile build, "HILdev <board>"), so the rig
 doesn't keep reconnecting to them and take a board away from the remote host. A rig run that ends without its
 cleanup (a by-board run on its own; CI's matrix teardown does unbond) leaves them bonded and trusted here.
 """
@@ -152,8 +153,10 @@ def forget_rig_bonds(names):
         log.warning("can't unbond the boards from this rig (%s)", e)
         return
     for name in names:
-        try:
-            gone = bluetooth.remove_matching(f"HILpad {name}")
+        try:  # "HILpad <board>", or "HILdev <board>" for a local-profile build (firmware/include/hil_profile.h)
+            gone = [
+                m for p in ("HILpad", "HILdev") for m in bluetooth.remove_matching(f"{p} {name}")
+            ]
             if gone:
                 log.info("%s: unbonded from this rig: %s", name, " ".join(gone))
         # RuntimeError from BlueZ, plus busctl missing / bluetoothd hung
