@@ -62,10 +62,17 @@ if "OK" not in ask("CLEARBONDS"):
 PY
 }
 
-# True (0) while this host still knows a device by the board's name (bonded or just cached).
+# Does this host still know a device by the board's name (bonded or just cached)?
+# 0 = yes, 1 = no (absence confirmed), 2 = couldn't tell (BlueZ listing failed).
 known_here() {
-  "$PY" -W ignore -c 'import sys; from hil import bluetooth as bt
-sys.exit(0 if any(bt.name_matches(n, sys.argv[1]) for n in bt.known_devices().values()) else 1)' "HILpad $1"
+  "$PY" -W ignore -c 'import sys
+from hil import bluetooth as bt
+try:
+    devs = bt.known_devices()
+except Exception as e:  # noqa: BLE001 -- any failure means absence is not confirmed
+    print(f"device listing failed: {e}", file=sys.stderr)
+    sys.exit(2)
+sys.exit(0 if any(bt.name_matches(n, sys.argv[1]) for n in devs.values()) else 1)' "HILpad $1"
 }
 
 # Reconnect with the bond the last pairing left, strictly: drop the link, then ONE connect with the stored
@@ -150,8 +157,10 @@ for m in "${maps[@]}"; do
   ok=0
   for r in $(seq 1 "$rounds"); do
     # A round counts only if the old bond is really gone, the fresh pair passes, and the strict reconnect works.
-    if known_here "$board"; then
-      echo "   round $r: FAIL, $board still known on this host after forgetting it"
+    known_here "$board"; known=$?
+    if [ $known -ne 1 ]; then
+      if [ $known -eq 0 ]; then why="still known on this host after forgetting it"; else why="couldn't confirm the old bond is gone"; fi
+      echo "   round $r: FAIL, $board $why"
       forget "$board"; continue
     fi
     pair_out=$(pytest_q 300 --repair -k connection); pair_rc=$?
