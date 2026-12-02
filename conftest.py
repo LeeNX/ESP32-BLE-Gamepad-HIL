@@ -479,7 +479,8 @@ def bt_mac(rigcfg, connected_dut, pytestconfig):
                     mac = bluetooth.ensure_paired(btctl, name, known_mac=None, want_fresh=True)
                     connected_dut.wait_connected()
             find_gamepad(name, timeout=30).close()
-        except (RuntimeError, TimeoutError) as e:  # SerialError is a RuntimeError
+        # SerialError is a RuntimeError; a hung busctl in forget/remove is a TimeoutExpired
+        except (RuntimeError, TimeoutError, subprocess.TimeoutExpired) as e:
             print(
                 f"[bt] {name}: the re-pair failed ({e}); carrying on, the tests will report the state"
             )

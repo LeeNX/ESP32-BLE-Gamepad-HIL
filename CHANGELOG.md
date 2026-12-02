@@ -40,12 +40,14 @@ What a bump means:
   UHID device from 14:02 UTC kept the esp32c3's maxfeat descriptor as `hidraw0` through every later connection, and
   `hidraw.find_node` took the lowest-numbered match, so the minimal profile's `test_kernel_received_intact` failed on
   every retry (and after a fresh re-pair). `hidraw.find_node` and `evdev_utils.find_gamepad` now take the newest HID
-  device for the board (the kernel's HID sequence number only grows); `hidraw.find_nodes` lists them all, and phase 1
-  logs a warning when there's more than one (`sudo systemctl restart bluetooth` clears the stale one).
+  device for the board (the kernel's HID sequence number only grows), and `find_gamepad` takes nodes from that device
+  only, even for a buttons-only profile; `hidraw.find_nodes` lists them all, and phase 1 logs a warning when there's
+  more than one (`sudo systemctl restart bluetooth` clears the stale one).
 - **Fresh pairs are checked.** The bond removal before a fresh pair (profile switch) was fire and forget: when
   `bluetoothctl remove` didn't take, `pair` reported success on the old keys. It's now verified, with a fallback to
-  D-Bus `RemoveDevice` and a loud failure if the bond still stands. Phase 1 also compares the kernel's descriptor with
-  the firmware's (`RMAP?`) and, best effort, re-pairs from scratch once when they differ.
+  D-Bus `RemoveDevice` and a loud failure if the bond still stands or BlueZ can't say (a failed read never counts as
+  removed). Phase 1 also compares the kernel's descriptor with the firmware's (`RMAP?`) and, best effort, re-pairs
+  from scratch once when they differ.
 
 ## [0.10.0] — 2026-12-01
 

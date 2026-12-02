@@ -307,23 +307,59 @@ def remove(mac):
         raise RuntimeError(f"RemoveDevice {mac} failed: {(r.stdout + r.stderr).strip()}")
 
 
+def _bond_state(mac):
+    """True (bonded) / False (no bond) from an answer BlueZ actually gave, else None (couldn't tell).
+
+    Unlike is_bonded(), a failed read is never "not bonded": `_get_prop` returns None both for a device
+    that's gone and for a query that failed (bus timeout, bluetoothd restarting). Absence comes from a
+    listing that worked (`_devices()` raises when BlueZ can't be enumerated); otherwise a readable
+    Paired/Bonded flag decides. The one-by-one listing (systemd 257) carries no flags, so ask the object."""
+    try:
+        props = _devices().get(mac.upper())
+        if props is None:
+            return False  # no device object, so no bond
+        flags = [props.get(k) for k in ("Paired", "Bonded")]
+        if not any(isinstance(f, bool) for f in flags):
+            flags = [
+                {"true": True, "false": False}.get(_device_prop(mac, k))
+                for k in ("Paired", "Bonded")
+            ]
+    except (RuntimeError, subprocess.TimeoutExpired):
+        return None
+    if True in flags:
+        return True
+    return False if False in flags else None
+
+
 def forget(btctl, mac, timeout=5.0):
     """Drop `mac`'s bond for a fresh pair, and make sure it's really gone.
 
     `btctl.remove` only types `remove` into bluetoothctl, which doesn't say whether BlueZ did it. A bond left
     behind turns the "fresh" pair (a profile switch) into a reconnect on the old keys: `pair` reports
     AlreadyExists, which counts as success. So check, then try RemoveDevice over D-Bus, which reports BlueZ's
-    reason; raise if the bond still stands."""
+    reason; raise if the bond still stands, or if BlueZ can't say (a failed read never counts as removed)."""
+
+    def settle(deadline):  # the first True/False BlueZ gives by `deadline`, else None
+        while True:
+            state = _bond_state(mac)
+            if state is not None or time.time() > deadline:
+                return state
+            time.sleep(0.5)
+
     btctl.remove(mac)
-    if not is_bonded(mac):
+    state = settle(time.time() + timeout)
+    if state is False:
         return
+    if state is None:
+        raise RuntimeError(f"can't tell whether {mac}'s bond is gone -- BlueZ didn't answer")
     print(f"[bt] {mac} still bonded after `bluetoothctl remove` -- RemoveDevice over D-Bus")
     remove(mac)  # raises with BlueZ's reason
     deadline = time.time() + timeout
-    while is_bonded(mac):
+    while (state := _bond_state(mac)) is not False:
         if time.time() > deadline:
+            what = "still bonded" if state else "in an unknown state (BlueZ didn't answer)"
             raise RuntimeError(
-                f"{mac} is still bonded after RemoveDevice -- a fresh pair would just reuse the old bond"
+                f"{mac} is {what} after RemoveDevice -- a fresh pair could reuse the old bond"
             )
         time.sleep(0.5)
 
