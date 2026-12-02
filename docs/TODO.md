@@ -83,10 +83,12 @@ These ESP32-BLE-Gamepad features have **no firmware command and no test**:
     reports in a row: an esp32dev button 8 release + button 9 press
     (8bbe98a), then an esp32c3 button 6 release + button 7 press and one
     esp32s3 `ry` move (5c69489). mimir passed the same tests each time, so
-    the onboard controller (Bluetooth and Wi-Fi share its radio) is the
-    first suspect. `wlan0` is up again (192.168.101.17) next to `eth0`. The
-    Wi-Fi-off test in the PoC was for the reconnect bug, not this. Two A/B
-    runs: one with `wlan0` down (root, so ansible), and one on a UB500.
+    the Pi's onboard controller is the first suspect. It is not Wi-Fi
+    coexistence: on 2026-12-02, five manual `tester/ci-arm64.sh` maxfeat
+    sessions failed `test_every_button_reports_cleanly` once in three with
+    Wi-Fi blocked (esp32c3) and once in two with it on (esp32dev).
+    Reconnect was 3/3 every time. Next: the same sessions with a UB500 on
+    the Pi, which separates the controller from the arm64 kernel and BlueZ.
     Settle this before turning on the arm64 gate.
   - linux-hid-sinput ships modules for the Raspberry Pi kernels
     (`rpt-rpi-v8`). Check that its weekly new-kernel workflow picks up new
