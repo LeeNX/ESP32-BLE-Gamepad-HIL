@@ -18,6 +18,22 @@ What a bump means:
 
 ## [Unreleased]
 
+### Added
+
+- **CI test targets: x64, bp32, arm64.** `hil.yml` runs three targets, each its own job, check, job summary and results
+  artifact, one after another under the rig lock: **x64** (the suite, with the rig as the BLE central; check "HIL x64",
+  was "HIL"), **bp32** (the observer matrix, which used to run inside the suite's job; artifact `hil-results-bp32`) and
+  **arm64** (new: the Raspberry Pi 3B+ as the BLE central against the rig's boards; check "HIL arm64", artifact
+  `hil-results-arm64`). A dispatch's `targets` input picks any subset, `arm64_profiles` the arm64 profiles (push:
+  maxfeat; schedule: minimal maxfeat sinput). arm64 is report-only until the repo variable `HIL_ARM64_GATE` is `true`.
+  `tester/ci-arm64.sh` (rig) flashes the boards, serves them with `rfc2217_serve.py --lock none --unbond` under the CI
+  job's lock, and ssh's to the Pi with reverse forwards (`HIL_ARM64_HOST`, default `hil-arm64` in the rig user's ssh
+  config). The shared session (tailnet, lock, checkout reset, results) is `.github/actions/rig-session`.
+- **Reports for the new targets.** `remote-host-check.sh --results DIR` writes junit (the suite plus a
+  `test_reconnect` case per round, or a `test_sinput` case) and `remote-verdicts.md`; `host/hil/hostsummary.py` heads
+  each job summary with the BLE host (arch, distro, kernel, BlueZ, controller); `summarize.py` and `healthsummary.py`
+  take `--title`; `host/hil/junit_add.py` appends a case to a junit file.
+
 ## [0.10.0] — 2026-12-01
 
 ### Added

@@ -5,12 +5,15 @@
 # boards' consoles with tester/rfc2217_serve.py and an ssh tunnel forwards them to localhost here. The boards
 # must already be flashed with --profile on the rig; nothing is flashed from here.
 #
-#   tester/remote-host-check.sh [--profile P] [--rounds N] BOARD=PORT [BOARD=PORT ...]
+#   tester/remote-host-check.sh [--profile P] [--rounds N] [--results DIR] BOARD=PORT [BOARD=PORT ...]
 #
-#   BOARD=PORT   a board name and its forwarded TCP port (esp32dev=4001), or BOARD=rfc2217://host:port
-#   --profile P  the profile the boards run (default maxfeat). With "sinput", runs tester/sinput_hil.py
-#                (needs the hid-sinput driver loaded) instead of the suite and the reconnect rounds.
-#   --rounds N   fresh-pair + kept-bond-reconnect rounds per board (default 3; 0 skips them)
+#   BOARD=PORT    a board name and its forwarded TCP port (esp32dev=4001), or BOARD=rfc2217://host:port
+#   --profile P   the profile the boards run (default maxfeat). With "sinput", runs tester/sinput_hil.py
+#                 (needs the hid-sinput driver loaded) instead of the suite and the reconnect rounds.
+#   --rounds N    fresh-pair + kept-bond-reconnect rounds per board (default 3; 0 skips them)
+#   --results DIR also write DIR/junit-<board>-<profile>.xml (the suite, plus one test_reconnect case per round,
+#                 or one test_sinput case) and append the verdict lines to DIR/remote-verdicts.md, for CI's report
+#                 (tester/ci-arm64.sh). A board whose console check fails gets a one-case failing junit.
 #
 # Per board: clear the board's bonds and forget it here, run the functional suite (pytest --no-flash), then
 # N rounds of a fresh pair (pytest -k connection --repair) followed by a strict reconnect with the kept bond
@@ -23,18 +26,29 @@ cd "$(dirname "$0")/.." || exit 2
 PY=${HIL_PY:-${HIL_VENV:-$HOME/.venvs/hil}/bin/python}
 export PYTHONPATH=host
 
-profile=maxfeat rounds=3 maps=()
+profile=maxfeat rounds=3 results='' maps=()
 while [ $# -gt 0 ]; do
   case $1 in
     --profile) profile=$2; shift 2 ;;
     --rounds) rounds=$2; shift 2 ;;
-    -h|--help) sed -n '2,19p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    --results) results=$2; shift 2 ;;
+    -h|--help) sed -n '2,22p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *=*) maps+=("$1"); shift ;;
     *) echo "remote-host-check: unexpected argument: $1" >&2; exit 2 ;;
   esac
 done
 [ ${#maps[@]} -gt 0 ] || { echo "remote-host-check: no BOARD=PORT given (see --help)" >&2; exit 2; }
 [ -x "$PY" ] || { echo "remote-host-check: no python at $PY (set HIL_VENV or HIL_PY)" >&2; exit 2; }
+if [ -n "$results" ]; then
+  mkdir -p "$results" || exit 2
+  results=$(cd "$results" && pwd)
+fi
+
+# junit CLASSNAME NAME [--failure MSG | --skipped MSG] [--time S]: one case into this board's junit (--results only).
+junit() {
+  [ -n "$results" ] || return 0
+  "$PY" -m hil.junit_add "$results/junit-$board-$profile.xml" "$@" || echo "   (junit write failed)" >&2
+}
 
 # $1 is the board's advertised name, as it reports it (NAME?): "HILpad <board>", or "HILdev <board>" with the
 # local profile.
@@ -156,21 +170,38 @@ for m in "${maps[@]}"; do
   board=${m%%=*} port=${m#*=}
   case $port in *://*) url=$port ;; *) url=rfc2217://localhost:$port ;; esac
   echo "== $board ($url, profile $profile)"
+  [ -n "$results" ] && rm -f "$results/junit-$board-$profile.xml"
   if ! name=$(board_setup "$url"); then
+    junit test_remote_host console --failure "console check failed at $url (no reply, wrong profile, or CLEARBONDS refused)"
     verdicts+=("FAIL  $board: console check failed"); failed=1; continue
   fi
   forget "$name"
 
   if [ "$profile" = sinput ]; then
+    t0=$SECONDS
     out=$(timeout 600 "$PY" -W ignore tester/sinput_hil.py "$url" "$name" --cycles 3 2>&1); rc=$?
     grep -E "GAPS|PASSED|FAILED|FAIL" <<<"$out" | tail -4
+    [ -n "$results" ] && printf '%s\n' "$out" > "$results/sinput-$board.log"
     forget "$name"
-    if [ $rc -eq 0 ]; then verdicts+=("PASS  $board: sinput"); else verdicts+=("FAIL  $board: sinput rc=$rc"); failed=1; fi
+    if [ $rc -eq 0 ]; then
+      junit test_sinput sinput_hil --time $((SECONDS - t0))
+      verdicts+=("PASS  $board: sinput")
+    else
+      why=$(grep -E "^FAIL " <<<"$out" | head -3 | tr '\n' ' ')
+      junit test_sinput sinput_hil --time $((SECONDS - t0)) --failure "sinput_hil.py rc=$rc${why:+: $why}"
+      verdicts+=("FAIL  $board: sinput rc=$rc"); failed=1
+    fi
     continue
   fi
 
-  pytest_q 900
+  junit_args=()
+  [ -n "$results" ] && junit_args=(--junit-xml="$results/junit-$board-$profile.xml")
+  pytest_q 900 "${junit_args[@]}"
   suite_rc=$?
+  # a suite that died before pytest wrote its junit (timeout, crash) still needs a red row
+  if [ -n "$results" ] && [ $suite_rc -ne 0 ] && [ ! -s "$results/junit-$board-$profile.xml" ]; then
+    junit test_remote_host suite --failure "pytest rc=$suite_rc and no junit (timed out or crashed)"
+  fi
   forget "$name"
   ok=0
   for r in $(seq 1 "$rounds"); do
@@ -179,17 +210,25 @@ for m in "${maps[@]}"; do
     if [ $known -ne 1 ]; then
       if [ $known -eq 0 ]; then why="still known on this host after forgetting it"; else why="couldn't confirm the old bond is gone"; fi
       echo "   round $r: FAIL, $board $why"
+      junit test_reconnect "round_$r" --failure "$why"
       forget "$name"; continue
     fi
     pair_out=$(pytest_q 300 --repair -k connection); pair_rc=$?
     echo "   pair $r: $(tail -1 <<<"$pair_out")"
     if [ $pair_rc -ne 0 ]; then
       echo "   round $r: FAIL, fresh pair rc=$pair_rc"
+      junit test_reconnect "round_$r" --failure "fresh pair failed (pytest -k connection --repair rc=$pair_rc)"
       forget "$name"; continue
     fi
     res=$(reconnect "$name" 2>&1 | tail -1)
     echo "   $res"
-    [[ $res == "reconnect OK"* ]] && ok=$((ok + 1))
+    if [[ $res == "reconnect OK in "* ]]; then
+      ok=$((ok + 1))
+      took=${res#reconnect OK in }
+      junit test_reconnect "round_$r" --time "${took%s}"
+    else
+      junit test_reconnect "round_$r" --failure "${res:-reconnect gave no verdict}"
+    fi
     forget "$name"
   done
   v="suite rc=$suite_rc, reconnect $ok/$rounds"
@@ -198,4 +237,8 @@ done
 
 echo "== summary"
 printf '%s\n' "${verdicts[@]}"
+if [ -n "$results" ]; then
+  { echo "## remote $(hostname) profile=$profile rounds=$rounds $(date -u +%FT%TZ)"; printf '%s\n' "${verdicts[@]}"; } \
+    >> "$results/remote-verdicts.md"
+fi
 exit $failed

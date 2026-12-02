@@ -90,8 +90,14 @@ _rl_health_start() {
     uv_alarm="$(dirname "$h")/in0_lcrit_alarm"
     break
   done
+  # The sampler must never outlive (or out-hold) the shell that started it: a caller that replaces the EXIT trap
+  # (or dies by SIGKILL) would otherwise leave it running forever. So it closes the lock fd -- inherited, it kept
+  # the rig locked after the holder had gone -- and its stdio (an ssh session waits for every writer), and it stops
+  # when that shell is gone. ($$ in a subshell is still the parent shell's pid.)
+  local parent=$$
   (
-    while true; do
+    exec 9>&-
+    while kill -0 "$parent" 2>/dev/null; do
       sleep "${HIL_HEALTH_INTERVAL_SECS:-15}"
       local temp freq uv load
       temp=$(($(cat /sys/class/thermal/thermal_zone0/temp 2>/dev/null || echo 0) / 1000))
@@ -100,7 +106,7 @@ _rl_health_start() {
       load=$(cut -d' ' -f1-3 /proc/loadavg 2>/dev/null || echo "?")
       printf '%s,%s,%s,%s,%s\n' "$(date -Iseconds)" "$temp" "$freq" "$uv" "$load" >> "$out"
     done
-  ) &
+  ) </dev/null >/dev/null 2>&1 &
   _RL_HEALTH_PID=$!
 }
 

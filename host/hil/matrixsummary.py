@@ -135,7 +135,7 @@ def render(results_dir):
         out += ["### Failures", ""]
         for cell, log in why:
             lines = failures(results / "matrix" / log)
-            out += [f"**{cell}** (`matrix/{log}` in the hil-results artifact)", "", "```"]
+            out += [f"**{cell}** (`matrix/{log}` in the hil-results-bp32 artifact)", "", "```"]
             out += lines or ["(no FAIL line in the log -- see the lane log)"]
             out += ["```", ""]
 

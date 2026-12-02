@@ -1,25 +1,32 @@
-# Build hil_runner firmware on a GitHub-hosted runner, then flash + run the BLE
-# HID suite on the physical tester -- reached over an ephemeral Tailscale node
-# the runner brings up for the job (no self-hosted runner, no inbound ports).
+# Build hil_runner firmware on a GitHub-hosted runner, then flash + test it on the physical rig -- reached over an
+# ephemeral Tailscale node the runner brings up for each rig job (no self-hosted runner, no inbound ports).
 #
-# Runs on push, on manual dispatch, on repository_dispatch (so the library repo
-# can trigger it), and on a weekly schedule. `lib_ref` selects the
-# ESP32-BLE-Gamepad ref under test.
+# Runs on push, on manual dispatch, on repository_dispatch (so the library repo can trigger it), and on a weekly
+# schedule. `lib_ref` selects the ESP32-BLE-Gamepad ref under test.
 #
-# Two run modes (see tester/test-all.sh):
-#   default  -- parallel functional matrix (--by-board), ~1 lane per board, ~15 min.
-#               push / repository_dispatch / a plain dispatch use this.
-#   --bench  -- the sequential latency/throughput sweep, solo, ~40 min. Only the
-#               Monday schedule and a dispatch with `bench: true` run it; its
-#               loose gates aren't worth blocking every push on.
+# Three test targets, each its own job, check, job summary and results artifact. They share the rig's boards, so
+# they run one after another (x64 -> bp32 -> arm64), each under the rig lock, and each runs whatever the one before
+# it concluded. A dispatch's `targets` picks any subset (default all three).
 #
-# Then the observer matrix (tester/test-matrix.sh: each board in turn a Bluepad32
-# observer, the others gamepads, BlueZ + Bluepad32 lanes), under the same lock:
-#   quick    -- one rotation, `sinput` only, ~5 min: push / repository_dispatch.
-#   full     -- every rotation x minimal maxfeat sinput, ~35 min: the schedule.
-#   none     -- skip it (dispatch `matrix: none`).
-# Its verdicts and Bluepad32's gaps (inputs it doesn't expose) go in the job
-# summary; a failed lane fails the job.
+#   x64    the BLE HID suite with the rig itself (mimir: x86_64, Ubuntu, UB500 dongle) as the BLE central
+#          (tester/test-all.sh). Check "HIL x64", artifact hil-results.
+#            default  -- parallel functional matrix (--by-board), ~1 lane per board, ~15 min: push,
+#                        repository_dispatch, a plain dispatch.
+#            --bench  -- the sequential latency/throughput sweep, solo, ~40 min: the Monday schedule and a
+#                        dispatch with `bench: true`; its loose gates aren't worth blocking every push on.
+#   bp32   the observer matrix (tester/test-matrix.sh: each board in turn a Bluepad32 observer, the others
+#          gamepads, BlueZ + Bluepad32 lanes). Its verdicts and Bluepad32's gaps go in the job summary; a failed
+#          lane fails the job. Artifact hil-results-bp32.
+#            quick    -- one rotation, `sinput` only, ~5 min: push / repository_dispatch.
+#            full     -- every rotation x minimal maxfeat sinput, ~35 min: the schedule.
+#   arm64  the remote BLE host (docs/remote-ble-host.md): a Raspberry Pi 3B+ (arm64, Raspberry Pi OS, Broadcom
+#          onboard Bluetooth) as the central, against the rig's boards over RFC2217. tester/ci-arm64.sh flashes on
+#          the rig, serves the consoles, and ssh's from the rig to the Pi with reverse forwards. Per board: the suite
+#          plus 3 rounds of fresh pair + kept-bond reconnect (sinput: tester/sinput_hil.py). Check "HIL arm64",
+#          artifact hil-results-arm64.
+#            push / repository_dispatch: maxfeat. Schedule: minimal maxfeat sinput. Dispatch: `arm64_profiles`.
+#          Report-only while it proves itself: a red arm64 job doesn't fail the workflow until the repo variable
+#          HIL_ARM64_GATE is "true".
 #
 # Required repo secrets:
 #   TS_OAUTH_CLIENT_ID / TS_OAUTH_SECRET   Tailscale OAuth client (scope:
@@ -28,14 +35,17 @@
 #   HIL_TESTER_HOST      the tester's Tailscale MagicDNS name (e.g. hil-pi)
 #   HIL_TESTER_USER      ssh user on the tester
 #   HIL_TESTER_SSH_KEY   private key authorised on the tester (no passphrase)
+# Optional repo variables: HIL_ARM64_HOST (the remote host's ssh destination in the rig user's ~/.ssh/config,
+# default hil-arm64), HIL_ARM64_GATE (above), HIL_LIB_REPO / HIL_LIB_REF (below), HIL_LED_PIN_* (the build job).
 #
 # The tester has this repo cloned at ~/ESP32-BLE-Gamepad-HIL with
 # hil_config.local.toml filled in (board ports), its ~/.venvs/hil from
 # tester/requirements.txt, the udev rule, the ESP32(s) + a BLE adapter, and
-# Tailscale up (tester/bootstrap-host.sh installs it). The hil-test job
-# git-resets that checkout to the rig commit under test (preserving only the
-# gitignored local config), so it never drifts. It only ever flashes prebuilt
-# bundles -- no PlatformIO.
+# Tailscale up (tester/bootstrap-host.sh installs it). Each rig job (the
+# .github/actions/rig-session action) git-resets that checkout to the rig commit
+# under test (preserving only the gitignored local config), so it never drifts.
+# It only ever flashes prebuilt bundles -- no PlatformIO. tester/ci-arm64.sh
+# resets the arm64 remote host's checkout the same way.
 
 name: HIL
 
@@ -43,8 +53,8 @@ on:
   push:
     branches: [main, "hil-*"]
   schedule:
-    # Mon 02:17 UTC = 04:17 SAST -- the weekly --bench sweep + full observer
-    # matrix on main, ~50-60 min of rig time plus build/queue.
+    # Mon 02:17 UTC = 04:17 SAST -- the weekly --bench sweep, the full observer
+    # matrix and the arm64 profiles on main, ~1.5 h of rig time plus build/queue.
     # Scheduled runs are best-effort: GitHub queues them and starts them late
     # under load, worst at the top of the hour when every repo's "0 * * * *"
     # fires. With "0 2" ours started 5-10 h late (07:35-11:45 UTC, Sep-Nov
@@ -56,6 +66,9 @@ on:
     - cron: "17 2 * * 1"
   workflow_dispatch:
     inputs:
+      targets:
+        description: 'space-separated test targets: x64 (the rig as BLE host), bp32 (observer matrix), arm64 (the remote Pi as BLE host)'
+        default: "x64 bp32 arm64"
       lib_repo:
         description: ESP32-BLE-Gamepad git URL (blank = repo var HIL_LIB_REPO, else LeeNX)
         default: ""
@@ -68,20 +81,23 @@ on:
       profiles:
         # Pre-filled with every profile, so an ad-hoc run tests them all unless trimmed. Pushes and the schedule
         # don't read this input (see PROFILES below).
-        description: 'space-separated profiles; delete any to skip (blank = the push set: minimal maxfeat sinput)'
+        description: 'x64 profiles, space-separated; delete any to skip (blank = the push set: minimal maxfeat sinput)'
         default: "default specials minimal maxbtn maxfeat sinput"
       test_filter:
-        description: 'pytest -k expression for a focused run, e.g. "feature_report" or "battery or descriptor" (blank = whole suite)'
+        description: 'x64: pytest -k expression for a focused run, e.g. "feature_report" or "battery or descriptor" (blank = whole suite)'
         default: ""
       bench:
-        description: 'run the sequential --bench latency/throughput sweep (~40 min) instead of the parallel functional matrix'
+        description: 'x64: run the sequential --bench latency/throughput sweep (~40 min) instead of the parallel functional matrix'
         type: boolean
         default: false
       matrix:
-        description: 'observer matrix after the suite: quick (1 rotation, sinput), full (every rotation x minimal maxfeat sinput), none'
+        description: 'bp32 depth: quick (1 rotation, sinput), full (every rotation x minimal maxfeat sinput); none = no bp32'
         type: choice
         options: [quick, full, none]
         default: quick
+      arm64_profiles:
+        description: 'arm64 profiles, space-separated (any of default specials minimal maxbtn maxfeat sinput)'
+        default: "maxfeat"
   repository_dispatch:
     types: [hil]
 
@@ -100,7 +116,9 @@ env:
   # changes live on a fork branch not yet merged upstream) > the built-in.
   LIB_REPO: ${{ inputs.lib_repo || github.event.client_payload.lib_repo || vars.HIL_LIB_REPO || 'https://github.com/LeeNX/ESP32-BLE-Gamepad.git' }}
   LIB_REF:  ${{ inputs.lib_ref  || github.event.client_payload.lib_ref  || vars.HIL_LIB_REF  || 'master' }}
-  # Every push builds `minimal` (the smallest report, the bench low-end anchor),
+  # The targets (see the header); push, schedule and repository_dispatch run all three.
+  TARGETS: ${{ inputs.targets || 'x64 bp32 arm64' }}
+  # x64: every push builds `minimal` (the smallest report, the bench low-end anchor),
   # `maxfeat` (max features: what Bluepad32 maps from a generic gamepad) and
   # `sinput` (SInput mode; its bundles go under matrix/, which the suite skips --
   # the observer matrix tests it). The weekly `schedule` adds `specials` (the
@@ -118,16 +136,83 @@ env:
   # latency/throughput sweep; every other trigger runs the parallel functional
   # matrix (--by-board). See tester/test-all.sh.
   HIL_MODE: ${{ (github.event_name == 'schedule' || inputs.bench == true) && '--bench' || '--by-board' }}
-  # The observer matrix after the suite: full on the schedule, quick otherwise (see the header).
+  # bp32's observer-matrix depth: full on the schedule, quick otherwise (see the header).
   HIL_MATRIX: ${{ inputs.matrix || (github.event_name == 'schedule' && 'full' || 'quick') }}
+  # arm64's profiles: maxfeat on a push, more on the schedule (see the header).
+  ARM64_PROFILES: ${{ inputs.arm64_profiles || (github.event_name == 'schedule' && 'minimal maxfeat sinput' || 'maxfeat') }}
 
 jobs:
-  build:
+  # Which targets run, and what to build for them. A job-level `if:` can't read env, so the jobs below key off
+  # these outputs.
+  plan:
     # This repo always; a fork only once it has a tester wired and its secrets
     # set (TS_OAUTH_*, HIL_TESTER_*) -- then set repo variable HIL_RIG_ENABLED=true.
     # Keeps a fresh fork's Actions tab clean (skipped) instead of failing on the
     # missing Tailscale secret.
     if: github.repository == 'LeeNX/ESP32-BLE-Gamepad-HIL' || vars.HIL_RIG_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    outputs:
+      x64: ${{ steps.plan.outputs.x64 }}
+      bp32: ${{ steps.plan.outputs.bp32 }}
+      arm64: ${{ steps.plan.outputs.arm64 }}
+      build_profiles: ${{ steps.plan.outputs.build_profiles }}
+    steps:
+      - id: plan
+        run: |
+          for t in $TARGETS; do
+            case $t in x64|bp32|arm64) ;; *) echo "::error::unknown target '$t' (x64 bp32 arm64)"; exit 1 ;; esac
+          done
+          has() { [[ " $TARGETS " == *" $1 "* ]] && echo true || echo false; }
+          x64=$(has x64) bp32=$(has bp32) arm64=$(has arm64)
+          [ "$HIL_MATRIX" = none ] && bp32=false
+          # The observer matrix needs an observer and a DUT, and the quick matrix rotates esp32dev in as the observer.
+          if [ "$bp32" = true ]; then
+            # shellcheck disable=SC2086  # count the board list's words
+            set -- $BOARDS
+            if [ $# -lt 2 ]; then
+              echo "::error::bp32 needs at least two boards (an observer and a DUT), got '$BOARDS'; drop bp32 from targets"
+              exit 1
+            fi
+            if [ "$HIL_MATRIX" = quick ] && [[ " $BOARDS " != *" esp32dev "* ]]; then
+              echo "::error::the quick observer matrix uses esp32dev as the observer: add esp32dev to boards, or matrix: full"
+              exit 1
+            fi
+          fi
+          # Every selected target's profiles, so none is left without bundles: x64's, the bp32 matrix's (quick:
+          # sinput, under matrix/, which the suite skips; full: minimal maxfeat sinput) and arm64's.
+          want=""
+          [ "$x64" = true ] && want="$want $PROFILES"
+          if [ "$bp32" = true ]; then
+            if [ "$HIL_MATRIX" = full ]; then want="$want minimal maxfeat sinput"; else want="$want sinput"; fi
+          fi
+          [ "$arm64" = true ] && want="$want $ARM64_PROFILES"
+          # shellcheck disable=SC2086  # word-split the profile lists on purpose
+          build_profiles=$(printf '%s\n' $want | awk 'NF && !seen[$0]++' | xargs)
+          if [ -z "$build_profiles" ]; then
+            echo "::error::nothing to run: targets '$TARGETS', matrix $HIL_MATRIX"
+            exit 1
+          fi
+          {
+            echo "x64=$x64"
+            echo "bp32=$bp32"
+            echo "arm64=$arm64"
+            echo "build_profiles=$build_profiles"
+          } | tee -a "$GITHUB_OUTPUT"
+          yn() { [ "$1" = true ] && echo "✅" || echo "–"; }
+          {
+            echo "## HIL plan"
+            echo
+            echo "| target | runs | what |"
+            echo "|---|:-:|---|"
+            echo "| x64 | $(yn "$x64") | suite $HIL_MODE · $PROFILES${TEST_FILTER:+ · -k \`$TEST_FILTER\`} |"
+            echo "| bp32 | $(yn "$bp32") | observer matrix $HIL_MATRIX |"
+            echo "| arm64 | $(yn "$arm64") | remote host · $ARM64_PROFILES |"
+            echo
+            echo "Boards: $BOARDS · library: \`$LIB_REPO\` @ \`$LIB_REF\` · bundles built: $build_profiles"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  build:
+    needs: plan
     runs-on: ubuntu-latest
     steps:
       - name: Checkout harness
@@ -177,23 +262,15 @@ jobs:
           HIL_CONN_LED_PIN_ESP32DEV2: ${{ vars.HIL_CONN_LED_PIN_ESP32DEV2 || secrets.HIL_CONN_LED_PIN_ESP32DEV2 || '' }}
           HIL_CONN_LED_PIN_ESP32C3: ${{ vars.HIL_CONN_LED_PIN_ESP32C3 || secrets.HIL_CONN_LED_PIN_ESP32C3 || '' }}
           HIL_CONN_LED_PIN_ESP32S3: ${{ vars.HIL_CONN_LED_PIN_ESP32S3 || secrets.HIL_CONN_LED_PIN_ESP32S3 || '' }}
+          BUILD_PROFILES: ${{ needs.plan.outputs.build_profiles }}
         run: |
           cat > hil_config.local.toml <<EOF
           [rig]
           lib_dir = "$HOME/ci-lib"
           pio = "$(command -v pio)"
           EOF
-          # Plus whatever the observer matrix needs, so a dispatch's `profiles` can't leave it without bundles: quick
-          # wants sinput (under matrix/, which the suite skips), full wants minimal maxfeat sinput (the suite runs the
-          # top-level ones too).
-          case "$HIL_MATRIX" in
-            quick) need="sinput" ;;
-            full) need="minimal maxfeat sinput" ;;
-            *) need="" ;;
-          esac
-          # shellcheck disable=SC2086  # word-split the profile lists on purpose
-          build_profiles=$(printf '%s\n' $PROFILES $need | awk '!seen[$0]++' | xargs)
-          ./builder/build.sh --boards "$BOARDS" --profiles "$build_profiles"
+          # The plan job's union of every selected target's profiles.
+          ./builder/build.sh --boards "$BOARDS" --profiles "$BUILD_PROFILES"
 
       - uses: actions/upload-artifact@v6
         with:
@@ -201,13 +278,12 @@ jobs:
           path: bundles/
           retention-days: 7
 
-  # The observer matrix's Bluepad32 observers (firmware/observer, against the Bluepad32 pinned in hil_config.toml), built
+  # The bp32 target's Bluepad32 observers (firmware/observer, against the Bluepad32 pinned in hil_config.toml), built
   # by observer.yml in parallel with `build` -- they share nothing, and building them after the firmware added ~5 min
-  # before the rig could start. Skipped when the matrix is off. (`with:` can't read env, hence the expressions.)
+  # before the rig could start. (`with:` can't read env, hence the expression.)
   observers:
-    if: >-
-      (github.repository == 'LeeNX/ESP32-BLE-Gamepad-HIL' || vars.HIL_RIG_ENABLED == 'true')
-      && (inputs.matrix || 'quick') != 'none'
+    needs: plan
+    if: needs.plan.outputs.bp32 == 'true'
     uses: ./.github/workflows/observer.yml
     # For the status-LED GPIOs when they're Secrets rather than Variables (observer.yml status_leds).
     secrets: inherit
@@ -215,17 +291,18 @@ jobs:
       boards: ${{ inputs.boards || 'esp32dev esp32c3 esp32s3' }}
       status_leds: true
 
-  hil-test:
-    needs: [build, observers]
-    # Runs once the firmware is built and the observers are built or skipped (matrix off) -- never after a failure.
-    if: >-
-      always()
-      && (github.repository == 'LeeNX/ESP32-BLE-Gamepad-HIL' || vars.HIL_RIG_ENABLED == 'true')
-      && needs.build.result == 'success'
-      && (needs.observers.result == 'success' || needs.observers.result == 'skipped')
+  # x64: the BLE HID suite, with the rig as the BLE central.
+  x64:
+    name: x64 (rig as BLE host)
+    needs: [plan, build]
+    if: needs.plan.outputs.x64 == 'true'
+    # Each rig job: up to 45 min waiting for the rig lock (rig-session) plus its own worst normal run (x64: the weekly
+    # --bench sweep, ~1.5 h), with room to spare -- a cap on a hung session (a held lock, an ssh that never returns),
+    # not a budget. GitHub's default is 6 h.
+    timeout-minutes: 240
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout harness            # for the test-reporter source links
+      - name: Checkout harness            # the rig-session action, the summary scripts, test-reporter source links
         uses: actions/checkout@v5
 
       - uses: actions/download-artifact@v7
@@ -233,106 +310,45 @@ jobs:
           name: hil-bundles
           path: bundles/
 
-      - uses: actions/download-artifact@v7
-        if: env.HIL_MATRIX != 'none'
-        with:
-          name: observer-bundles
-          path: bundles/matrix/
-
-      - name: Join tailnet (ephemeral)
-        uses: tailscale/github-action@v4
-        with:
-          oauth-client-id: ${{ secrets.TS_OAUTH_CLIENT_ID }}
-          oauth-secret: ${{ secrets.TS_OAUTH_SECRET }}
-          tags: tag:ci
-
-      - name: Set up SSH to the tester
-        run: |
-          mkdir -p ~/.ssh && chmod 700 ~/.ssh
-          printf '%s\n' "${{ secrets.HIL_TESTER_SSH_KEY }}" > ~/.ssh/hil_tester
-          chmod 600 ~/.ssh/hil_tester
-          cat >> ~/.ssh/config <<EOF
-          Host hil-tester
-            HostName ${{ secrets.HIL_TESTER_HOST }}
-            User ${{ secrets.HIL_TESTER_USER }}
-            IdentityFile ~/.ssh/hil_tester
-            StrictHostKeyChecking accept-new
-            ConnectTimeout 20
-          EOF
-
       - name: Flash + test on the tester
-        env:
-          RIG_SHA: ${{ github.sha }}
-          RIG_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-        run: |
-          # bundles are build artifacts (not in git) -- push them to a *staging*
-          # dir; test-all.sh swaps it into ~/hil-bundles under the rig lock. A
-          # plain `rsync --delete` straight to ~/hil-bundles races a concurrent
-          # local scripts/hil.sh doing the same before either holds the lock.
-          rsync -a --delete bundles/ hil-tester:hil-bundles.ci/
-          # the tester runs the exact rig commit under test: fetch + hard-reset
-          # its own checkout to it (keeps only the gitignored local port config),
-          # so the checkout stays coherent instead of drifting under an rsync.
-          # RIG_SHA / RIG_RUN_URL / HIL_TEST_FILTER / HIL_MODE are prepended as
-          # assignment lines (printf %q-quoted), so the remote body can stay a
-          # literal heredoc. HIL_MODE is --by-board (parallel functional) or --bench.
-          rc=0
-          { printf 'RIG_SHA=%q RIG_RUN_URL=%q HIL_TEST_FILTER=%q HIL_MODE=%q HIL_MATRIX=%q\n' "$RIG_SHA" "$RIG_RUN_URL" "$TEST_FILTER" "$HIL_MODE" "$HIL_MATRIX"; cat <<'REMOTE'; } | ssh hil-tester bash -se || rc=$?
-          cd ~/ESP32-BLE-Gamepad-HIL
-          # one physical rig -- take the lock *before* touching the checkout, so a
-          # concurrent local run isn't reset/cleaned out from under itself. Raw
-          # flock here (not tester/rig-lock.sh): the git reset below may rewrite
-          # that script. Waits ~45 min, then fails loudly with the holder.
-          CACHE="${XDG_CACHE_HOME:-$HOME/.cache}/esp32-hil"; mkdir -p "$CACHE"
-          exec 9>"$CACHE/rig.lock"
-          flock -w 2700 9 || {
-            echo "::error::HIL rig is busy -- another run holds it:"
-            cat "$CACHE/rig-status.json" 2>/dev/null || true
-            exit 75
-          }
-          git fetch --quiet --prune origin
-          git reset --quiet --hard "$RIG_SHA" \
-            || { echo "::error::tester: rig commit $RIG_SHA not reachable from origin"; exit 1; }
-          git clean --quiet -ffdx -e /hil_config.local.toml -e /.venv -e /.venvs
-          rm -rf results && mkdir results
-          # swap staged bundles in under the lock (test-all.sh also would, but do
-          # it here too so it works when RIG_SHA predates that code)
-          [ -d "$HOME/hil-bundles.ci" ] && { rm -rf "$HOME/hil-bundles"; mv "$HOME/hil-bundles.ci" "$HOME/hil-bundles"; }
-          export HIL_RIG_LOCK_HELD=$$ HIL_RUN_PID=$$ HIL_RUN_WHO=CI HIL_RUN_URL="$RIG_RUN_URL"
-          export HIL_TEST_FILTER HIL_BUNDLE_STAGE="$HOME/hil-bundles.ci"
-          # --by-board landed in rig v0.2.0; if RIG_SHA predates it, fall back to
-          # the sequential functional run rather than feeding pytest a bad arg.
-          mode="$HIL_MODE"
-          if [ "$mode" = "--by-board" ] && ! grep -q -- '--by-board' tester/test-all.sh; then
-            echo "::warning::rig commit predates --by-board -- running sequential functional"
-            mode=""
-          fi
-          export HIL_RUN_WHAT="flash+test ${mode:-(sequential)}${HIL_TEST_FILTER:+ -k '$HIL_TEST_FILTER'}${HIL_MATRIX:+ + matrix $HIL_MATRIX}"
-          tester/rig-lock.sh --status-write busy || true
-          # host health around the whole run (uptime, dwc_otg count, temp, throttling) for the job summary
-          health() { PYTHONPATH=host python3 -m hil.sysinfo --dynamic-only > "results/rig-health-$1.json" 2>/dev/null || true; }
-          health start
-          trc=0
-          tester/test-all.sh $mode || trc=$?
-          echo; cat results/run-verdicts.md || true
-          # The observer matrix, still under this lock (test-matrix.sh inherits it via HIL_RIG_LOCK_HELD).
-          mrc=0
-          if [ "${HIL_MATRIX:-none}" != none ] && [ -x tester/test-matrix.sh ]; then
-            margs=(--lanes parallel)
-            [ "$HIL_MATRIX" = quick ] && margs+=(--rotations esp32dev --profiles sinput)
-            tester/test-matrix.sh "${margs[@]}" || mrc=$?
-          fi
-          health end
-          tester/rig-lock.sh --status-write idle "$((trc ? trc : mrc))" || true
-          exit $((trc ? trc : mrc))
-          REMOTE
-          # always pull results back (even on a test failure) for the report + artifact
-          rsync -a hil-tester:ESP32-BLE-Gamepad-HIL/results/ results/ || true
-          exit $rc
+        uses: ./.github/actions/rig-session
+        with:
+          ts-oauth-client-id: ${{ secrets.TS_OAUTH_CLIENT_ID }}
+          ts-oauth-secret: ${{ secrets.TS_OAUTH_SECRET }}
+          tester-host: ${{ secrets.HIL_TESTER_HOST }}
+          tester-user: ${{ secrets.HIL_TESTER_USER }}
+          tester-ssh-key: ${{ secrets.HIL_TESTER_SSH_KEY }}
+          what: "x64: flash+test ${{ env.HIL_MODE }} ${{ env.TEST_FILTER }}"
+          env: HIL_MODE TEST_FILTER PROFILES
+          body: |
+            export HIL_TEST_FILTER="$TEST_FILTER"
+            # test-all.sh tests every bundle it finds, and the shared build also holds the other targets' profiles
+            # (arm64's may differ from x64's): give it a dir of links to x64's own profiles only.
+            x64dir="$HOME/hil-bundles.x64"
+            { rm -rf "$x64dir" && mkdir "$x64dir"; } || { echo "::error::tester: can't make $x64dir"; exit 1; }
+            for b in "$HOME"/hil-bundles/*/; do
+              b=${b%/}
+              p=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("profile",""))' "$b/manifest.json" 2>/dev/null)
+              [[ " $PROFILES " == *" $p "* ]] && ln -s "$b" "$x64dir/"
+            done
+            export HIL_BUNDLE_DIR="$x64dir"
+            # --by-board landed in rig v0.2.0; if RIG_SHA predates it, fall back to the sequential functional run
+            # rather than feeding pytest a bad arg.
+            mode="$HIL_MODE"
+            if [ "$mode" = "--by-board" ] && ! grep -q -- '--by-board' tester/test-all.sh; then
+              echo "::warning::rig commit predates --by-board -- running sequential functional"
+              mode=""
+            fi
+            trc=0
+            # shellcheck disable=SC2086  # an empty mode is no argument
+            tester/test-all.sh $mode || trc=$?
+            echo; cat results/run-verdicts.md || true
+            exit $trc
 
       - name: Job summary
         if: always()
         run: |
+          python3 host/hil/hostsummary.py results/ --target "x64 · suite $HIL_MODE" >> "$GITHUB_STEP_SUMMARY" || true
           # post-only -- dorny/test-reporter below is the gate, so never fail here.
           # summarize.py exits 1 merely because tests failed (the summary still
           # renders fine); only a usage error (>=2) or a crash (traceback on
@@ -341,13 +357,13 @@ jobs:
             rc=0
             run_seconds_arg=()
             [ -f results/run-seconds.txt ] && run_seconds_arg=(--run-seconds "$(cat results/run-seconds.txt)")
-            python3 host/hil/summarize.py results/junit-*.xml "${run_seconds_arg[@]}" \
+            python3 host/hil/summarize.py results/junit-*.xml "${run_seconds_arg[@]}" --title Suite \
               >> "$GITHUB_STEP_SUMMARY" 2> "$RUNNER_TEMP/summarize.err" || rc=$?
             if [ "$rc" -ge 2 ] || [ -s "$RUNNER_TEMP/summarize.err" ]; then
               echo "::warning::summarize.py exited $rc -- job summary may be incomplete"
               {
                 echo
-                echo "> ⚠️ \`summarize.py\` exited $rc -- raw JUnit is in the \`hil-results\` artifact and the HIL check below."
+                echo "> ⚠️ \`summarize.py\` exited $rc -- raw JUnit is in the \`hil-results\` artifact and the HIL x64 check."
                 if [ -s "$RUNNER_TEMP/summarize.err" ]; then
                   echo '>'
                   echo '> ```'
@@ -357,13 +373,9 @@ jobs:
               } >> "$GITHUB_STEP_SUMMARY"
             fi
           else
-            { echo "## HIL"; echo; echo "No JUnit results — the tester step produced nothing (see the step log)."; } >> "$GITHUB_STEP_SUMMARY"
+            { echo "## Suite"; echo; echo "No JUnit results — the tester step produced nothing (see the step log)."; } >> "$GITHUB_STEP_SUMMARY"
           fi
-          # The observer matrix's verdicts + Bluepad32 gaps (its pass/fail gates the job via the tester step's exit code).
-          if [ "$HIL_MATRIX" != none ]; then
-            python3 host/hil/matrixsummary.py results/ >> "$GITHUB_STEP_SUMMARY" || true
-          fi
-          # The tester host's uptime + dwc_otg warnings (+ this run's delta), temperature, throttling.
+          # The tester host's uptime + dwc_otg / BT hardware-error counts (+ this run's delta), temperature, throttling.
           python3 host/hil/healthsummary.py results/ >> "$GITHUB_STEP_SUMMARY" || true
           # Each board's on-die temperature, CPU and BLE load, heap and reset reason (hil/mcustats.py; STATS? samples).
           python3 host/hil/mcustats.py results/ >> "$GITHUB_STEP_SUMMARY" || true
@@ -378,6 +390,132 @@ jobs:
         if: always()
         uses: dorny/test-reporter@v3
         with:
-          name: HIL
+          name: HIL x64
           path: results/junit-*.xml
+          reporter: java-junit
+
+  # bp32: the observer matrix. After x64 whatever its verdict (the targets are independent); never after a failed
+  # build, nor once the run is cancelled (`!cancelled()`, not `always()`). Gated by the tester step's exit code (no junit).
+  bp32:
+    name: bp32 (observer matrix)
+    needs: [plan, build, observers, x64]
+    if: >-
+      !cancelled()
+      && needs.plan.outputs.bp32 == 'true'
+      && needs.build.result == 'success'
+      && needs.observers.result == 'success'
+    timeout-minutes: 150  # lock wait + the weekly full matrix (see x64)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout harness
+        uses: actions/checkout@v5
+
+      - uses: actions/download-artifact@v7
+        with:
+          name: hil-bundles
+          path: bundles/
+
+      - uses: actions/download-artifact@v7
+        with:
+          name: observer-bundles
+          path: bundles/matrix/
+
+      - name: Observer matrix on the tester
+        uses: ./.github/actions/rig-session
+        with:
+          ts-oauth-client-id: ${{ secrets.TS_OAUTH_CLIENT_ID }}
+          ts-oauth-secret: ${{ secrets.TS_OAUTH_SECRET }}
+          tester-host: ${{ secrets.HIL_TESTER_HOST }}
+          tester-user: ${{ secrets.HIL_TESTER_USER }}
+          tester-ssh-key: ${{ secrets.HIL_TESTER_SSH_KEY }}
+          what: "bp32: observer matrix ${{ env.HIL_MATRIX }}"
+          env: HIL_MATRIX
+          body: |
+            margs=(--lanes parallel)
+            [ "$HIL_MATRIX" = quick ] && margs+=(--rotations esp32dev --profiles sinput)
+            tester/test-matrix.sh "${margs[@]}"
+
+      - name: Job summary
+        if: always()
+        run: |
+          python3 host/hil/hostsummary.py results/ --target "bp32 · observer matrix $HIL_MATRIX" >> "$GITHUB_STEP_SUMMARY" || true
+          # The matrix's verdicts + Bluepad32 gaps (its pass/fail gates the job via the tester step's exit code).
+          python3 host/hil/matrixsummary.py results/ >> "$GITHUB_STEP_SUMMARY" || true
+          python3 host/hil/healthsummary.py results/ >> "$GITHUB_STEP_SUMMARY" || true
+          python3 host/hil/mcustats.py results/ >> "$GITHUB_STEP_SUMMARY" || true
+
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: hil-results-bp32
+          path: results/
+
+  # arm64: the remote Pi as the BLE central. Last, whatever x64 and bp32 concluded (unless the run is cancelled).
+  arm64:
+    name: arm64 (remote Pi as BLE host)
+    needs: [plan, build, x64, bp32]
+    if: >-
+      !cancelled()
+      && needs.plan.outputs.arm64 == 'true'
+      && needs.build.result == 'success'
+    # Report-only until the lane has proven stable: its check still goes red, the workflow doesn't. Set the repo
+    # variable HIL_ARM64_GATE=true to make it gate like x64.
+    continue-on-error: ${{ vars.HIL_ARM64_GATE != 'true' }}
+    timeout-minutes: 120  # lock wait + the weekly three profiles, ~35 min (see x64)
+    runs-on: ubuntu-latest
+    env:
+      HIL_ARM64_HOST: ${{ vars.HIL_ARM64_HOST || 'hil-arm64' }}
+    steps:
+      - name: Checkout harness
+        uses: actions/checkout@v5
+
+      - uses: actions/download-artifact@v7
+        with:
+          name: hil-bundles
+          path: bundles/
+
+      - name: Flash on the rig + test from the remote host
+        uses: ./.github/actions/rig-session
+        with:
+          ts-oauth-client-id: ${{ secrets.TS_OAUTH_CLIENT_ID }}
+          ts-oauth-secret: ${{ secrets.TS_OAUTH_SECRET }}
+          tester-host: ${{ secrets.HIL_TESTER_HOST }}
+          tester-user: ${{ secrets.HIL_TESTER_USER }}
+          tester-ssh-key: ${{ secrets.HIL_TESTER_SSH_KEY }}
+          what: "arm64: remote host ${{ env.HIL_ARM64_HOST }}, ${{ env.ARM64_PROFILES }}"
+          env: ARM64_PROFILES BOARDS HIL_ARM64_HOST
+          body: |
+            [ -x tester/ci-arm64.sh ] || { echo "::error::rig commit predates tester/ci-arm64.sh"; exit 1; }
+            export HIL_ARM64_HOST
+            tester/ci-arm64.sh --profiles "$ARM64_PROFILES" --boards "$BOARDS"
+
+      - name: Job summary
+        if: always()
+        run: |
+          python3 host/hil/hostsummary.py results/arm64/ --target "arm64 · remote BLE host" >> "$GITHUB_STEP_SUMMARY" || true
+          if ls results/arm64/junit-*.xml >/dev/null 2>&1; then
+            python3 host/hil/summarize.py results/arm64/junit-*.xml --title "Suite + reconnect rounds" \
+              >> "$GITHUB_STEP_SUMMARY" 2> "$RUNNER_TEMP/summarize.err" || true
+            if [ -s "$RUNNER_TEMP/summarize.err" ]; then
+              echo "::warning::summarize.py: $(head -1 "$RUNNER_TEMP/summarize.err")"
+            fi
+          else
+            { echo "## Suite + reconnect rounds"; echo; echo "No JUnit results from the remote host (see the step log)."; } >> "$GITHUB_STEP_SUMMARY"
+          fi
+          python3 host/hil/healthsummary.py results/arm64/ --title "Remote host health" >> "$GITHUB_STEP_SUMMARY" || true
+          python3 host/hil/healthsummary.py results/ --title "Rig health (flashing + serial)" >> "$GITHUB_STEP_SUMMARY" || true
+          python3 host/hil/mcustats.py results/arm64/ >> "$GITHUB_STEP_SUMMARY" || true
+
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: hil-results-arm64
+          path: results/
+
+      - name: Publish test report
+        if: always()
+        uses: dorny/test-reporter@v3
+        with:
+          name: HIL arm64
+          path: results/arm64/junit-*.xml
           reporter: java-junit

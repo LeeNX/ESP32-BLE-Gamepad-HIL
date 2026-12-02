@@ -6,7 +6,8 @@ invisible to it. A second BLE host fixes that without moving any boards: the
 boards stay plugged into the rig, which still flashes them, and the other host
 reaches their serial consoles over the network.
 
-This is a **manual path**, not a CI lane. It's how the Raspberry Pi 3B+
+This page is the **manual path**; CI runs the same check as its **arm64
+target** ([below](#the-ci-target)). It's how the Raspberry Pi 3B+
 (Broadcom onboard controller, Raspberry Pi OS trixie, arm64) found a bug that
 mimir's Realtek dongle never shows: a bonded host could never reconnect,
 because the library's connection-parameter request collided with the host
@@ -150,11 +151,56 @@ line there, or its next run may drop it.
 - **Kernel updates** on the remote host need the matching `hid-sinput` module
   staged before the reboot, or the SInput lane fails until someone stages it.
 
+## The CI target
+
+`hil.yml`'s **arm64** job runs this check on every push (`maxfeat`) and on the
+weekly schedule (`minimal maxfeat sinput`), after the x64 and bp32 targets.
+It turns the manual session around: the rig starts everything, inside the CI
+job's own rig lock, so nothing outlives the job.
+
+```text
+ GitHub runner --tailnet--> rig (mimir), under the CI job's rig lock
+                              tester/ci-arm64.sh, per profile:
+                                flash.py each board
+                                rfc2217_serve.py --lock none --unbond esp32dev=4001 ...
+                                ssh -R 4001:127.0.0.1:4001 ... hil-arm64   ----LAN---->  Pi
+                                                                remote-host-check.sh --results results
+                              copy the Pi's results/ to results/arm64/, CLEARBONDS every board
+```
+
+- **No key from the Pi to the rig.** The rig ssh's to the Pi, and the reverse
+  forwards (`-R`) bind the board ports on the Pi's loopback for exactly as long
+  as the session. The manual tunnel key isn't used.
+- **Setup.** On the rig, as the test user: a key (`~/.ssh/id_hil-arm64`), a
+  `Host hil-arm64` entry in `~/.ssh/config` (`HostName`, `User`,
+  `IdentityFile`, `IdentitiesOnly yes`, `StrictHostKeyChecking yes`), and the
+  Pi's host key in `known_hosts` (compare the fingerprint with the Pi's own
+  `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub`). On the Pi, in the test
+  user's `authorized_keys`:
+
+  ```text
+  from="<rig addresses>",restrict,port-forwarding,permitlisten="4001",permitlisten="4002",permitlisten="4003" ssh-ed25519 AAAA... rig CI hop
+  ```
+
+  `restrict` turns off the pty and agent forwarding, and `permitlisten` limits
+  `-R` to the board ports. A different ssh destination goes in the repo variable
+  `HIL_ARM64_HOST`.
+- **The Pi's checkout** is hard-reset to the commit under test, as the rig's
+  is, so it needs the same `origin` and a clean tree. Each session takes the
+  Pi's own rig lock, so a manual session there makes CI wait (10 min at most).
+- **Results**: `results/arm64/` in the `hil-results-arm64` artifact: per-board
+  junit (the suite, plus a `test_reconnect` case per round or a `test_sinput`
+  case), `remote-verdicts.md`, the Pi's `host-env.json`, health samples and MCU
+  CSVs, and the rig's flash records and server logs.
+- **Report-only** while it proves itself: a red arm64 job shows on its "HIL
+  arm64" check but doesn't fail the workflow. Set the repo variable
+  `HIL_ARM64_GATE=true` to make it gate.
+- **Ad hoc**: dispatch `hil.yml` with `targets: arm64` and the profiles in
+  `arm64_profiles`.
+
 ## Not done yet
 
-- A CI lane. It needs the remote host's setup in configuration management
-  (user, sudoers, sinput staging on kernel bumps, the tunnel key) and the
-  server started per run, for example as a user systemd unit or over ssh from
-  the remote host's CI job.
+- The remote host's setup in configuration management (user, sudoers, sinput
+  staging on kernel bumps, the tunnel and CI keys): `docs/TODO.md`.
 - A kept-bond reconnect test in the suite itself, so every host, the rig
   included, checks it on every run (docs/TODO.md).

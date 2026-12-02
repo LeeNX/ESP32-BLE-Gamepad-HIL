@@ -54,31 +54,45 @@ These ESP32-BLE-Gamepad features have **no firmware command and no test**:
 
 ## Reporting / infrastructure
 
-- [ ] **Second BLE host as a CI lane.** `docs/remote-ble-host.md` is the
-  manual path (a Raspberry Pi 3B+ against mimir's boards over RFC2217). A lane
-  needs the remote host in the ansible role first: the bot user and its keys,
-  everything `tester/bootstrap-host.sh` does, `rfkill unblock bluetooth` in
-  sudoers to match mimir, `tester/bootstrap-sinput.sh` plus staging the next
-  kernel's `hid-sinput` module **before** the role reboots, `HIL_BT_ADAPTER`,
-  `systemd-journal` group, and the forward-only tunnel key in mimir's
-  `authorized_keys` (added by hand on 2026-11-30). Then start
-  `tester/rfc2217_serve.py` per run (a user systemd unit, or over ssh from
-  the remote host's job) and run `tester/remote-host-check.sh` after mimir's
-  own run, under the same lock.
-- [ ] **What the arm64 lane runs, and on which controller.** Notes from the
-  Pi PoC (2026-11-30), for whichever form the lane takes:
-  - Functional and `sinput` profiles only, **no `--bench`**. Serial over the
-    network adds jitter, so its latency numbers wouldn't compare with
-    mimir's.
-  - Pick the controller on purpose: the Pi's onboard Broadcom gives more
-    coverage (it is the one that supports the LL Connection Parameters
-    Request and found the kept-bond reconnect bug), but a failure there
-    could be the controller. A second UB500 is the same controller as
-    mimir's, so any difference is the architecture or the kernel. Label
-    which one in the run header.
+- [ ] **The arm64 remote host in the ansible role.** The CI target exists
+  (`hil.yml` arm64 job, `tester/ci-arm64.sh`), but the Pi and its access were
+  set up by hand. The role needs: the bot user and its keys, everything
+  `tester/bootstrap-host.sh` does, `rfkill unblock bluetooth` in sudoers to
+  match mimir, `tester/bootstrap-sinput.sh` plus staging the next kernel's
+  `hid-sinput` module **before** the role reboots, `HIL_BT_ADAPTER`, the
+  `systemd-journal` group, the forward-only tunnel key in mimir's
+  `authorized_keys` (manual path, added by hand 2026-11-30), and for CI (added
+  by hand 2026-12-01): mimir bot's `~/.ssh/id_hil-arm64` + its `Host hil-arm64`
+  entry in `~/.ssh/config` + the Pi's host key in its `known_hosts`, and on the
+  Pi the matching `authorized_keys` line
+  (`from="192.168.101.32,192.168.101.33",restrict,port-forwarding,permitlisten="4001",permitlisten="4002",permitlisten="4003"`).
+- [ ] **Gate on arm64.** Once the arm64 target has a run of green pushes, set
+  the repo variable `HIL_ARM64_GATE=true` so a red arm64 job fails the workflow.
+- [ ] **The arm64 target's controller and kernels.** Notes from the Pi PoC
+  (2026-11-30); the CI target (`tester/ci-arm64.sh`) already runs functional
+  and `sinput` profiles only, with no `--bench` (serial over the network adds
+  jitter, so its latency numbers wouldn't compare with mimir's), and its job
+  summary names the BLE controller (`hil.hostsummary`). Still open:
+  - Pick the controller on purpose. The Pi's onboard Broadcom (Cypress
+    CYW43455, used today) gives more coverage: it supports the LL Connection
+    Parameters Request and found the kept-bond reconnect bug. But a failure
+    there could be the controller. A second UB500 is the same controller as
+    mimir's, so any difference would be the architecture or the kernel.
+  - Find out why the Pi drops input reports. In the first CI runs
+    (2026-12-01) reconnect was 3/3 on every board, but the Pi lost two
+    reports in a row: an esp32dev button 8 release + button 9 press
+    (8bbe98a), then an esp32c3 button 6 release + button 7 press and one
+    esp32s3 `ry` move (5c69489). mimir passed the same tests each time, so
+    the Pi's onboard controller is the first suspect. It is not Wi-Fi
+    coexistence: on 2026-12-02, five manual `tester/ci-arm64.sh` maxfeat
+    sessions failed `test_every_button_reports_cleanly` once in three with
+    Wi-Fi blocked (esp32c3) and once in two with it on (esp32dev).
+    Reconnect was 3/3 every time. Next: the same sessions with a UB500 on
+    the Pi, which separates the controller from the arm64 kernel and BlueZ.
+    Settle this before turning on the arm64 gate.
   - linux-hid-sinput ships modules for the Raspberry Pi kernels
     (`rpt-rpi-v8`). Check that its weekly new-kernel workflow picks up new
-    Pi kernels as well as Ubuntu's, or the lane goes red after every Pi
+    Pi kernels as well as Ubuntu's, or the target goes red after every Pi
     kernel bump.
 - [ ] **Feature-tag markers + a generated coverage gate.** `@pytest.mark.feature("hats")`
   on each test; a script diffs the tag set against a canonical feature list and

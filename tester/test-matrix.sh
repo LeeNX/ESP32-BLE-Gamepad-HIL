@@ -253,7 +253,7 @@ for obs in "${ROTATIONS[@]}"; do
       summary+=("$line")
       if [[ $rc != 0 ]]; then
         fail=1
-        # Name what failed here, not just the count: the lane log is only in the hil-results artifact. Same
+        # Name what failed here, not just the count: the lane log is only in the hil-results-bp32 artifact. Same
         # pattern as host/hil/matrixsummary.py -- the HIL scripts' "FAIL <check>", pytest -ra's "FAILED/ERROR id",
         # and a crash's final "SomeError: message" (a lane that dies pairing has no FAIL line at all). -a on every
         # grep of a lane log: observer console noise (a NUL) makes grep call it binary and print no lines.
