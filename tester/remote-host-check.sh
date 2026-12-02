@@ -108,22 +108,21 @@ sys.exit(0 if any(n == want or n.startswith(want + " ") for n in devs.values()) 
 
 # Reconnect with the bond the last pairing left, strictly: drop the link, then connect with the stored keys --
 # no pairing (ensure_paired would fall back to it) -- and the link must still be up 5 s after GATT resolves (a
-# failed encryption drops it within seconds). Prints "reconnect OK in Ns[, after N link-setup retries]" or
+# failed encryption drops it within seconds). Prints "reconnect OK in Ns[, after N connect retries (...)]" or
 # "reconnect FAIL ...", with bluetoothctl's error on a failed connect.
 #
-# The one retry allowed: a connection that never got established (HCI 0x3e), up to LINK_RETRIES times. Every
-# host retries those, and a marginal radio (the Pi 3B+: 10-80% of connections, by adapter) would otherwise fail
-# the round on link setup alone. bluetoothctl reports it as le-connection-unknown: the kernel has no errno for
-# 0x3e (bt_to_errno -> ENOSYS). A rejected key (the host drops the link: le-connection-abort-by-local), a
-# timeout, or anything else still fails at once, so the encryption collision this test exists for
-# (ESP32-BLE-Gamepad #362) still fails it. (BlueZ's Device1.Disconnected signal would name the reason
-# directly, but the Pi's BlueZ 5.82 doesn't have it.)
+# A failed connect is retried up to CONNECT_RETRIES times. On the Pi 3B+ 17-20% of connections never get
+# established (HCI 0x3e, with either adapter), so one attempt failed rounds on link setup alone; every host
+# retries those. The retry can't be limited to 0x3e: the Pi's BlueZ 5.82 reports it and a dropped link alike
+# (le-connection-abort-by-local) and has no Device1.Disconnected signal. A failure that repeats -- the
+# encryption collision this test exists for (ESP32-BLE-Gamepad #362) -- still fails all attempts, and every
+# retry and its error is in the verdict, so an occasional one stays visible. Everything after the link is up
+# (GATT, the 5 s hold, the bond) gets no retry.
 reconnect() {
   timeout 150 "$PY" -W ignore - "$1" <<'PY'
 import sys, time
 from hil import bluetooth as bt
-LINK_RETRIES = 2
-LINK_SETUP = "le-connection-unknown"  # 0x3e, see above
+CONNECT_RETRIES = 2
 name = sys.argv[1]
 mac = next((m for m, n in bt.known_devices().items() if n == name or n.startswith(name + " ")), None)
 if mac is None or not bt.is_bonded(mac):
@@ -143,16 +142,21 @@ with bt.BtCtl() as c:
         sys.exit("reconnect FAIL: the old link never dropped")
     time.sleep(3)
     t = time.monotonic()
-    why, retries = None, 0
+    why, errs = None, []
     while True:
         err = c.connect_error(mac)
         if err is None and bt.is_connected(mac):
             break
-        if err and LINK_SETUP in err and retries < LINK_RETRIES:
-            retries += 1
+        if err is None:  # bluetoothctl said it connected, but the link isn't up
+            err = "not connected"
+        else:
+            err = err.removeprefix("Failed to connect: ").removeprefix("org.bluez.Error.Failed ")
+            err = err or "no reply from bluetoothctl"
+        if len(errs) < CONNECT_RETRIES:
+            errs.append(err)
             time.sleep(2)
             continue
-        why = f"connect failed ({err.removeprefix('Failed to connect: ') or 'no reply from bluetoothctl'})" if err is not None else "connect failed (not connected)"
+        why = f"connect failed ({err})"
         break
     if why is None:
         if not bt.wait_services_resolved(mac):
@@ -164,7 +168,7 @@ with bt.BtCtl() as c:
                 why = "link dropped within 5 s of connecting"
             elif not bt.is_bonded(mac):
                 why = "bond gone after the reconnect"
-    note = f", after {retries} link-setup retr{'y' if retries == 1 else 'ies'}" if retries else ""
+    note = f", after {len(errs)} connect retr{'y' if len(errs) == 1 else 'ies'} ({'; '.join(errs)})" if errs else ""
     if why:
         print(f"reconnect FAIL after {time.monotonic() - t:.1f}s: {why}{note}")
     else:

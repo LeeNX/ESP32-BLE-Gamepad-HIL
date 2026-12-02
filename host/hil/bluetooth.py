@@ -549,11 +549,9 @@ class BtCtl:
         else bluetoothctl's "Failed to connect: org.bluez.Error.Failed le-connection-..." line,
         or "" when neither showed up within `timeout`.
 
-        The le-connection-* code is BlueZ's name for the kernel's errno (src/error.c), which comes
-        from the HCI reason (net/bluetooth/lib.c bt_to_errno). It tells a link that never got
-        established (0x3e: not in the table, so ENOSYS, "le-connection-unknown") from a key the
-        peer rejected (the host then drops the link, 0x16 -> ECONNABORTED,
-        "le-connection-abort-by-local")."""
+        The code doesn't say why the link failed: on the Pi 3B+ (BlueZ 5.82) a connection that never
+        got established (HCI 0x3e) and a dropped link both come back as le-connection-abort-by-local.
+        It's for the record (a test's failure message), not for deciding what to do."""
         with self._lock:
             start_len = len(self._buf)
         self.send(f"connect {mac}")

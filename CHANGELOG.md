@@ -34,15 +34,17 @@ What a bump means:
   each job summary with the BLE host (arch, distro, kernel, BlueZ, controller); `summarize.py` and `healthsummary.py`
   take `--title`; `host/hil/junit_add.py` appends a case to a junit file.
 - **`hil.bluetooth.BtCtl.connect_error()`**: connects like `connect()`, and returns bluetoothctl's
-  `Failed to connect: ... le-connection-*` line when it fails.
+  `Failed to connect: ...` line when it fails.
 
 ### Changed
 
-- **The remote host's strict reconnect retries link setup only.** A connection that never got established (HCI
-  `0x3e`, which bluetoothctl reports as `le-connection-unknown`) is retried up to twice, and the verdict says so
-  (`reconnect OK in 7.2s, after 1 link-setup retry`). A rejected key (`le-connection-abort-by-local`), a timeout, or
-  anything else still fails the round at once, and a failed connect now names bluetoothctl's error. On the Pi 3B+,
-  10-80% of connections fail that way depending on the adapter, which failed rounds on link setup alone.
+- **The remote host's strict reconnect retries a failed connect** up to twice, and the verdict lists each retry
+  with bluetoothctl's error (`reconnect OK in 7.2s, after 1 connect retry (le-connection-abort-by-local)`). On the
+  Pi 3B+ 17-20% of connections never get established (HCI `0x3e`), which failed rounds on link setup alone. The
+  retry can't be limited to `0x3e`: the Pi's BlueZ 5.82 reports it and a dropped link the same way. A failure that
+  repeats, like the encryption collision this test exists for, still fails all three attempts, and everything
+  after the link is up (GATT, the 5 s hold, the bond) gets no retry. A failed connect now names bluetoothctl's
+  error.
 
 ### Fixed
 
