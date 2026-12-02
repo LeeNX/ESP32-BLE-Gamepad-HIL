@@ -34,6 +34,8 @@ FIELDS = (
     "stack_loop",
     "stack_ble",
     "reports",
+    "notify_ok",  # input-report notifications NimBLE accepted since boot (library with the counters)
+    "notify_fail",  # ... and refused: reports the host never got
     "took_us",
 )
 
@@ -48,6 +50,8 @@ _INT_KEYS = {
     "stack_loop",
     "stack_ble",
     "reports",
+    "notify_ok",
+    "notify_fail",
     "took_us",
 }
 _FLOAT_KEYS = {"temp", "cpu0", "cpu1", "bt"}
@@ -132,6 +136,8 @@ def row_from_stats(stats, board, profile, phase, test=""):
         "stack_loop": stats.get("stack_loop"),
         "stack_ble": stats.get("stack_ble"),
         "reports": stats.get("reports", stats.get("states")),
+        "notify_ok": stats.get("notify_ok"),
+        "notify_fail": stats.get("notify_fail"),
         "took_us": stats.get("took_us"),
     }
 

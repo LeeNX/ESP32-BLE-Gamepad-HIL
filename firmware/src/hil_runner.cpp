@@ -79,6 +79,15 @@ static void printStats()
     n += snprintf(buf + n, sizeof buf - n, " conn=%d stack_loop=%u stack_ble=%s reports=%lu",
                   bleGamepad.isConnected() ? 1 : 0, (unsigned)uxTaskGetStackHighWaterMark(nullptr), bleStack,
                   (unsigned long)reportsSent);
+#ifdef BLE_GAMEPAD_HAS_NOTIFY_STATS
+    // Input-report notifications NimBLE accepted / refused since boot: a refused one never reached the host.
+    if (n < (int)sizeof buf)
+        n += snprintf(buf + n, sizeof buf - n, " notify_ok=%lu notify_fail=%lu",
+                      (unsigned long)bleGamepad.getNotifyOkCount(), (unsigned long)bleGamepad.getNotifyFailedCount());
+#else
+    if (n < (int)sizeof buf)
+        n += snprintf(buf + n, sizeof buf - n, " notify_ok=na notify_fail=na");  // library without the counters
+#endif
     if (n < (int)sizeof buf)
         snprintf(buf + n, sizeof buf - n, " took_us=%lu", (unsigned long)(esp_timer_get_time() - t0));
     Serial.println(buf);
