@@ -544,6 +544,31 @@ class BtCtl:
             time.sleep(0.3)
         return None
 
+    def connect_error(self, mac, timeout=20):
+        """`connect <mac>`, like connect(), but returns what went wrong: None once it connected,
+        else bluetoothctl's "Failed to connect: org.bluez.Error.Failed le-connection-..." line,
+        or "" when neither showed up within `timeout`.
+
+        The le-connection-* code is BlueZ's name for the kernel's errno (src/error.c), which comes
+        from the HCI reason (net/bluetooth/lib.c bt_to_errno). It tells a link that never got
+        established (0x3e: not in the table, so ENOSYS, "le-connection-unknown") from a key the
+        peer rejected (the host then drops the link, 0x16 -> ECONNABORTED,
+        "le-connection-abort-by-local")."""
+        with self._lock:
+            start_len = len(self._buf)
+        self.send(f"connect {mac}")
+        deadline = time.time() + timeout
+        while time.time() < deadline:
+            with self._lock:
+                recent = list(self._buf)[start_len:]
+            for line in recent:
+                if "Connection successful" in line or "ServicesResolved: yes" in line:
+                    return None
+                if "Failed to connect" in line:
+                    return line[line.index("Failed to connect") :].strip()
+            time.sleep(0.3)
+        return ""
+
     def scan_find(self, name_contains, timeout=70):
         """Wait until `bluetoothctl devices` lists a match, re-arming discovery
         as needed. Only trust the devices list, never scrollback."""

@@ -106,14 +106,24 @@ want = sys.argv[1]
 sys.exit(0 if any(n == want or n.startswith(want + " ") for n in devs.values()) else 1)' "$1"
 }
 
-# Reconnect with the bond the last pairing left, strictly: drop the link, then ONE connect with the stored
-# keys -- no pairing, no retry (ensure_paired would fall back to both) -- and the link must still be up 5 s
-# after GATT resolves (a failed encryption drops it within seconds). Prints "reconnect OK in Ns" or
-# "reconnect FAIL ...".
+# Reconnect with the bond the last pairing left, strictly: drop the link, then connect with the stored keys --
+# no pairing (ensure_paired would fall back to it) -- and the link must still be up 5 s after GATT resolves (a
+# failed encryption drops it within seconds). Prints "reconnect OK in Ns[, after N link-setup retries]" or
+# "reconnect FAIL ...", with bluetoothctl's error on a failed connect.
+#
+# The one retry allowed: a connection that never got established (HCI 0x3e), up to LINK_RETRIES times. Every
+# host retries those, and a marginal radio (the Pi 3B+: 10-80% of connections, by adapter) would otherwise fail
+# the round on link setup alone. bluetoothctl reports it as le-connection-unknown: the kernel has no errno for
+# 0x3e (bt_to_errno -> ENOSYS). A rejected key (the host drops the link: le-connection-abort-by-local), a
+# timeout, or anything else still fails at once, so the encryption collision this test exists for
+# (ESP32-BLE-Gamepad #362) still fails it. (BlueZ's Device1.Disconnected signal would name the reason
+# directly, but the Pi's BlueZ 5.82 doesn't have it.)
 reconnect() {
   timeout 150 "$PY" -W ignore - "$1" <<'PY'
 import sys, time
 from hil import bluetooth as bt
+LINK_RETRIES = 2
+LINK_SETUP = "le-connection-unknown"  # 0x3e, see above
 name = sys.argv[1]
 mac = next((m for m, n in bt.known_devices().items() if n == name or n.startswith(name + " ")), None)
 if mac is None or not bt.is_bonded(mac):
@@ -133,23 +143,32 @@ with bt.BtCtl() as c:
         sys.exit("reconnect FAIL: the old link never dropped")
     time.sleep(3)
     t = time.monotonic()
-    c.connect(mac)
-    why = None
-    if not bt.is_connected(mac):
-        why = "connect failed"
-    elif not bt.wait_services_resolved(mac):
-        why = "GATT services never resolved"
-    else:
-        took = time.monotonic() - t
-        time.sleep(5)
-        if not bt.is_connected(mac):
-            why = "link dropped within 5 s of connecting"
-        elif not bt.is_bonded(mac):
-            why = "bond gone after the reconnect"
+    why, retries = None, 0
+    while True:
+        err = c.connect_error(mac)
+        if err is None and bt.is_connected(mac):
+            break
+        if err and LINK_SETUP in err and retries < LINK_RETRIES:
+            retries += 1
+            time.sleep(2)
+            continue
+        why = f"connect failed ({err.removeprefix('Failed to connect: ') or 'no reply from bluetoothctl'})" if err is not None else "connect failed (not connected)"
+        break
+    if why is None:
+        if not bt.wait_services_resolved(mac):
+            why = "GATT services never resolved"
+        else:
+            took = time.monotonic() - t
+            time.sleep(5)
+            if not bt.is_connected(mac):
+                why = "link dropped within 5 s of connecting"
+            elif not bt.is_bonded(mac):
+                why = "bond gone after the reconnect"
+    note = f", after {retries} link-setup retr{'y' if retries == 1 else 'ies'}" if retries else ""
     if why:
-        print(f"reconnect FAIL after {time.monotonic() - t:.1f}s: {why}")
+        print(f"reconnect FAIL after {time.monotonic() - t:.1f}s: {why}{note}")
     else:
-        print(f"reconnect OK in {took:.1f}s")
+        print(f"reconnect OK in {took:.1f}s{note}")
     c.send(f"disconnect {mac}")
     time.sleep(2)
 PY
@@ -225,7 +244,7 @@ for m in "${maps[@]}"; do
     if [[ $res == "reconnect OK in "* ]]; then
       ok=$((ok + 1))
       took=${res#reconnect OK in }
-      junit test_reconnect "round_$r" --time "${took%s}"
+      junit test_reconnect "round_$r" --time "${took%%s*}"
     else
       junit test_reconnect "round_$r" --failure "${res:-reconnect gave no verdict}"
     fi
