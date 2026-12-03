@@ -88,8 +88,11 @@ These ESP32-BLE-Gamepad features have **no firmware command and no test**:
   (exists) reports it. Harness: `[board.<b>] name = "..."` in
   `hil_config.local.toml` (the ansible `hil` role per host); conftest compares
   `NAME?` at setup and sends `NAME` when it differs, which also covers flashes
-  that wipe NVS. Names must be unique, not just prefixed: `name_matches` is a
-  prefix match ("HILpad esp32dev" matches "HILpad esp32dev2"). A serial
+  that wipe NVS. No configured name may be another one plus a
+  separator: `name_matches` (host/hil/names.py) is a substring match that
+  only requires no word character right after it, so "HILpad esp32dev" doesn't
+  match "HILpad esp32dev2" but does match "HILpad esp32dev pi4" (on purpose:
+  it has to match the kernel's "HILpad esp32dev Consumer Control" node). A serial
   protocol addition: minor bump. Until then: pin the board's address in
   `~/.cache/esp32-hil/state.json` -- which isn't enough on its own: the same
   evening the harness's pairing-failure fallback (adapter restart + re-pair by
