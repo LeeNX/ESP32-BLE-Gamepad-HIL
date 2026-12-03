@@ -1,7 +1,8 @@
-"""The board's stored identity (`IDENT?`, `NAME`, `ALLOW`; hil/identity.py sets it at setup).
+"""The board's stored identity (`IDENT?`, `NAME`, `ALLOW`; hil/identity.py sets it at setup) and `SETTINGS?`.
 
-None of these restart the board or change who may connect: the suite runs on this host's link. The name a board
-stores and the accept list it enforces are exercised by the setup itself (conftest.py `dut`) and on the rig.
+None of these restart the board or change who may connect: the suite runs on this host's link (so `FACTORYRESET`
+isn't here either -- it would drop the bond mid-suite). The name a board stores and the accept list it enforces are
+exercised by the setup itself (conftest.py `dut`) and on the rig.
 """
 
 import pytest
@@ -48,3 +49,15 @@ def test_name_unchanged_and_too_long(dut, ident, rigcfg):
     assert r.startswith("OK") and r.endswith("unchanged"), r
     assert dut.command("NAME " + "x" * 19, retries=0, replay=False) == "ERR range"
     assert dut.device_name() == rigcfg["device_name"]
+
+
+def test_settings_reply(dut, ident, rigcfg):
+    """SETTINGS? reports the same build, name, accept list and bonds as the separate queries."""
+    st = dut.settings()
+    assert st is not None, "SETTINGS? -> no SETTINGS line"
+    cfg = dut.config()
+    assert st["board"] == rigcfg["name"]
+    assert st["profile"] == cfg["profile"]
+    assert st["name"] == dut.device_name()
+    assert st["allow"] == ident["allow"] and st["stored"] == ident["stored"]
+    assert st["bonds"] == len(dut.bonds())

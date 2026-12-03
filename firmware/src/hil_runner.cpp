@@ -49,6 +49,7 @@ static BleGamepadConfiguration bleGamepadConfig;
 //                          advertising connect filter, applied at once, no restart. A host's name isn't visible at
 //                          connect time, only its address, so this is by address.
 // IDENT?                  -> IDENT stored=<0|1> allow=<addr,...|->
+// SETTINGS?               -> every setting in one line (below); FACTORYRESET wipes NVS and restarts on the defaults
 // The harness sets both for the host under test (host/hil/identity.py); a flash that wipes NVS clears both.
 static const size_t HIL_NAME_MAX = 18;  // the legacy advertising packet's room, see above
 static const int HIL_ALLOW_MAX = 4;
@@ -523,6 +524,32 @@ static void handle(const String &cmd)
     {
         Serial.printf("IDENT stored=%d allow=%s\n", storedName.length() ? 1 : 0,
                       allowList.length() ? allowList.c_str() : "-");
+        return;
+    }
+
+    if (c == "SETTINGS?")
+    {
+        // One line with every setting: the build, the running OTA slot, the stored identity and the bonds. The name
+        // goes last, as it may contain spaces: everything after "name=" is the name.
+        Serial.printf("SETTINGS board=%s profile=%s slot=%d bonds=%d allow=%s stored=%d name=%s\n", HIL_BOARD_NAME,
+                      HIL_PROFILE_NAME, hil_slot_index(esp_ota_get_running_partition()), NimBLEDevice::getNumBonds(),
+                      allowList.length() ? allowList.c_str() : "-", storedName.length() ? 1 : 0,
+                      bleGamepad.getDeviceName().c_str());
+        return;
+    }
+
+    if (c == "FACTORYRESET")
+    {
+        // Back to the built-in defaults: erase the whole NVS partition -- the stored name, the host accept list and
+        // every bond -- and restart, the way BOOT <n> WIPE does (a raw erase, then a restart before anything writes
+        // the old state back). The OTA slot to boot isn't in NVS: the board comes back on the same slot.
+        const esp_partition_t *nvs =
+            esp_partition_find_first(ESP_PARTITION_TYPE_DATA, ESP_PARTITION_SUBTYPE_DATA_NVS, "nvs");
+        if (!nvs || esp_partition_erase_range(nvs, 0, nvs->size) != ESP_OK) { reply("ERR nvs"); return; }
+        reply("OK factoryreset restarting");
+        Serial.flush();
+        delay(100);
+        ESP.restart();
         return;
     }
 

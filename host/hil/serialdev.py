@@ -15,6 +15,7 @@ REPLY_PREFIXES = (
     "ID",
     "NAME",
     "IDENT",
+    "SETTINGS",
     "BONDS",
     "CONFIG",
     "DIS",
@@ -256,6 +257,37 @@ class SerialDev:
             self.drain()
             self.wait_ready(timeout=timeout)
         return self.device_name()
+
+    def settings(self):
+        """`SETTINGS?` -> {"board", "profile", "slot", "bonds", "allow": [...], "stored": bool, "name"}: every
+        setting in one line; the name is the rest of the line after "name=" (it may contain spaces). None from
+        firmware without it."""
+        r = self.command("SETTINGS?")
+        if not r.startswith("SETTINGS ") or " name=" not in r:
+            return None
+        head, name = r.split(" name=", 1)
+        kv = self._kv(head)
+        allow = kv.get("allow", "-")
+        return {
+            "board": kv.get("board"),
+            "profile": kv.get("profile"),
+            "slot": int(kv.get("slot", -1)),
+            "bonds": int(kv.get("bonds", 0)),
+            "allow": [] if allow == "-" else allow.split(","),
+            "stored": kv.get("stored") == "1",
+            "name": name,
+        }
+
+    def factory_reset(self, timeout=15.0):
+        """`FACTORYRESET`: the board erases NVS (stored name, host accept list, bonds) and restarts on its built-in
+        defaults; this waits for it to answer again. Returns settings() afterwards."""
+        r = self.command("FACTORYRESET", timeout=4.0, retries=0, replay=False)
+        if r != "OK factoryreset restarting":
+            raise SerialError(f"FACTORYRESET -> {r!r}")
+        time.sleep(1.5)
+        self.drain()
+        self.wait_ready(timeout=timeout)
+        return self.settings()
 
     def set_allow(self, addrs):
         """`ALLOW <a,b,...>` (empty -> `ALLOW -`, any host): only these hosts may connect. Applied at once (stored
