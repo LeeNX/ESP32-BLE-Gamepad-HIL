@@ -33,6 +33,10 @@ What a bump means:
   `test_reconnect` case per round, or a `test_sinput` case) and `remote-verdicts.md`; `host/hil/hostsummary.py` heads
   each job summary with the BLE host (arch, distro, kernel, BlueZ, controller); `summarize.py` and `healthsummary.py`
   take `--title`; `host/hil/junit_add.py` appends a case to a junit file.
+- **`rig.evdev_settle_scale` / `$HIL_EVDEV_SETTLE_SCALE`** (default 1): stretches every evdev collect window (the quiet
+  time and the hard timeout) on a slow BLE host. On the Pi 3B+ a report reached the HCI on time, but its input event
+  came after the 0.35 s window, and the next step threw it away: the suite saw a lost press or release. Set it in that
+  host's `hil_config.local.toml`.
 
 ## [0.10.0] — 2026-12-01
 

@@ -7,6 +7,7 @@ import time
 import evdev
 from evdev import ecodes
 
+from hil import config
 from hil.names import name_matches
 
 # ABS_HAT0X..ABS_HAT3Y -- the 8 hat axis codes, kept separate from stick axes.
@@ -25,6 +26,23 @@ HAT_ABS_CODES = {
 # HIL_EVDEV_TRACE=1 logs every collect() window with its events (time after the window opened,
 # type/code=value), to follow where a missing event went.
 _TRACE = os.environ.get("HIL_EVDEV_TRACE") == "1"
+
+_settle_scale = None
+
+
+def settle_scale():
+    """How much longer collect() waits on this host: $HIL_EVDEV_SETTLE_SCALE, else
+    rig.evdev_settle_scale from hil_config(.local).toml, else 1. A slow BLE host (a Pi 3B+)
+    can hand an input event to evdev later than the default quiet window, and the next
+    step's drain() then throws it away as if the report never came."""
+    global _settle_scale
+    if _settle_scale is None:
+        raw = os.environ.get("HIL_EVDEV_SETTLE_SCALE") or config.get("rig.evdev_settle_scale", 1)
+        try:
+            _settle_scale = max(1.0, float(raw))
+        except (TypeError, ValueError):
+            raise ValueError(f"evdev settle scale must be a number >= 1, got {raw!r}") from None
+    return _settle_scale
 
 
 def _open(path):
@@ -93,6 +111,8 @@ class Capture:
         self._window = None
         # (key|abs, code, value, seconds after the window closed) for each late event drain() threw away.
         self.late = []
+        # SYN_DROPPED markers seen (the kernel's event buffer for this reader overflowed).
+        self.dropped = 0
 
     def drain(self, ev_type=None):
         """Discard queued events; returns how many there were (only those of `ev_type`, if given).
@@ -104,10 +124,22 @@ class Capture:
         try:
             while (e := self.dev.read_one()) is not None:
                 n += ev_type is None or e.type == ev_type
+                self._note_dropped(e, "drain")
                 self._note_late(e)
         except BlockingIOError:
             pass
         return n
+
+    def _note_dropped(self, e, where):
+        """SYN_DROPPED: this reader's kernel buffer overflowed and the kernel threw events
+        away. The suite otherwise ignores EV_SYN, so a lost report would look like one that
+        never came."""
+        if e.type == ecodes.EV_SYN and e.code == ecodes.SYN_DROPPED:
+            self.dropped += 1
+            print(
+                f"[evdev] SYN_DROPPED in {where} at {e.timestamp():.3f}: kernel buffer overflowed",
+                flush=True,
+            )
 
     def _note_late(self, e):
         if self._window is None or e.type not in (ecodes.EV_KEY, ecodes.EV_ABS):
@@ -125,7 +157,10 @@ class Capture:
         )
 
     def collect(self, settle=0.35, hard_timeout=2.0):
-        """Read events until the stream goes quiet for `settle` seconds."""
+        """Read events until the stream goes quiet for `settle` seconds (both times scaled by
+        settle_scale() on a slow host)."""
+        scale = settle_scale()
+        settle, hard_timeout = settle * scale, hard_timeout * scale
         events = []
         start = time.time()
         last = time.time()
@@ -138,6 +173,7 @@ class Capture:
                 break
             got = False
             for e in self.dev.read():
+                self._note_dropped(e, "collect")
                 if e.type in (ecodes.EV_KEY, ecodes.EV_ABS):
                     events.append(e)
                     got = True
