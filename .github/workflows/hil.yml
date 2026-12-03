@@ -486,7 +486,8 @@ jobs:
           env: ARM64_PROFILES BOARDS HIL_ARM64_HOST
           body: |
             [ -x tester/ci-arm64.sh ] || { echo "::error::rig commit predates tester/ci-arm64.sh"; exit 1; }
-            export HIL_ARM64_HOST
+            # RIG_SHA: the session sets it but doesn't export it; ci-arm64.sh resets the remote host's checkout to it
+            export HIL_ARM64_HOST RIG_SHA
             tester/ci-arm64.sh --profiles "$ARM64_PROFILES" --boards "$BOARDS"
 
       - name: Job summary

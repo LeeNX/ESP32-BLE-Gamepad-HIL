@@ -48,6 +48,10 @@ What a bump means:
 
 ### Fixed
 
+- **CI's arm64 target tested whatever the remote host had checked out, not the commit under test.** The rig session
+  sets `RIG_SHA` without exporting it, so `tester/ci-arm64.sh` saw it empty and skipped the remote host's reset; the
+  Pi stayed on the commit it was set up with by hand (5c69489, PR #100). `hil.yml` now exports it.
+
 - **A stale HID device left behind by bluetoothd no longer stands in for the live one.** On mimir (2026-12-01) a
   UHID device from 14:02 UTC kept the esp32c3's maxfeat descriptor as `hidraw0` through every later connection, and
   `hidraw.find_node` took the lowest-numbered match, so the minimal profile's `test_kernel_received_intact` failed on
