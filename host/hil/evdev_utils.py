@@ -1,5 +1,6 @@
 """Locate the DUT's evdev node and capture input events from it."""
 
+import os
 import select
 import time
 
@@ -19,6 +20,11 @@ HAT_ABS_CODES = {
     ecodes.ABS_HAT3X,
     ecodes.ABS_HAT3Y,
 }
+
+
+# HIL_EVDEV_TRACE=1 logs every collect() window with its events (time after the window opened,
+# type/code=value), to follow where a missing event went.
+_TRACE = os.environ.get("HIL_EVDEV_TRACE") == "1"
 
 
 def _open(path):
@@ -83,16 +89,40 @@ class Capture:
 
     def __init__(self, dev):
         self.dev = dev
+        # The last collect()'s window (start, end), so drain() can tell a late event from a stale one.
+        self._window = None
+        # (key|abs, code, value, seconds after the window closed) for each late event drain() threw away.
+        self.late = []
 
     def drain(self, ev_type=None):
-        """Discard queued events; returns how many there were (only those of `ev_type`, if given)."""
+        """Discard queued events; returns how many there were (only those of `ev_type`, if given).
+
+        A key or axis event stamped after the last collect() started arrived too late for that
+        collect: it is logged and kept in `self.late`, since otherwise it would look like a report
+        that never came."""
         n = 0
         try:
             while (e := self.dev.read_one()) is not None:
                 n += ev_type is None or e.type == ev_type
+                self._note_late(e)
         except BlockingIOError:
             pass
         return n
+
+    def _note_late(self, e):
+        if self._window is None or e.type not in (ecodes.EV_KEY, ecodes.EV_ABS):
+            return
+        start, end = self._window
+        ts = e.timestamp()
+        if ts < start:
+            return
+        kind = "key" if e.type == ecodes.EV_KEY else "abs"
+        self.late.append((kind, e.code, e.value, ts - end))
+        print(
+            f"[evdev] late event drained: {kind} {e.code}={e.value}, "
+            f"{ts - start:.3f}s after collect started, {ts - end:+.3f}s after it ended",
+            flush=True,
+        )
 
     def collect(self, settle=0.35, hard_timeout=2.0):
         """Read events until the stream goes quiet for `settle` seconds."""
@@ -115,6 +145,15 @@ class Capture:
                 last = time.time()
             if time.time() - last >= settle:
                 break
+        self._window = (start, time.time())
+        if _TRACE:
+            got = " ".join(
+                f"{e.timestamp() - start:.3f}:{e.type}/{e.code}={e.value}" for e in events
+            )
+            print(
+                f"[evdev] collect {start:.3f} +{self._window[1] - start:.3f}s: {got or '-'}",
+                flush=True,
+            )
         return events
 
     @staticmethod
