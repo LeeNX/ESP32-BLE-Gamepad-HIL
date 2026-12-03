@@ -16,6 +16,7 @@ REPLY_PREFIXES = (
     "NAME",
     "IDENT",
     "SETTINGS",
+    "BAN",
     "BONDS",
     "CONFIG",
     "DIS",
@@ -33,6 +34,11 @@ REPLY_PREFIXES = (
     "TASKS",
     "LED",
 )
+
+
+def _addrs(v):
+    """ "AA:..,BB:.." -> [..]; "-" or None -> []."""
+    return [] if v in (None, "", "-") else v.split(",")
 
 
 class SerialError(RuntimeError):
@@ -234,16 +240,17 @@ class SerialDev:
         return r.split(" ", 1)[1] if r.startswith("NAME ") else ""
 
     def ident(self):
-        """`IDENT?` -> {"stored": bool, "allow": [addr, ...]}: whether a name is stored in NVS (else the built-in one is
-        advertised) and the host accept list (empty = any host). None from firmware without it (ERR unknown)."""
+        """`IDENT?` -> {"stored": bool, "allow": [addr, ...], "ban": [addr, ...]}: whether a name is stored in NVS (else
+        the built-in one is advertised), the host accept list (empty = any host) and the banned hosts. None from
+        firmware without it (ERR unknown)."""
         r = self.command("IDENT?")
         if not r.startswith("IDENT "):
             return None
         kv = self._kv(r)
-        allow = kv.get("allow", "-")
         return {
             "stored": kv.get("stored") == "1",
-            "allow": [] if allow == "-" else allow.split(","),
+            "allow": _addrs(kv.get("allow")),
+            "ban": _addrs(kv.get("ban")),
         }
 
     def set_name(self, name, timeout=15.0):
@@ -259,7 +266,7 @@ class SerialDev:
         return self.device_name()
 
     def settings(self):
-        """`SETTINGS?` -> {"board", "profile", "slot", "bonds", "allow": [...], "stored": bool, "name"}: every
+        """`SETTINGS?` -> {"board", "profile", "slot", "bonds", "allow": [...], "ban": [...], "stored", "name"}: every
         setting in one line; the name is the rest of the line after "name=" (it may contain spaces). None from
         firmware without it."""
         r = self.command("SETTINGS?")
@@ -267,13 +274,13 @@ class SerialDev:
             return None
         head, name = r.split(" name=", 1)
         kv = self._kv(head)
-        allow = kv.get("allow", "-")
         return {
             "board": kv.get("board"),
             "profile": kv.get("profile"),
             "slot": int(kv.get("slot", -1)),
             "bonds": int(kv.get("bonds", 0)),
-            "allow": [] if allow == "-" else allow.split(","),
+            "allow": _addrs(kv.get("allow")),
+            "ban": _addrs(kv.get("ban")),
             "stored": kv.get("stored") == "1",
             "name": name,
         }
@@ -288,6 +295,21 @@ class SerialDev:
         self.drain()
         self.wait_ready(timeout=timeout)
         return self.settings()
+
+    def ban(self, addr):
+        """`BAN <addr>` (or "CURRENT": the connected host, by identity address; "-": clear every ban). A banned host is
+        disconnected as soon as it connects and its bond dropped. Returns the ban list."""
+        return self._ban_reply(self.command(f"BAN {addr}"), f"BAN {addr}")
+
+    def unban(self, addr):
+        """`UNBAN <addr>`; returns the ban list."""
+        return self._ban_reply(self.command(f"UNBAN {addr}"), f"UNBAN {addr}")
+
+    @staticmethod
+    def _ban_reply(r, sent):
+        if not r.startswith("OK ban="):
+            raise SerialError(f"{sent} -> {r!r}")
+        return _addrs(r.split("=", 1)[1])
 
     def set_allow(self, addrs):
         """`ALLOW <a,b,...>` (empty -> `ALLOW -`, any host): only these hosts may connect. Applied at once (stored

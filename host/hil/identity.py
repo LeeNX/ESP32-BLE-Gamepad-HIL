@@ -44,6 +44,11 @@ def prepare(dut, name=None, allow=NOT_SET, log=print):
             "[ident] firmware has no IDENT? (built before NAME/ALLOW): name and accept list left as they are"
         )
         return None
+    # A ban on this host (BAN, set by hand when it took a board it shouldn't have) would disconnect every session:
+    # lift that one ban and say so.
+    for addr in sorted(set(host_addresses()) & set(st.get("ban", []))):
+        log(f"[ident] this host ({addr}) was banned on the board: unbanning it")
+        dut.unban(addr)
     current = dut.device_name()
     if name and current != name:
         log(f"[ident] advertised name {current!r} -> {name!r} (stored; the board restarts)")

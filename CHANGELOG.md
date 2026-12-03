@@ -24,9 +24,12 @@ What a bump means:
   built-in name, so a host pairing by name could take the wrong one: on 2026-12-03 a Pi 4 paired mimir's esp32dev
   instead of its own spare, twice during a CI arm64 job. `hil_runner` gains `NAME <text>` / `NAME -` (stored in NVS,
   applied by a restart), `ALLOW <addr>[,...]` / `ALLOW -` (NimBLE's filter accept list and an advertising connect
-  filter: only those hosts can connect; stored, applied at once), `IDENT?`, `SETTINGS?` (every setting in one
-  line: board, profile, OTA slot, bonds, accept list, stored name, advertised name) and `FACTORYRESET` (erase NVS --
-  name, accept list, bonds -- and restart on the built-in defaults). The harness sets both at setup, before
+  filter: only those hosts can connect; stored, applied at once), `BAN CURRENT` / `BAN <addr>` / `UNBAN <addr>` /
+  `BAN -` / `BAN?` (keep a host off: the connected one, by identity address, or an address; a banned host is
+  disconnected as it connects and its bond dropped -- the harness lifts a ban on its own host), `IDENT?`,
+  `SETTINGS?` (every setting in one line: board, profile, OTA slot, bonds, accept list, bans, stored name,
+  advertised name) and `FACTORYRESET` (erase NVS -- name, accept list, bans, bonds -- and restart on the built-in
+  defaults). The harness sets both at setup, before
   pairing (`host/hil/identity.py`, from conftest's `dut` fixture and `tester/sinput_hil.py`): the name from the new
   `[board.<b>] ble_name` (none = the built-in name; a stored one is cleared), and this host's adapter as the only
   host the board accepts (`rig.ble_allow`, default `true`). `tester/bp32_hil.py` clears the list (its host is an

@@ -61,3 +61,16 @@ def test_settings_reply(dut, ident, rigcfg):
     assert st["name"] == dut.device_name()
     assert st["allow"] == ident["allow"] and st["stored"] == ident["stored"]
     assert st["bonds"] == len(dut.bonds())
+
+
+def test_ban_list(dut, ident):
+    """BAN?/BAN/UNBAN parse and validate without touching this host: a malformed address is refused, banning and
+    unbanning an unrelated address round-trips, and this host isn't banned (the setup lifts that)."""
+    before = dut.ident()["ban"]
+    assert dut.command("BAN?") == "BAN " + (",".join(before) or "-")
+    assert dut.command("BAN not-an-address") == "ERR args"
+    other = "02:00:00:00:00:01"
+    assert other in dut.ban(other)
+    assert other not in dut.unban(other)
+    assert dut.ident()["ban"] == before
+    assert not set(identity.host_addresses()) & set(before)

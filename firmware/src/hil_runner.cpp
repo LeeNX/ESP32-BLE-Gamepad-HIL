@@ -48,13 +48,19 @@ static BleGamepadConfiguration bleGamepadConfig;
 // ALLOW <addr>[,<addr>...] | ALLOW -   only these hosts may connect (or any host): NimBLE's filter accept list and an
 //                          advertising connect filter, applied at once, no restart. A host's name isn't visible at
 //                          connect time, only its address, so this is by address.
-// IDENT?                  -> IDENT stored=<0|1> allow=<addr,...|->
+// BAN CURRENT | BAN <addr> | UNBAN <addr> | BAN -   keep a host off: the connected one (by its identity address, so a
+//                          host with changing private addresses is caught once it has paired), or an address; BAN -
+//                          clears them all. A banned host is disconnected as soon as it's seen and its bond dropped.
+//                          The accept list can only allow, so this is enforced here, from loop().
+// BAN?                    -> BAN <addr,...|->
+// IDENT?                  -> IDENT stored=<0|1> allow=<addr,...|-> ban=<addr,...|->
 // SETTINGS?               -> every setting in one line (below); FACTORYRESET wipes NVS and restarts on the defaults
 // The harness sets both for the host under test (host/hil/identity.py); a flash that wipes NVS clears both.
 static const size_t HIL_NAME_MAX = 18;  // the legacy advertising packet's room, see above
 static const int HIL_ALLOW_MAX = 4;
 static String storedName;  // "" = HIL_DEVICE_NAME
 static String allowList;   // "" = any host
+static String banList;     // "" = nobody banned
 static std::string padName;
 static bool allowPending = false;  // allowList changed (or set at boot) and not yet in NimBLE
 
@@ -64,6 +70,7 @@ static void identityLoad()
     if (!p.begin("hil", false)) return;  // read-write: a read-only open of a missing namespace logs an error
     storedName = p.getString("name", "");
     allowList = p.getString("allow", "");
+    banList = p.getString("ban", "");
     p.end();
 }
 
@@ -93,6 +100,38 @@ static bool validAddr(const String &a)
 // a host is connected, in which case the library restarts it with the new filter after the disconnect. Each address
 // goes in as public and as random: most hosts connect with their public address, some controllers only have a random
 // static one.
+static bool inList(const String &list, const String &addr)
+{
+    if (!list.length() || !addr.length()) return false;
+    return ("," + list + ",").indexOf("," + addr + ",") >= 0;
+}
+
+static String upperAddr(const NimBLEAddress &a)
+{
+    String s(a.toString().c_str());
+    s.toUpperCase();
+    return s;
+}
+
+// A banned host connected (the connection address, or the identity address once a host with private addresses has
+// paired and been resolved): disconnect it and drop its bond. Checked from loop() every 50 ms.
+static void banCheck()
+{
+    static uint32_t last = 0;
+    if (!banList.length() || millis() - last < 50) return;
+    last = millis();
+    if (!NimBLEDevice::isInitialized() || !bleGamepad.isConnected()) return;
+    NimBLEServer *server = NimBLEDevice::getServer();
+    if (!server) return;
+    for (uint16_t handle : server->getPeerDevices())
+    {
+        NimBLEConnInfo ci = server->getPeerInfoByHandle(handle);
+        if (!inList(banList, upperAddr(ci.getAddress())) && !inList(banList, upperAddr(ci.getIdAddress()))) continue;
+        NimBLEDevice::deleteBond(ci.getIdAddress());
+        server->disconnect(handle);
+    }
+}
+
 static void allowApply()
 {
     if (!allowPending || !NimBLEDevice::isInitialized()) return;
@@ -522,8 +561,8 @@ static void handle(const String &cmd)
 
     if (c == "IDENT?")
     {
-        Serial.printf("IDENT stored=%d allow=%s\n", storedName.length() ? 1 : 0,
-                      allowList.length() ? allowList.c_str() : "-");
+        Serial.printf("IDENT stored=%d allow=%s ban=%s\n", storedName.length() ? 1 : 0,
+                      allowList.length() ? allowList.c_str() : "-", banList.length() ? banList.c_str() : "-");
         return;
     }
 
@@ -531,9 +570,10 @@ static void handle(const String &cmd)
     {
         // One line with every setting: the build, the running OTA slot, the stored identity and the bonds. The name
         // goes last, as it may contain spaces: everything after "name=" is the name.
-        Serial.printf("SETTINGS board=%s profile=%s slot=%d bonds=%d allow=%s stored=%d name=%s\n", HIL_BOARD_NAME,
-                      HIL_PROFILE_NAME, hil_slot_index(esp_ota_get_running_partition()), NimBLEDevice::getNumBonds(),
-                      allowList.length() ? allowList.c_str() : "-", storedName.length() ? 1 : 0,
+        Serial.printf("SETTINGS board=%s profile=%s slot=%d bonds=%d allow=%s ban=%s stored=%d name=%s\n",
+                      HIL_BOARD_NAME, HIL_PROFILE_NAME, hil_slot_index(esp_ota_get_running_partition()),
+                      NimBLEDevice::getNumBonds(), allowList.length() ? allowList.c_str() : "-",
+                      banList.length() ? banList.c_str() : "-", storedName.length() ? 1 : 0,
                       bleGamepad.getDeviceName().c_str());
         return;
     }
@@ -573,6 +613,50 @@ static void handle(const String &cmd)
         Serial.flush();
         delay(100);
         ESP.restart();
+        return;
+    }
+
+    if (c == "BAN?")
+    {
+        Serial.printf("BAN %s\n", banList.length() ? banList.c_str() : "-");
+        return;
+    }
+
+    if (c == "BAN" || c == "UNBAN")
+    {
+        if (n != 2) { reply("ERR args"); return; }
+        String v = t[1];
+        v.toUpperCase();
+        String next = banList;
+        if (c == "BAN" && v == "-")
+            next = "";
+        else
+        {
+            if (c == "BAN" && v == "CURRENT")
+            {
+                if (!bleGamepad.isConnected()) { reply("ERR notconnected"); return; }
+                v = upperAddr(bleGamepad.getPeerInfo().getIdAddress());
+            }
+            if (!validAddr(v)) { reply("ERR args"); return; }
+            String list = "," + banList + ",";
+            if (c == "BAN" && !inList(banList, v))
+            {
+                int count = banList.length() ? 1 : 0;
+                for (size_t i = 0; i < banList.length(); i++) count += banList[i] == ',';
+                if (count >= HIL_ALLOW_MAX) { reply("ERR range"); return; }
+                next = banList.length() ? banList + "," + v : v;
+            }
+            else if (c == "UNBAN")
+            {
+                list.replace("," + v + ",", ",");
+                next = list.substring(1, list.length() - 1);
+                if (next == ",") next = "";
+            }
+        }
+        if (!identityStore("ban", next)) { reply("ERR nvs"); return; }
+        banList = next;
+        Serial.printf("OK ban=%s\n", banList.length() ? banList.c_str() : "-");
+        banCheck();
         return;
     }
 
@@ -1109,4 +1193,5 @@ void loop()
     ledService();
     connLedService();
     allowApply();
+    banCheck();
 }
