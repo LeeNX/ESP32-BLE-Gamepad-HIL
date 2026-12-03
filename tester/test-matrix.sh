@@ -155,6 +155,28 @@ unbond() {  # on the HIL_BT_ADAPTER controller, not just bluetoothd's default (h
 
 OUT=results/matrix
 mkdir -p "$OUT"
+# The lanes write their own logs (above), so the caller -- CI streaming this over ssh -- saw nothing of a cell
+# until both lanes had finished. One `tail -f` over the cell's lane logs streams them as they run, GNU tail's
+# "==> file <==" headers telling the lanes apart (test-all.sh --by-board does the same; see there for why one
+# plain tail and not a tail | sed per lane). Python's output to a file is block-buffered: unbuffer the lanes.
+export PYTHONUNBUFFERED=1
+LANE_TAIL=
+start_lane_tail() {  # <log>...: truncated here, so the tail exists before the lanes write and shows only this cell
+  local f
+  for f in "$@"; do : > "$f"; done
+  tail -n +1 -f "$@" 2>/dev/null &
+  LANE_TAIL=$!
+}
+stop_lane_tail() {
+  [[ -n $LANE_TAIL ]] || return 0
+  kill "$LANE_TAIL" 2>/dev/null || true
+  wait "$LANE_TAIL" 2>/dev/null || true
+  LANE_TAIL=
+}
+# An interrupted run (Ctrl-C, CI cancelling the job) must not leave the tail running; `exit` still runs the rig
+# lock's EXIT trap.
+trap 'stop_lane_tail; exit 130' INT
+trap 'stop_lane_tail; exit 143' TERM
 rm -f "$OUT/flash-log.jsonl"  # this run's flashes only (host/hil/matrixsummary.py totals them)
 VERDICTS=results/matrix-verdicts.md
 echo "## matrix $(date -u +%FT%TZ) rotations=${ROTATIONS[*]} profiles=${PROFILES[*]} lanes=$LANES" >> "$VERDICTS"
@@ -215,6 +237,10 @@ for obs in "${ROTATIONS[@]}"; do
     guard "flash $bp"
     sleep 3
     tag="obs-$obs-$p"
+    lane_logs=("$OUT/$tag-bluez-$bz.log" "$OUT/$tag-bp32-$bp.log")
+    [[ $p == sinput ]] && ((SDL3)) && lane_logs+=("$OUT/$tag-sdl3-$bz.log")
+    echo "== $obs/$p: lanes running (BlueZ<-$bz, Bluepad32<-$bp), live:"
+    start_lane_tail "${lane_logs[@]}"
     (
       if [[ $p == sinput ]]; then
         PYTHONPATH=host "$PY" tester/sinput_hil.py "$(port "$bz")" "HILpad $bz" --cycles 3
@@ -239,6 +265,8 @@ for obs in "${ROTATIONS[@]}"; do
     bp_pid=$!
     if [[ $LANES != serial ]]; then wait $bz_pid; bz_rc=$?; fi
     wait $bp_pid; bp_rc=$?
+    stop_lane_tail
+    echo  # the tail's last line may lack a newline
     for lane in "bluez:$bz:$bz_rc" "bp32:$bp:$bp_rc"; do
       IFS=: read -r name board rc <<<"$lane"
       log="$OUT/$tag-$name-$board.log"
