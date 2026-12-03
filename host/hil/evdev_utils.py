@@ -7,6 +7,7 @@ import time
 import evdev
 from evdev import ecodes
 
+from hil import config
 from hil.hidraw import hid_seq
 from hil.names import name_matches
 
@@ -21,6 +22,24 @@ HAT_ABS_CODES = {
     ecodes.ABS_HAT3X,
     ecodes.ABS_HAT3Y,
 }
+
+
+_settle_scale = None
+
+
+def settle_scale():
+    """How much longer collect() waits on this host: $HIL_EVDEV_SETTLE_SCALE, else
+    rig.evdev_settle_scale from hil_config(.local).toml, else 1. A slow BLE host (a Pi 3B+)
+    can hand an input event to evdev later than the default quiet window, and the next
+    step's drain() then throws it away as if the report never came."""
+    global _settle_scale
+    if _settle_scale is None:
+        raw = os.environ.get("HIL_EVDEV_SETTLE_SCALE") or config.get("rig.evdev_settle_scale", 1)
+        try:
+            _settle_scale = max(1.0, float(raw))
+        except (TypeError, ValueError):
+            raise ValueError(f"evdev settle scale must be a number >= 1, got {raw!r}") from None
+    return _settle_scale
 
 
 def _open(path):
@@ -117,7 +136,10 @@ class Capture:
         return n
 
     def collect(self, settle=0.35, hard_timeout=2.0):
-        """Read events until the stream goes quiet for `settle` seconds."""
+        """Read events until the stream goes quiet for `settle` seconds (both times scaled by
+        settle_scale() on a slow host)."""
+        scale = settle_scale()
+        settle, hard_timeout = settle * scale, hard_timeout * scale
         events = []
         start = time.time()
         last = time.time()
