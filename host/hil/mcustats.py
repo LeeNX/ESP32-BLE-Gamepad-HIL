@@ -6,7 +6,8 @@ pytest session (board opened, paired, before every test, end) into results/mcu-<
 test_mcu_thermal.py adds a quiet / busy / cool-down ramp. Readings are for trends, not absolutes: the
 classic ESP32's sensor is uncalibrated and moves in 0.56 C steps; the C3/S3 read within ~2 C.
 
-    python3 host/hil/mcustats.py results/      # Markdown for the job summary (nothing if no CSVs)
+    python3 host/hil/mcustats.py results/      # Markdown for the job summary (nothing if no CSVs), plus
+                                               # hil/rssilog.py's signal-strength table
 """
 
 import csv
@@ -35,6 +36,7 @@ FIELDS = (
     "stack_ble",
     "reports",
     "took_us",
+    "rssi",  # the host's signal as the board receives it, dBm (hil_runner STATS? rssi=); last so old columns keep place
 )
 
 _INT_KEYS = {
@@ -49,6 +51,7 @@ _INT_KEYS = {
     "stack_ble",
     "reports",
     "took_us",
+    "rssi",
 }
 _FLOAT_KEYS = {"temp", "cpu0", "cpu1", "bt"}
 
@@ -133,6 +136,7 @@ def row_from_stats(stats, board, profile, phase, test=""):
         "stack_ble": stats.get("stack_ble"),
         "reports": stats.get("reports", stats.get("states")),
         "took_us": stats.get("took_us"),
+        "rssi": stats.get("rssi"),
     }
 
 
@@ -351,6 +355,15 @@ def main(argv):
         print(__doc__, file=sys.stderr)
         return 2
     sys.stdout.write(render(load(argv[0])))
+    # Signal strength both ways (hil/rssilog.py): the board's side is this file's rssi column.
+    try:
+        from hil import rssilog
+    except ImportError:  # run as a script: host/hil itself is on sys.path, not host/
+        import rssilog
+
+    sig = rssilog.render(argv[0])
+    if sig:
+        sys.stdout.write("\n" + sig)
     return 0
 
 

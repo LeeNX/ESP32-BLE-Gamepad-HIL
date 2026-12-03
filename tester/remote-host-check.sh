@@ -118,15 +118,21 @@ sys.exit(0 if any(n == want or n.startswith(want + " ") for n in devs.values()) 
 # encryption collision this test exists for (ESP32-BLE-Gamepad #362) -- still fails all attempts, and every
 # retry and its error is in the verdict, so an occasional one stays visible. Everything after the link is up
 # (GATT, the 5 s hold, the bond) gets no retry.
+#
+# The board's advertising RSSI on this host goes to results/rssi-<board>-<profile>.csv (hil/rssilog.py) before every
+# connect attempt and after the disconnect, when --results is given.
 reconnect() {
-  timeout 150 "$PY" -W ignore - "$1" <<'PY'
+  timeout 150 "$PY" -W ignore - "$1" "${results:+$results/rssi-$board-$profile.csv}" "$board" "$profile" <<'PY'
 import sys, time
 from hil import bluetooth as bt
+from hil.rssilog import RssiLog
 CONNECT_RETRIES = 2
-name = sys.argv[1]
+name, rssi_csv, board, profile = sys.argv[1:5]
 mac = next((m for m, n in bt.known_devices().items() if n == name or n.startswith(name + " ")), None)
 if mac is None or not bt.is_bonded(mac):
     sys.exit("reconnect FAIL: no bond left by the pairing")
+if rssi_csv:
+    bt.rssi_recorder = RssiLog(rssi_csv, board, profile, bt.adapter()[1])
 with bt.BtCtl() as c:
     # BlueZ must not reconnect it by itself (a trusted bond auto-reconnects): this test does, explicitly
     bt.untrust(mac)
@@ -140,7 +146,9 @@ with bt.BtCtl() as c:
         time.sleep(1)
     else:  # the old link would pass every check below without a reconnect
         sys.exit("reconnect FAIL: the old link never dropped")
-    time.sleep(3)
+    t = time.monotonic()
+    c.note_rssi_after_disconnect(mac)
+    time.sleep(max(0.0, 3 - (time.monotonic() - t)))  # the same 3 s settle as before the RSSI reading
     t = time.monotonic()
     why, errs = None, []
     while True:

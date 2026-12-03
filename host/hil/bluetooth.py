@@ -132,6 +132,40 @@ def is_connected(mac):
     return _device_prop(mac, "Connected") == "true"
 
 
+# The host's view of a board's signal (hil/rssilog.py): when set, BtCtl calls it as rssi_recorder(phase, mac, dbm)
+# with the board's advertising RSSI just before every connect/pair ("pre-connect") and from note_rssi_after_disconnect()
+# ("post-disconnect"); dbm is None when the board wasn't heard. conftest.py and tester/remote-host-check.sh set it.
+rssi_recorder = None
+
+
+def adv_rssi(mac, wait=3.0):
+    """The board's advertising RSSI on this adapter, in dBm, or None if not heard within `wait` seconds.
+
+    Needs discovery running (a BtCtl keeps it on). BlueZ drops Device1.RSSI when discovery stops and has none while
+    the board is connected (it doesn't advertise then), so a value is from this scan. It only republishes a change of
+    8 dB or more, so treat it as coarse."""
+    deadline = time.monotonic() + wait
+    while True:
+        v = _device_prop(mac, "RSSI")
+        if v is not None:
+            try:
+                return int(v)
+            except ValueError:
+                return None
+        if time.monotonic() >= deadline:
+            return None
+        time.sleep(0.25)
+
+
+def _record_rssi(phase, mac, wait):
+    if rssi_recorder is None:
+        return
+    try:
+        rssi_recorder(phase, mac, adv_rssi(mac, wait))
+    except Exception as e:  # noqa: BLE001 -- diagnostics must never fail a connect
+        print(f"[bt] RSSI reading for {mac} failed: {e}", flush=True)
+
+
 def _devices():
     """{mac: Device1 properties} for every device under the chosen adapter.
     Raises RuntimeError if BlueZ can't be enumerated -- an empty dict means
@@ -563,6 +597,7 @@ class BtCtl:
         The code doesn't say why the link failed: on the Pi 3B+ (BlueZ 5.82) a connection that never
         got established (HCI 0x3e) and a dropped link both come back as le-connection-abort-by-local.
         It's for the record (a test's failure message), not for deciding what to do."""
+        _record_rssi("pre-connect", mac, 2.0)
         mark = self._mark()
         self.send(f"connect {mac}")
         deadline = time.time() + timeout
@@ -598,6 +633,7 @@ class BtCtl:
         """Bond + connect. Discovery stays on so the device object survives;
         the reader thread answers the pairing prompt."""
         hit = None
+        _record_rssi("pre-connect", mac, 2.0)
         for attempt in range(4):
             self.send(f"pair {mac}")
             hit = self.wait_for(
@@ -623,6 +659,7 @@ class BtCtl:
         return hit
 
     def connect(self, mac, timeout=20):
+        _record_rssi("pre-connect", mac, 2.0)
         self.send(f"connect {mac}")
         return self.wait_for(
             ["Connection successful", "ServicesResolved: yes", "Failed to connect"], timeout
@@ -639,6 +676,17 @@ class BtCtl:
         time.sleep(0.5)
         self._scan(True)
         time.sleep(2.0)
+
+    def note_rssi_after_disconnect(self, mac, wait=5.0):
+        """Record the board's advertising RSSI once it's back to advertising after a disconnect (rssi_recorder, if
+        set). Restarts discovery first: BlueZ may still hold the RSSI it read before the connect, and stopping
+        discovery clears it."""
+        if rssi_recorder is None:
+            return
+        self._scan(False)
+        time.sleep(0.5)
+        self._scan(True)
+        _record_rssi("post-disconnect", mac, wait)
 
     def close(self):
         try:

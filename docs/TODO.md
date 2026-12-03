@@ -66,6 +66,16 @@ These ESP32-BLE-Gamepad features have **no firmware command and no test**:
   entry in `~/.ssh/config` + the Pi's host key in its `known_hosts`, and on the
   Pi the matching `authorized_keys` line
   (`from="192.168.101.32,192.168.101.33",restrict,port-forwarding,permitlisten="4001",permitlisten="4002",permitlisten="4003"`).
+- [ ] **Live link RSSI on the host side.** The host's view of a board is only
+  its advertising RSSI, before a connect and after a disconnect
+  (`hil/rssilog.py`); the connected link is only seen from the board's side
+  (`STATS?` `rssi=`). The kernel's Get Connection Information (`btmgmt
+  conn-info`: link RSSI, TX power) needs `CAP_NET_ADMIN`, and the bot user gets
+  `Permission Denied`. If the advertising numbers don't explain enough: a
+  root-owned helper that only reads conn-info for an adapter and address, with
+  one sudoers line for it, from the ansible `hil` role, sampled with
+  `STATS?`. The Bluepad32 lane needs no permission: the observer can read the
+  link RSSI itself (BTstack `gap_read_rssi`) into its `stats?`.
 - [ ] **Gate on arm64.** Once the arm64 target has a run of green pushes, set
   the repo variable `HIL_ARM64_GATE=true` so a red arm64 job fails the workflow.
 - [ ] **The arm64 target's controller and kernels.** Notes from the Pi PoC

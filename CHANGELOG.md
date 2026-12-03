@@ -36,6 +36,15 @@ What a bump means:
 - **`hil.bluetooth.BtCtl.connect_error()`**: connects like `connect()`, and returns bluetoothctl's
   `Failed to connect: ...` line when it fails.
 
+- **Signal strength both ways.** `STATS?` gains `rssi=` (`hil_runner`): the connected host's signal as the board
+  receives it, in dBm, or `na` with no connection; `results/mcu-*.csv` gets an `rssi` column (last, so the other
+  columns keep their place). The host's side: `bluetooth.BtCtl` records each board's advertising RSSI on the host
+  adapter (BlueZ `Device1.RSSI`) just before every connect and pair and, through `note_rssi_after_disconnect()`, just
+  after a disconnect, into `results/rssi-<board>-<profile>.csv` (`hil/rssilog.py`). conftest records the pairing
+  session's connects and the teardown disconnect, `tester/remote-host-check.sh` every reconnect round. The job summary
+  (`host/hil/mcustats.py`) adds a "Signal strength" table, median and weakest per board, ⚠️ below -80 dBm: on the Pi 4
+  at 3 m, the esp32c3 at -85 dBm failed reconnects in 5 of 6 sessions, the boards at -46 and -53 dBm in 0 and 2.
+
 ### Changed
 
 - **The remote host's strict reconnect retries a failed connect** up to twice, and the verdict lists each retry
