@@ -1,11 +1,13 @@
 """Locate the DUT's evdev node and capture input events from it."""
 
+import os
 import select
 import time
 
 import evdev
 from evdev import ecodes
 
+from hil.hidraw import hid_seq
 from hil.names import name_matches
 
 # ABS_HAT0X..ABS_HAT3Y -- the 8 hat axis codes, kept separate from stick axes.
@@ -28,19 +30,39 @@ def _open(path):
         return None
 
 
+def _hid_seq_of(path):
+    """The kernel's HID sequence number of the device behind /dev/input/eventN (-1 if none)."""
+    return hid_seq(f"/sys/class/input/{os.path.basename(path)}/device/device")
+
+
+def _newest_first(paths):
+    """/dev/input/eventN paths, the newest HID device behind them first. bluetoothd can leave a stale UHID device
+    behind with the same name (see hil.hidraw.find_node); the live link's is the most recent one."""
+    return sorted(paths, key=_hid_seq_of, reverse=True)
+
+
 def find_gamepad(name_contains, timeout=25.0):
     """The DUT can expose several event nodes (gamepad, consumer control, ...).
-    Return the one that carries both keys and stick axes."""
+    Return the one that carries both keys and stick axes (of the newest HID
+    device, should there be a stale one with the same name)."""
     deadline = time.time() + timeout
     last_seen = []
     while time.time() < deadline:
         last_seen = []
         fallback = None  # a keys-only node, used only if nothing better shows up
-        for path in evdev.list_devices():
+        newest = None  # the HID device every candidate must belong to: the first (newest) match's
+        for path in _newest_first(evdev.list_devices()):
             dev = _open(path)
             if dev is None:
                 continue
             if name_matches(dev.name, name_contains):
+                seq = _hid_seq_of(path)
+                if newest is None:
+                    newest = seq
+                elif seq != newest:
+                    # an older (stale) HID device: never its nodes, even as a fallback
+                    dev.close()
+                    continue
                 last_seen.append(dev.name)
                 caps = dev.capabilities()
                 abs_codes = {c for c, _ in caps.get(ecodes.EV_ABS, [])}
