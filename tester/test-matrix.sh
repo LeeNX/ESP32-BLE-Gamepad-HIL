@@ -200,15 +200,29 @@ alive() {  # <pid>: running, and not a zombie waiting to be reaped
 # shellcheck disable=SC2329  # only the traps below call it
 on_signal() {  # <exit code>
   trap '' INT TERM HUP  # one cleanup, however many signals arrive
-  local roots=() all=() kids=() left=() p deadline
+  local roots=() all=() tree=() kids=() new=() left=() p deadline
+  local -A seen=()
   for p in $(jobs -p); do [[ $p == "${_RL_HEALTH_PID:-}" ]] || roots+=("$p"); done
-  # The whole tree first, then one kill: killing a parent first would let its children run on unnoticed, killing
-  # a child first would let the subshell start its next step (the SDL3 compare).
-  for p in "${roots[@]}"; do
-    mapfile -t kids < <(descendants "$p")
-    all+=("$p" "${kids[@]}")
+  # Freeze the trees before killing anything: a process can start a child while the tree is being listed (the
+  # BlueZ lane's subshell starting the SDL3 compare), and once its parent is killed that child is reparented and
+  # can't be found. SIGSTOP whatever is new, list again, until a pass finds nothing new -- a stopped process can't
+  # start another. Then TERM all of it and CONT, so each one runs its own cleanup.
+  while :; do
+    tree=("${roots[@]}")
+    for p in "${roots[@]}"; do
+      mapfile -t kids < <(descendants "$p")
+      tree+=("${kids[@]}")
+    done
+    new=()
+    for p in "${tree[@]}"; do [[ -n ${seen[$p]:-} ]] || { seen[$p]=1; new+=("$p"); }; done
+    ((${#new[@]})) || break
+    kill -STOP "${new[@]}" 2>/dev/null
+    all+=("${new[@]}")
   done
-  ((${#all[@]})) && kill "${all[@]}" 2>/dev/null
+  if ((${#all[@]})); then
+    kill -TERM "${all[@]}" 2>/dev/null
+    kill -CONT "${all[@]}" 2>/dev/null
+  fi
   # Every one of them, not just the roots: a lane's own cleanup still uses the rig (sdl3_compare.py restores the
   # sinput driver on SIGTERM). Up to 30 s, then SIGKILL.
   deadline=$((SECONDS + 30))
