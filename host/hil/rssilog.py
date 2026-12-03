@@ -1,7 +1,8 @@
 """Signal strength over a run, both ways.
 
 - The host hearing the board: the board's advertising RSSI on the host's adapter (BlueZ Device1.RSSI), just before
-  each connect and just after each disconnect -- the only times a board advertises. bluetooth.BtCtl records it
+  each connect and once it advertises again after a disconnect (up to 5 s, else "not heard") -- the only times a
+  board advertises. bluetooth.BtCtl records it
   through `bluetooth.rssi_recorder` (set by conftest.py and tester/remote-host-check.sh) into
   results/rssi-<board>-<profile>.csv.
 - The board hearing the host: the connected link's RSSI from hil_runner's `STATS?` rssi=, in the rssi column of
@@ -115,8 +116,9 @@ def render(results):
         "",
         "dBm as median (weakest), n readings; ⚠️ = a reading below"
         f" {WEAK_DBM} dBm, where failed connects and reconnects start.",
-        "Host hears board: the board's advertising on the host adapter (BlueZ), just before a connect and just after"
-        " a disconnect. Board hears host: the connected link, from `STATS?` before every test.",
+        "Host hears board: the board's advertising on the host adapter (BlueZ), just before a connect and once it"
+        " advertises again after a disconnect (up to 5 s). Board hears host: the connected link, from `STATS?` before"
+        " every test.",
         "Coarse: BlueZ only republishes an advertising RSSI that moved by 8 dB or more.",
         "",
         "| board | profile | host hears board, before connect | after disconnect | board hears host, connected |",
