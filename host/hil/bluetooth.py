@@ -143,10 +143,18 @@ def adv_rssi(mac, wait=3.0):
 
     Needs discovery running (a BtCtl keeps it on). BlueZ drops Device1.RSSI when discovery stops and has none while
     the board is connected (it doesn't advertise then), so a value is from this scan. It only republishes a change of
-    8 dB or more, so treat it as coarse."""
+    8 dB or more, so treat it as coarse. Each query gets 2 s (not _get_prop's 15): a stalled one counts as not
+    heard, so a reading can't hold up the connect it precedes."""
     deadline = time.monotonic() + wait
     while True:
-        v = _device_prop(mac, "RSSI")
+        try:
+            r = _run(
+                ["busctl", "get-property", _BLUEZ, device_path(mac), "org.bluez.Device1", "RSSI"],
+                timeout=2,
+            )
+        except subprocess.TimeoutExpired:
+            return None
+        v = _busctl_value(r.stdout) if r.returncode == 0 else None
         if v is not None:
             try:
                 return int(v)
