@@ -206,7 +206,7 @@ settled() {  # <pid>: stopped (SIGSTOP delivered), a zombie, or gone
 # shellcheck disable=SC2329  # only the traps below call it
 on_signal() {  # <exit code>
   trap '' INT TERM HUP  # one cleanup, however many signals arrive
-  local roots=() all=() tree=() kids=() new=() left=() p deadline
+  local roots=() all=() tree=() kids=() new=() left=() p c deadline
   local -A seen=()
   for p in $(jobs -p); do [[ $p == "${_RL_HEALTH_PID:-}" ]] || roots+=("$p"); done
   # Freeze the trees before killing anything: a process can start a child while the tree is being listed (the
@@ -235,11 +235,17 @@ on_signal() {  # <exit code>
     kill -CONT "${all[@]}" 2>/dev/null
   fi
   # Every one of them, not just the roots: a lane's own cleanup still uses the rig (sdl3_compare.py restores the
-  # sinput driver on SIGTERM). Up to 30 s, then SIGKILL.
-  deadline=$((SECONDS + 30))
+  # sinput driver on SIGTERM), and may start processes of its own to do it (`sudo -n hil-sinput-driver`, which has
+  # a 60 s timeout): those are picked up as they appear and waited for too. Up to 75 s, then SIGKILL.
+  deadline=$((SECONDS + 75))
   while :; do
     left=()
-    for p in "${all[@]}"; do alive "$p" && left+=("$p"); done
+    for p in "${all[@]}"; do
+      alive "$p" || continue
+      left+=("$p")
+      mapfile -t kids < <(descendants "$p")
+      for c in "${kids[@]}"; do [[ -n ${seen[$c]:-} ]] || { seen[$c]=1; all+=("$c"); left+=("$c"); }; done
+    done
     ((${#left[@]})) || break
     if ((SECONDS >= deadline)); then
       kill -KILL "${left[@]}" 2>/dev/null
