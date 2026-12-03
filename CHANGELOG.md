@@ -33,6 +33,18 @@ What a bump means:
   `test_reconnect` case per round, or a `test_sinput` case) and `remote-verdicts.md`; `host/hil/hostsummary.py` heads
   each job summary with the BLE host (arch, distro, kernel, BlueZ, controller); `summarize.py` and `healthsummary.py`
   take `--title`; `host/hil/junit_add.py` appends a case to a junit file.
+- **`hil.bluetooth.BtCtl.connect_error()`**: connects like `connect()`, and returns bluetoothctl's
+  `Failed to connect: ...` line when it fails.
+
+### Changed
+
+- **The remote host's strict reconnect retries a failed connect** up to twice, and the verdict lists each retry
+  with bluetoothctl's error (`reconnect OK in 7.2s, after 1 connect retry (le-connection-abort-by-local)`). On the
+  Pi 3B+ 17-20% of connections never get established (HCI `0x3e`), which failed rounds on link setup alone. The
+  retry can't be limited to `0x3e`: the Pi's BlueZ 5.82 reports it and a dropped link the same way. A failure that
+  repeats, like the encryption collision this test exists for, still fails all three attempts, and everything
+  after the link is up (GATT, the 5 s hold, the bond) gets no retry. A failed connect now names bluetoothctl's
+  error.
 
 ### Fixed
 
@@ -48,6 +60,9 @@ What a bump means:
   D-Bus `RemoveDevice` and a loud failure if the bond still stands or BlueZ can't say (a failed read never counts as
   removed). Phase 1 also compares the kernel's descriptor with the firmware's (`RMAP?`) and, best effort, re-pairs
   from scratch once when they differ.
+- **`BtCtl.wait_for()` saw nothing new once bluetoothctl had printed 8000 lines.** It marked its start with
+  `len()` of the scrollback buffer, which stops growing when the buffer is full, so a long-lived session (scanning
+  stays on) timed out on output that was there. It now counts lines; `connect_error()` uses the same count.
 
 ## [0.10.0] — 2026-12-01
 

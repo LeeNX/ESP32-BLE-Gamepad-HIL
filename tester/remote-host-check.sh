@@ -106,14 +106,23 @@ want = sys.argv[1]
 sys.exit(0 if any(n == want or n.startswith(want + " ") for n in devs.values()) else 1)' "$1"
 }
 
-# Reconnect with the bond the last pairing left, strictly: drop the link, then ONE connect with the stored
-# keys -- no pairing, no retry (ensure_paired would fall back to both) -- and the link must still be up 5 s
-# after GATT resolves (a failed encryption drops it within seconds). Prints "reconnect OK in Ns" or
-# "reconnect FAIL ...".
+# Reconnect with the bond the last pairing left, strictly: drop the link, then connect with the stored keys --
+# no pairing (ensure_paired would fall back to it) -- and the link must still be up 5 s after GATT resolves (a
+# failed encryption drops it within seconds). Prints "reconnect OK in Ns[, after N connect retries (...)]" or
+# "reconnect FAIL ...", with bluetoothctl's error on a failed connect.
+#
+# A failed connect is retried up to CONNECT_RETRIES times. On the Pi 3B+ 17-20% of connections never get
+# established (HCI 0x3e, with either adapter), so one attempt failed rounds on link setup alone; every host
+# retries those. The retry can't be limited to 0x3e: the Pi's BlueZ 5.82 reports it and a dropped link alike
+# (le-connection-abort-by-local) and has no Device1.Disconnected signal. A failure that repeats -- the
+# encryption collision this test exists for (ESP32-BLE-Gamepad #362) -- still fails all attempts, and every
+# retry and its error is in the verdict, so an occasional one stays visible. Everything after the link is up
+# (GATT, the 5 s hold, the bond) gets no retry.
 reconnect() {
   timeout 150 "$PY" -W ignore - "$1" <<'PY'
 import sys, time
 from hil import bluetooth as bt
+CONNECT_RETRIES = 2
 name = sys.argv[1]
 mac = next((m for m, n in bt.known_devices().items() if n == name or n.startswith(name + " ")), None)
 if mac is None or not bt.is_bonded(mac):
@@ -133,23 +142,37 @@ with bt.BtCtl() as c:
         sys.exit("reconnect FAIL: the old link never dropped")
     time.sleep(3)
     t = time.monotonic()
-    c.connect(mac)
-    why = None
-    if not bt.is_connected(mac):
-        why = "connect failed"
-    elif not bt.wait_services_resolved(mac):
-        why = "GATT services never resolved"
-    else:
-        took = time.monotonic() - t
-        time.sleep(5)
-        if not bt.is_connected(mac):
-            why = "link dropped within 5 s of connecting"
-        elif not bt.is_bonded(mac):
-            why = "bond gone after the reconnect"
+    why, errs = None, []
+    while True:
+        err = c.connect_error(mac)
+        if err is None and bt.is_connected(mac):
+            break
+        if err is None:  # bluetoothctl said it connected, but the link isn't up
+            err = "not connected"
+        else:
+            err = err.removeprefix("Failed to connect: ").removeprefix("org.bluez.Error.Failed ")
+            err = err or "no reply from bluetoothctl"
+        if len(errs) < CONNECT_RETRIES:
+            errs.append(err)
+            time.sleep(2)
+            continue
+        why = f"connect failed ({err})"
+        break
+    if why is None:
+        if not bt.wait_services_resolved(mac):
+            why = "GATT services never resolved"
+        else:
+            took = time.monotonic() - t
+            time.sleep(5)
+            if not bt.is_connected(mac):
+                why = "link dropped within 5 s of connecting"
+            elif not bt.is_bonded(mac):
+                why = "bond gone after the reconnect"
+    note = f", after {len(errs)} connect retr{'y' if len(errs) == 1 else 'ies'} ({'; '.join(errs)})" if errs else ""
     if why:
-        print(f"reconnect FAIL after {time.monotonic() - t:.1f}s: {why}")
+        print(f"reconnect FAIL after {time.monotonic() - t:.1f}s: {why}{note}")
     else:
-        print(f"reconnect OK in {took:.1f}s")
+        print(f"reconnect OK in {took:.1f}s{note}")
     c.send(f"disconnect {mac}")
     time.sleep(2)
 PY
@@ -225,7 +248,7 @@ for m in "${maps[@]}"; do
     if [[ $res == "reconnect OK in "* ]]; then
       ok=$((ok + 1))
       took=${res#reconnect OK in }
-      junit test_reconnect "round_$r" --time "${took%s}"
+      junit test_reconnect "round_$r" --time "${took%%s*}"
     else
       junit test_reconnect "round_$r" --failure "${res:-reconnect gave no verdict}"
     fi
