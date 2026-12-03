@@ -497,7 +497,9 @@ jobs:
       - name: Report-only failure
         if: steps.session.outcome == 'failure' && vars.HIL_ARM64_GATE != 'true'
         run: |
-          fails=$(grep -h '^FAIL' results/arm64/remote-verdicts.md 2>/dev/null | paste -sd ';' -)
+          # || true: Actions runs bash -eo pipefail, and no verdicts file or no FAIL line (a setup failure) must
+          # still reach the warning below
+          fails=$(grep -h '^FAIL' results/arm64/remote-verdicts.md 2>/dev/null | paste -sd ';' -) || true
           echo "::warning title=arm64 (report-only)::the remote host's run failed: ${fails:-see the step log}. Not gating: HIL_ARM64_GATE isn't true."
 
       - name: Job summary
