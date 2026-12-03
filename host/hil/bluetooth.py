@@ -157,6 +157,18 @@ def adv_rssi(mac, wait=3.0):
         time.sleep(0.25)
 
 
+def _rssi_absent(mac):
+    """True only when BlueZ answers that the device has no RSSI property: a failed or hung query proves nothing."""
+    try:
+        r = _run(
+            ["busctl", "get-property", _BLUEZ, device_path(mac), "org.bluez.Device1", "RSSI"],
+            timeout=2,
+        )
+    except subprocess.TimeoutExpired:
+        return False
+    return r.returncode != 0 and "No such property" in r.stderr
+
+
 def _record_rssi(phase, mac, wait, stale=False):
     """One reading to rssi_recorder, if set; `stale`: record "not heard" without reading (the value can't be trusted).
     Returns the seconds it took, so a caller timing a connect can leave it out."""
@@ -691,21 +703,29 @@ class BtCtl:
         if rssi_recorder is None:
             return
         t = time.monotonic()
-        self._scan(False)
         cleared = False
-        for _ in range(10):
-            time.sleep(0.1)
-            if _device_prop(mac, "RSSI") is None:
-                cleared = True
-                break
-        self._scan(True)
+        try:
+            self._scan(False)
+            deadline = (
+                time.monotonic() + 1.0
+            )  # BlueZ clears it within ~0.1 s; a hung query costs at most 2 s more
+            while time.monotonic() < deadline:
+                time.sleep(0.1)
+                if _rssi_absent(mac):
+                    cleared = True
+                    break
+        except Exception as e:  # noqa: BLE001 -- a diagnostic: never in the way of the reconnect it precedes
+            print(f"[bt] {mac}: RSSI check failed: {e}", flush=True)
+        finally:
+            self._scan(True)
         if not cleared:
             print(
-                f"[bt] {mac}: RSSI survived `scan off` (another discovery client?); not recording a cached value",
+                f"[bt] {mac}: RSSI not seen cleared by `scan off` (another discovery client, or the query failed); "
+                "not recording a possibly cached value",
                 flush=True,
             )
         _record_rssi("post-disconnect", mac, wait, stale=not cleared)
-        self.rssi_secs += time.monotonic() - t
+        self.rssi_secs += time.monotonic() - t  # the scan restart, the clear check and the reading
 
     def close(self):
         try:
