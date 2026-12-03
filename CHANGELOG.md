@@ -60,6 +60,9 @@ What a bump means:
   D-Bus `RemoveDevice` and a loud failure if the bond still stands or BlueZ can't say (a failed read never counts as
   removed). Phase 1 also compares the kernel's descriptor with the firmware's (`RMAP?`) and, best effort, re-pairs
   from scratch once when they differ.
+- **`BtCtl.wait_for()` saw nothing new once bluetoothctl had printed 8000 lines.** It marked its start with
+  `len()` of the scrollback buffer, which stops growing when the buffer is full, so a long-lived session (scanning
+  stays on) timed out on output that was there. It now counts lines; `connect_error()` uses the same count.
 
 ## [0.10.0] — 2026-12-01
 

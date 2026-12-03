@@ -465,6 +465,8 @@ class BtCtl:
             bufsize=0,
         )
         self._buf = deque(maxlen=8000)
+        # Lines ever buffered: keeps counting once the deque is full and len() stops moving.
+        self._seen = 0
         self._lock = threading.Lock()
         self._io = threading.Lock()
         self._reader = threading.Thread(target=self._pump, daemon=True)
@@ -514,6 +516,7 @@ class BtCtl:
             pending = lines.pop()
             with self._lock:
                 self._buf.extend(s.rstrip("\r") for s in lines)
+                self._seen += len(lines)
 
     def _write(self, cmd):
         with self._io:
@@ -530,14 +533,22 @@ class BtCtl:
         with self._lock:
             return "\n".join(list(self._buf)[-n:])
 
+    def _mark(self):
+        with self._lock:
+            return self._seen
+
+    def _since(self, mark):
+        """The lines buffered after _mark() returned `mark` (those still in the buffer)."""
+        with self._lock:
+            new = min(self._seen - mark, len(self._buf))
+            return list(self._buf)[len(self._buf) - new :] if new > 0 else []
+
     def wait_for(self, needles, timeout):
         """Return the first needle seen in new output, or None on timeout."""
-        with self._lock:
-            start_len = len(self._buf)
+        mark = self._mark()
         deadline = time.time() + timeout
         while time.time() < deadline:
-            with self._lock:
-                recent = "\n".join(list(self._buf)[start_len:])
+            recent = "\n".join(self._since(mark))
             for nd in needles:
                 if nd in recent:
                     return nd
@@ -552,14 +563,11 @@ class BtCtl:
         The code doesn't say why the link failed: on the Pi 3B+ (BlueZ 5.82) a connection that never
         got established (HCI 0x3e) and a dropped link both come back as le-connection-abort-by-local.
         It's for the record (a test's failure message), not for deciding what to do."""
-        with self._lock:
-            start_len = len(self._buf)
+        mark = self._mark()
         self.send(f"connect {mac}")
         deadline = time.time() + timeout
         while time.time() < deadline:
-            with self._lock:
-                recent = list(self._buf)[start_len:]
-            for line in recent:
+            for line in self._since(mark):
                 if "Connection successful" in line or "ServicesResolved: yes" in line:
                     return None
                 if "Failed to connect" in line:
