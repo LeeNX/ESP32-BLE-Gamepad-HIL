@@ -197,6 +197,12 @@ alive() {  # <pid>: running, and not a zombie waiting to be reaped
   local st
   st=$(ps -o stat= -p "$1" 2>/dev/null) && [[ $st != Z* ]]
 }
+# shellcheck disable=SC2329  # called from on_signal
+settled() {  # <pid>: stopped (SIGSTOP delivered), a zombie, or gone
+  local st
+  st=$(ps -o stat= -p "$1" 2>/dev/null) || return 0
+  [[ $st == T* || $st == Z* ]]
+}
 # shellcheck disable=SC2329  # only the traps below call it
 on_signal() {  # <exit code>
   trap '' INT TERM HUP  # one cleanup, however many signals arrive
@@ -206,7 +212,8 @@ on_signal() {  # <exit code>
   # Freeze the trees before killing anything: a process can start a child while the tree is being listed (the
   # BlueZ lane's subshell starting the SDL3 compare), and once its parent is killed that child is reparented and
   # can't be found. SIGSTOP whatever is new, list again, until a pass finds nothing new -- a stopped process can't
-  # start another. Then TERM all of it and CONT, so each one runs its own cleanup.
+  # start another (SIGSTOP is only queued by kill: wait until each one shows as stopped, up to 2 s, before listing
+  # again). Then TERM all of it and CONT, so each one runs its own cleanup.
   while :; do
     tree=("${roots[@]}")
     for p in "${roots[@]}"; do
@@ -218,6 +225,10 @@ on_signal() {  # <exit code>
     ((${#new[@]})) || break
     kill -STOP "${new[@]}" 2>/dev/null
     all+=("${new[@]}")
+    deadline=$((SECONDS + 2))
+    for p in "${new[@]}"; do
+      until settled "$p" || ((SECONDS >= deadline)); do sleep 0.02; done
+    done
   done
   if ((${#all[@]})); then
     kill -TERM "${all[@]}" 2>/dev/null
