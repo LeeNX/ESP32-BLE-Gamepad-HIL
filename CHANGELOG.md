@@ -37,14 +37,16 @@ What a bump means:
   `Failed to connect: ...` line when it fails.
 
 - **Signal strength both ways.** `STATS?` gains `rssi=` (`hil_runner`): the connected host's signal as the board
-  receives it, in dBm, or `na` with no connection; `results/mcu-*.csv` gets an `rssi` column (last, so the other
-  columns keep their place). The host's side: `bluetooth.BtCtl` records each board's advertising RSSI on the host
-  adapter (BlueZ `Device1.RSSI`) just before every connect and pair and, through `note_rssi_after_disconnect()`, once
-  the board advertises again after a disconnect (discovery restarted, up to 5 s; "not heard" if it doesn't), into
-  `results/rssi-<board>-<profile>.csv` (`hil/rssilog.py`). conftest records the pairing
-  session's connects and the teardown disconnect, `tester/remote-host-check.sh` every reconnect round. The job summary
-  (`host/hil/mcustats.py`) adds a "Signal strength" table, median and weakest per board, ⚠️ below -80 dBm: on the Pi 4
-  at 3 m, the esp32c3 at -85 dBm failed reconnects in 5 of 6 sessions, the boards at -46 and -53 dBm in 0 and 2.
+  receives it, in dBm, or `na` with no connection or a failed read; `results/mcu-*.csv` gets an `rssi` column (last,
+  so the other columns keep their place). The host's side: when `bluetooth.rssi_recorder` is set (conftest and
+  `tester/remote-host-check.sh` set it), `bluetooth.BtCtl` records each board's advertising RSSI on the host adapter
+  (BlueZ `Device1.RSSI`) just before every connect and pair and, through `note_rssi_after_disconnect()`, once the
+  board advertises again after a disconnect (discovery restarted, up to 5 s; "not heard" if it doesn't, or if another
+  discovery client kept BlueZ's cached value), into `results/rssi-<board>-<profile>.csv` (`hil/rssilog.py`). conftest
+  records the pairing session's connects and the teardown disconnect, `tester/remote-host-check.sh` every reconnect
+  round, leaving the readings' time out of its reconnect figures. The job summary (`host/hil/mcustats.py`) adds a
+  "Signal strength" table, median and weakest per board, ⚠️ below -80 dBm: on the Pi 4 at 3 m, the esp32c3 at -85 dBm
+  failed reconnects in 5 of 6 sessions, the boards at -46 and -53 dBm in 0 and 2.
 
 ### Changed
 

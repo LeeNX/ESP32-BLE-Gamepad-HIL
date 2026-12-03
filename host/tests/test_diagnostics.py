@@ -46,9 +46,9 @@ def test_stats_reply(dut):
     assert 0 < s["heap_big"] <= s["heap"]
     assert s["stack_loop"] > 256, f"loop task within {s['stack_loop']} bytes of its stack limit"
     assert s["reports"] >= 0
-    # rssi= is the connected host's signal (dBm); "na" with no connection.
-    if s["conn"] == 1:
-        assert s.get("rssi") is not None, "connected, but STATS? has no rssi="
+    # rssi= is the connected host's signal (dBm); "na" with no connection, or when the controller read fails.
+    assert "rssi" in s, "STATS? has no rssi="
+    if s["rssi"] is not None:
         assert -127 <= s["rssi"] <= 20, f"implausible RSSI: {s['rssi']} dBm"
 
 

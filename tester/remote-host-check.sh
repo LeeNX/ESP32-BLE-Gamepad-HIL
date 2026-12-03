@@ -150,6 +150,7 @@ with bt.BtCtl() as c:
     c.note_rssi_after_disconnect(mac)
     time.sleep(max(0.0, 3 - (time.monotonic() - t)))  # the same 3 s settle as before the RSSI reading
     t = time.monotonic()
+    rssi0 = c.rssi_secs  # each connect attempt's RSSI reading isn't reconnect time: left out of the figures below
     why, errs = None, []
     while True:
         err = c.connect_error(mac)
@@ -170,7 +171,7 @@ with bt.BtCtl() as c:
         if not bt.wait_services_resolved(mac):
             why = "GATT services never resolved"
         else:
-            took = time.monotonic() - t
+            took = time.monotonic() - t - (c.rssi_secs - rssi0)
             time.sleep(5)
             if not bt.is_connected(mac):
                 why = "link dropped within 5 s of connecting"
@@ -178,7 +179,7 @@ with bt.BtCtl() as c:
                 why = "bond gone after the reconnect"
     note = f", after {len(errs)} connect retr{'y' if len(errs) == 1 else 'ies'} ({'; '.join(errs)})" if errs else ""
     if why:
-        print(f"reconnect FAIL after {time.monotonic() - t:.1f}s: {why}{note}")
+        print(f"reconnect FAIL after {time.monotonic() - t - (c.rssi_secs - rssi0):.1f}s: {why}{note}")
     else:
         print(f"reconnect OK in {took:.1f}s{note}")
     c.send(f"disconnect {mac}")
