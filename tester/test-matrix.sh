@@ -155,6 +155,110 @@ unbond() {  # on the HIL_BT_ADAPTER controller, not just bluetoothd's default (h
 
 OUT=results/matrix
 mkdir -p "$OUT"
+# The lanes write their own logs (above), so the caller -- CI streaming this over ssh -- saw nothing of a cell
+# until both lanes had finished. One `tail -f` over the cell's lane logs streams them as they run, GNU tail's
+# "==> file <==" headers telling the lanes apart (test-all.sh --by-board does the same; see there for why one
+# plain tail and not a tail | sed per lane). Python's output to a file is block-buffered: unbuffer the lanes.
+export PYTHONUNBUFFERED=1
+LANE_TAIL=
+LANE_HOLD=
+start_lane_tail() {  # <log>...: truncated here, so the tail exists before the lanes write and shows only this cell
+  local f
+  for f in "$@"; do : > "$f"; done
+  # GNU tail --pid: it follows until LANE_HOLD is gone, then reads what's left and exits, so stopping it after the
+  # lanes drops none of their last lines. Neither keeps the rig lock's fd 9: an orphan must not hold the rig.
+  sleep infinity 9>&- &
+  LANE_HOLD=$!
+  tail -n +1 -f --pid="$LANE_HOLD" "$@" 9>&- 2>/dev/null &
+  LANE_TAIL=$!
+}
+stop_lane_tail() {  # after the lanes: the tail drains the logs and exits
+  [[ -n $LANE_HOLD ]] && kill "$LANE_HOLD" 2>/dev/null
+  [[ -n $LANE_TAIL ]] && wait "$LANE_TAIL" 2>/dev/null
+  [[ -n $LANE_HOLD ]] && wait "$LANE_HOLD" 2>/dev/null
+  LANE_TAIL='' LANE_HOLD=''
+}
+# An interrupted run (Ctrl-C, CI cancelling the job, a hangup) stops everything it started in the background and
+# waits until it's gone before exiting: `exit` runs the rig lock's EXIT trap, which releases the lock, and nothing
+# still driving the boards may outlive it. Whole trees (a lane is a subshell -> test.sh -> pytest, or timeout ->
+# bp32_hil.py), and background jobs of a non-interactive script ignore SIGINT, so a Ctrl-C never reaches them on
+# its own. The roots come from the job table, not from saved $! values, so a job started just before the signal
+# (its PID not yet recorded) is caught too; the rig lock's health sampler is left to its own EXIT handling.
+# shellcheck disable=SC2329  # called from on_signal, which only the traps below call
+descendants() {  # <pid>: every process below it
+  local c
+  for c in $(pgrep -P "$1"); do
+    echo "$c"
+    descendants "$c"
+  done
+}
+# shellcheck disable=SC2329  # called from on_signal
+alive() {  # <pid>: running, and not a zombie waiting to be reaped
+  local st
+  st=$(ps -o stat= -p "$1" 2>/dev/null) && [[ $st != Z* ]]
+}
+# shellcheck disable=SC2329  # called from on_signal
+settled() {  # <pid>: stopped (SIGSTOP delivered), a zombie, or gone
+  local st
+  st=$(ps -o stat= -p "$1" 2>/dev/null) || return 0
+  [[ $st == T* || $st == Z* ]]
+}
+# shellcheck disable=SC2329  # only the traps below call it
+on_signal() {  # <exit code>
+  trap '' INT TERM HUP  # one cleanup, however many signals arrive
+  local roots=() all=() tree=() kids=() new=() left=() p c deadline
+  local -A seen=()
+  for p in $(jobs -p); do [[ $p == "${_RL_HEALTH_PID:-}" ]] || roots+=("$p"); done
+  # Freeze the trees before killing anything: a process can start a child while the tree is being listed (the
+  # BlueZ lane's subshell starting the SDL3 compare), and once its parent is killed that child is reparented and
+  # can't be found. SIGSTOP whatever is new, list again, until a pass finds nothing new -- a stopped process can't
+  # start another (SIGSTOP is only queued by kill: wait until each one shows as stopped, up to 2 s, before listing
+  # again). Then TERM all of it and CONT, so each one runs its own cleanup.
+  while :; do
+    tree=("${roots[@]}")
+    for p in "${roots[@]}"; do
+      mapfile -t kids < <(descendants "$p")
+      tree+=("${kids[@]}")
+    done
+    new=()
+    for p in "${tree[@]}"; do [[ -n ${seen[$p]:-} ]] || { seen[$p]=1; new+=("$p"); }; done
+    ((${#new[@]})) || break
+    kill -STOP "${new[@]}" 2>/dev/null
+    all+=("${new[@]}")
+    deadline=$((SECONDS + 2))
+    for p in "${new[@]}"; do
+      until settled "$p" || ((SECONDS >= deadline)); do sleep 0.02; done
+    done
+  done
+  if ((${#all[@]})); then
+    kill -TERM "${all[@]}" 2>/dev/null
+    kill -CONT "${all[@]}" 2>/dev/null
+  fi
+  # Every one of them, not just the roots: a lane's own cleanup still uses the rig (sdl3_compare.py restores the
+  # sinput driver on SIGTERM), and may start processes of its own to do it (`sudo -n hil-sinput-driver`, which has
+  # a 60 s timeout): those are picked up as they appear and waited for too. Up to 75 s, then SIGKILL.
+  deadline=$((SECONDS + 75))
+  while :; do
+    left=()
+    for p in "${all[@]}"; do
+      alive "$p" || continue
+      left+=("$p")
+      mapfile -t kids < <(descendants "$p")
+      for c in "${kids[@]}"; do [[ -n ${seen[$c]:-} ]] || { seen[$c]=1; all+=("$c"); left+=("$c"); }; done
+    done
+    ((${#left[@]})) || break
+    if ((SECONDS >= deadline)); then
+      kill -KILL "${left[@]}" 2>/dev/null
+      break
+    fi
+    sleep 0.2
+  done
+  ((${#roots[@]})) && wait "${roots[@]}" 2>/dev/null
+  exit "$1"
+}
+trap 'on_signal 130' INT
+trap 'on_signal 143' TERM
+trap 'on_signal 129' HUP
 rm -f "$OUT/flash-log.jsonl"  # this run's flashes only (host/hil/matrixsummary.py totals them)
 VERDICTS=results/matrix-verdicts.md
 echo "## matrix $(date -u +%FT%TZ) rotations=${ROTATIONS[*]} profiles=${PROFILES[*]} lanes=$LANES" >> "$VERDICTS"
@@ -215,6 +319,10 @@ for obs in "${ROTATIONS[@]}"; do
     guard "flash $bp"
     sleep 3
     tag="obs-$obs-$p"
+    lane_logs=("$OUT/$tag-bluez-$bz.log" "$OUT/$tag-bp32-$bp.log")
+    [[ $p == sinput ]] && ((SDL3)) && lane_logs+=("$OUT/$tag-sdl3-$bz.log")
+    echo "== $obs/$p: lanes running (BlueZ<-$bz, Bluepad32<-$bp), live:"
+    start_lane_tail "${lane_logs[@]}"
     (
       if [[ $p == sinput ]]; then
         PYTHONPATH=host "$PY" tester/sinput_hil.py "$(port "$bz")" "HILpad $bz" --cycles 3
@@ -239,6 +347,8 @@ for obs in "${ROTATIONS[@]}"; do
     bp_pid=$!
     if [[ $LANES != serial ]]; then wait $bz_pid; bz_rc=$?; fi
     wait $bp_pid; bp_rc=$?
+    stop_lane_tail
+    echo  # the tail's last line may lack a newline
     for lane in "bluez:$bz:$bz_rc" "bp32:$bp:$bp_rc"; do
       IFS=: read -r name board rc <<<"$lane"
       log="$OUT/$tag-$name-$board.log"
