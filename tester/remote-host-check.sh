@@ -162,6 +162,8 @@ pytest_q() {
     --board "$board" --no-flash --profile "$profile" --port "$url" --device-name "$name" "$@" 2>&1); rc=$?
   grep -E "^(FAILED|ERROR)|passed|failed|error" <<<"$out" | tail -6
   [ $rc -eq 124 ] && echo "timed out after ${secs}s"
+  # The whole output, for what the summary drops (e.g. HIL_EVDEV_TRACE's lines)
+  [ -n "$results" ] && printf '=== pytest %s (rc=%s)\n%s\n' "$*" "$rc" "$out" >> "$results/pytest-$board-$profile.log"
   return $rc
 }
 
