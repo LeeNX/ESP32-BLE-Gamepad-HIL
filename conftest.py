@@ -23,6 +23,7 @@ from hil import bluetooth, hidraw  # noqa: E402
 from hil.config import load as load_config  # noqa: E402
 from hil.evdev_utils import Capture, find_all_nodes, find_gamepad  # noqa: E402
 from hil.mcustats import McuLog  # noqa: E402
+from hil.rssilog import RssiLog  # noqa: E402
 from hil.serialdev import SerialDev, SerialError  # noqa: E402
 
 STATE = pathlib.Path.home() / ".cache" / "esp32-hil" / "state.json"
@@ -415,6 +416,18 @@ def bt_mac(rigcfg, connected_dut, pytestconfig):
     want_fresh = pytestconfig.getoption("repair") or (
         bool(prev) and prev.get("profile") != rigcfg["profile"]
     )
+    # The board's advertising RSSI on this host before every connect and after the teardown disconnect
+    # (hil/rssilog.py; BtCtl records it). Best effort: no adapter here means pairing fails below anyway.
+    try:
+        adapter_addr = bluetooth.adapter()[1]
+    except Exception:  # noqa: BLE001
+        adapter_addr = ""
+    bluetooth.rssi_recorder = RssiLog(
+        REPO / "results" / f"rssi-{rigcfg['name']}-{rigcfg['profile']}.csv",
+        rigcfg["name"],
+        rigcfg["profile"],
+        adapter_addr,
+    )
 
     if pytestconfig.getoption("no_pair") and prev.get("mac") and not want_fresh:
         # Normally no BtCtl at all -- lets --by-board lanes stay independent.
@@ -520,6 +533,9 @@ def bt_mac(rigcfg, connected_dut, pytestconfig):
         with _flock("pair.lock"):
             bluetooth.untrust(mac)
             bluetooth.disconnect(mac)
+            # Back to advertising: what the host hears from it now (a short scan, so under the lock too).
+            with bluetooth.BtCtl() as btctl:
+                btctl.note_rssi_after_disconnect(mac)
         print(f"[bt] disconnected {mac} (bond kept, untrusted)")
     except Exception as e:  # noqa: BLE001
         print(f"[bt] WARNING: failed to disconnect {mac} after the run: {e}")

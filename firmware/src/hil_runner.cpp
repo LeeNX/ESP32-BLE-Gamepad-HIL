@@ -19,6 +19,7 @@
  */
 
 #include <Arduino.h>
+#include <climits>
 #include <BleGamepad.h>
 #include <NimBLEDevice.h>
 #include <soc/soc_caps.h>
@@ -64,7 +65,24 @@ static const char *const HIL_BT_TASKS[] = {"nimble_host", "btController", nullpt
 static hil_stats_state_t statsState;
 static hil_task_window_t tasksWindow;
 
-// STATS <shared fields> conn=<0|1> stack_loop=<b> stack_ble=<b|na> reports=<n> took_us=<us>
+// The host's signal as this board receives it, in dBm, from the controller's last packets on the link (HCI Read
+// RSSI): the first connected peer's, or INT_MIN when there is no connection or the read fails. One host per board
+// on the rig, so "first" is the host. A link-quality trend for the report -- a board at -85 dBm fails reconnects
+// that one at -50 dBm doesn't.
+static int linkRssi()
+{
+    NimBLEServer *server = NimBLEDevice::getServer();
+    if (!server) return INT_MIN;
+    for (uint16_t handle : server->getPeerDevices())
+    {
+        int8_t rssi = 0;
+        // 127 is the spec's "not available"
+        if (ble_gap_conn_rssi(handle, &rssi) == 0 && rssi != 127) return rssi;
+    }
+    return INT_MIN;
+}
+
+// STATS <shared fields> conn=<0|1> stack_loop=<b> stack_ble=<b|na> reports=<n> rssi=<dBm|na> took_us=<us>
 // The loop task polls serial without sleeping, so its core reads ~100% busy whatever BLE is doing: bt= is the number
 // that tracks BLE load. Takes ~5 ms on the MCU (it walks the task list), so the host samples between tests.
 static void printStats()
@@ -79,6 +97,12 @@ static void printStats()
     n += snprintf(buf + n, sizeof buf - n, " conn=%d stack_loop=%u stack_ble=%s reports=%lu",
                   bleGamepad.isConnected() ? 1 : 0, (unsigned)uxTaskGetStackHighWaterMark(nullptr), bleStack,
                   (unsigned long)reportsSent);
+    int rssi = linkRssi();
+    if (n < (int)sizeof buf)
+    {
+        if (rssi == INT_MIN) n += snprintf(buf + n, sizeof buf - n, " rssi=na");
+        else n += snprintf(buf + n, sizeof buf - n, " rssi=%d", rssi);
+    }
     if (n < (int)sizeof buf)
         snprintf(buf + n, sizeof buf - n, " took_us=%lu", (unsigned long)(esp_timer_get_time() - t0));
     Serial.println(buf);

@@ -132,6 +132,64 @@ def is_connected(mac):
     return _device_prop(mac, "Connected") == "true"
 
 
+# The host's view of a board's signal (hil/rssilog.py): when set, BtCtl calls it as rssi_recorder(phase, mac, dbm)
+# with the board's advertising RSSI just before every connect/pair ("pre-connect") and from note_rssi_after_disconnect()
+# ("post-disconnect"); dbm is None when the board wasn't heard. conftest.py and tester/remote-host-check.sh set it.
+rssi_recorder = None
+
+
+def adv_rssi(mac, wait=3.0):
+    """The board's advertising RSSI on this adapter, in dBm, or None if not heard within `wait` seconds.
+
+    Needs discovery running (a BtCtl keeps it on). BlueZ drops Device1.RSSI when discovery stops and has none while
+    the board is connected (it doesn't advertise then), so a value is from this scan. It only republishes a change of
+    8 dB or more, so treat it as coarse. Each query gets 2 s (not _get_prop's 15): a stalled one counts as not
+    heard, so a reading can't hold up the connect it precedes."""
+    deadline = time.monotonic() + wait
+    while True:
+        try:
+            r = _run(
+                ["busctl", "get-property", _BLUEZ, device_path(mac), "org.bluez.Device1", "RSSI"],
+                timeout=2,
+            )
+        except subprocess.TimeoutExpired:
+            return None
+        v = _busctl_value(r.stdout) if r.returncode == 0 else None
+        if v is not None:
+            try:
+                return int(v)
+            except ValueError:
+                return None
+        if time.monotonic() >= deadline:
+            return None
+        time.sleep(0.25)
+
+
+def _rssi_absent(mac):
+    """True only when BlueZ answers that the device has no RSSI property: a failed or hung query proves nothing."""
+    try:
+        r = _run(
+            ["busctl", "get-property", _BLUEZ, device_path(mac), "org.bluez.Device1", "RSSI"],
+            timeout=2,
+        )
+    except subprocess.TimeoutExpired:
+        return False
+    return r.returncode != 0 and "No such property" in r.stderr
+
+
+def _record_rssi(phase, mac, wait, stale=False):
+    """One reading to rssi_recorder, if set; `stale`: record "not heard" without reading (the value can't be trusted).
+    Returns the seconds it took, so a caller timing a connect can leave it out."""
+    if rssi_recorder is None:
+        return 0.0
+    t = time.monotonic()
+    try:
+        rssi_recorder(phase, mac, None if stale else adv_rssi(mac, wait))
+    except Exception as e:  # noqa: BLE001 -- diagnostics must never fail a connect
+        print(f"[bt] RSSI reading for {mac} failed: {e}", flush=True)
+    return time.monotonic() - t
+
+
 def _devices():
     """{mac: Device1 properties} for every device under the chosen adapter.
     Raises RuntimeError if BlueZ can't be enumerated -- an empty dict means
@@ -467,6 +525,8 @@ class BtCtl:
         self._buf = deque(maxlen=8000)
         # Lines ever buffered: keeps counting once the deque is full and len() stops moving.
         self._seen = 0
+        # Seconds spent on RSSI readings (rssi_recorder): a caller timing a connect subtracts it.
+        self.rssi_secs = 0.0
         self._lock = threading.Lock()
         self._io = threading.Lock()
         self._reader = threading.Thread(target=self._pump, daemon=True)
@@ -563,6 +623,7 @@ class BtCtl:
         The code doesn't say why the link failed: on the Pi 3B+ (BlueZ 5.82) a connection that never
         got established (HCI 0x3e) and a dropped link both come back as le-connection-abort-by-local.
         It's for the record (a test's failure message), not for deciding what to do."""
+        self.rssi_secs += _record_rssi("pre-connect", mac, 2.0)
         mark = self._mark()
         self.send(f"connect {mac}")
         deadline = time.time() + timeout
@@ -598,6 +659,7 @@ class BtCtl:
         """Bond + connect. Discovery stays on so the device object survives;
         the reader thread answers the pairing prompt."""
         hit = None
+        self.rssi_secs += _record_rssi("pre-connect", mac, 2.0)
         for attempt in range(4):
             self.send(f"pair {mac}")
             hit = self.wait_for(
@@ -623,6 +685,7 @@ class BtCtl:
         return hit
 
     def connect(self, mac, timeout=20):
+        self.rssi_secs += _record_rssi("pre-connect", mac, 2.0)
         self.send(f"connect {mac}")
         return self.wait_for(
             ["Connection successful", "ServicesResolved: yes", "Failed to connect"], timeout
@@ -639,6 +702,38 @@ class BtCtl:
         time.sleep(0.5)
         self._scan(True)
         time.sleep(2.0)
+
+    def note_rssi_after_disconnect(self, mac, wait=5.0):
+        """Record the board's advertising RSSI once it's back to advertising after a disconnect (rssi_recorder, if
+        set). Restarts discovery first: BlueZ may still hold the RSSI it read before the connect. Stopping discovery
+        clears it only when this session was the last discovery client; if the value survives, another client keeps
+        discovery running, a reading can't be told from the cached one, and "not heard" is recorded instead."""
+        if rssi_recorder is None:
+            return
+        t = time.monotonic()
+        cleared = False
+        try:
+            self._scan(False)
+            deadline = (
+                time.monotonic() + 1.0
+            )  # BlueZ clears it within ~0.1 s; a hung query costs at most 2 s more
+            while time.monotonic() < deadline:
+                time.sleep(0.1)
+                if _rssi_absent(mac):
+                    cleared = True
+                    break
+        except Exception as e:  # noqa: BLE001 -- a diagnostic: never in the way of the reconnect it precedes
+            print(f"[bt] {mac}: RSSI check failed: {e}", flush=True)
+        finally:
+            self._scan(True)
+        if not cleared:
+            print(
+                f"[bt] {mac}: RSSI not seen cleared by `scan off` (another discovery client, or the query failed); "
+                "not recording a possibly cached value",
+                flush=True,
+            )
+        _record_rssi("post-disconnect", mac, wait, stale=not cleared)
+        self.rssi_secs += time.monotonic() - t  # the scan restart, the clear check and the reading
 
     def close(self):
         try:
