@@ -56,6 +56,11 @@ What a bump means:
 
 ### Changed
 
+- **A report-only arm64 run that fails is a warning on a green job, not a red one.** The test step has its own
+  `continue-on-error` while `HIL_ARM64_GATE` isn't `true`, a "Report-only failure" step posts a warning naming the
+  failed boards (from `remote-verdicts.md`), and the test reporter fails its step only when gating. The "HIL arm64"
+  test report still lists the failed tests.
+
 - **The observer matrix (CI's bp32 target) streams its lanes live.** `tester/test-matrix.sh` ran each cell's BlueZ
   and Bluepad32 lanes into their own logs and printed nothing until both had finished, so the CI log sat on
   "flashing ..." for the whole cell. One `tail -f` over the cell's lane logs (and the SDL3 compare's) now streams them

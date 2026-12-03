@@ -458,8 +458,9 @@ jobs:
       !cancelled()
       && needs.plan.outputs.arm64 == 'true'
       && needs.build.result == 'success'
-    # Report-only until the lane has proven stable: its check still goes red, the workflow doesn't. Set the repo
-    # variable HIL_ARM64_GATE=true to make it gate like x64.
+    # Report-only until the lane has proven stable: a failed run is a warning on a green job (the test step below has
+    # its own continue-on-error), and the workflow doesn't fail; the "HIL arm64" test report still lists the failed
+    # tests. Set the repo variable HIL_ARM64_GATE=true to make it gate like x64.
     continue-on-error: ${{ vars.HIL_ARM64_GATE != 'true' }}
     timeout-minutes: 120  # lock wait + the weekly three profiles, ~35 min (see x64)
     runs-on: ubuntu-latest
@@ -475,6 +476,8 @@ jobs:
           path: bundles/
 
       - name: Flash on the rig + test from the remote host
+        id: session
+        continue-on-error: ${{ vars.HIL_ARM64_GATE != 'true' }}
         uses: ./.github/actions/rig-session
         with:
           ts-oauth-client-id: ${{ secrets.TS_OAUTH_CLIENT_ID }}
@@ -489,6 +492,13 @@ jobs:
             # RIG_SHA: the session sets it but doesn't export it; ci-arm64.sh resets the remote host's checkout to it
             export HIL_ARM64_HOST RIG_SHA
             tester/ci-arm64.sh --profiles "$ARM64_PROFILES" --boards "$BOARDS"
+
+      # Report-only: say what failed, as a warning on the run page, since the job itself stays green.
+      - name: Report-only failure
+        if: steps.session.outcome == 'failure' && vars.HIL_ARM64_GATE != 'true'
+        run: |
+          fails=$(grep -h '^FAIL' results/arm64/remote-verdicts.md 2>/dev/null | paste -sd ';' -)
+          echo "::warning title=arm64 (report-only)::the remote host's run failed: ${fails:-see the step log}. Not gating: HIL_ARM64_GATE isn't true."
 
       - name: Job summary
         if: always()
@@ -520,3 +530,4 @@ jobs:
           name: HIL arm64
           path: results/arm64/junit-*.xml
           reporter: java-junit
+          fail-on-error: ${{ vars.HIL_ARM64_GATE == 'true' }}
