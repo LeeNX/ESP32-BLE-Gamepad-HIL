@@ -43,8 +43,10 @@ What a bump means:
   "flashing ..." for the whole cell. One `tail -f` over the cell's lane logs (and the SDL3 compare's) now streams them
   as they run, with GNU tail's `==> file <==` headers naming the lane, as `test-all.sh --by-board` does; the lanes
   run with `PYTHONUNBUFFERED=1` so their lines arrive as they're printed. The logs are still in `results/matrix/`.
-  An interrupted run (Ctrl-C, CI cancelling the job) now stops the cell's lanes, whole process trees, before it exits
-  and the rig lock is released, instead of leaving them driving the boards.
+  An interrupted run (Ctrl-C, CI cancelling the job, a hangup) now stops everything it started in the background,
+  whole process trees, and waits until all of it is gone (a lane's own cleanup included, up to 30 s) before it exits
+  and the rig lock is released, instead of leaving lanes driving the boards. The tail never holds the rig lock, and
+  stops only once it has streamed the lanes' last lines.
 
 - **The remote host's strict reconnect retries a failed connect** up to twice, and the verdict lists each retry
   with bluetoothctl's error (`reconnect OK in 7.2s, after 1 connect retry (le-connection-abort-by-local)`). On the

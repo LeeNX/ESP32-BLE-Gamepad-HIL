@@ -161,24 +161,30 @@ mkdir -p "$OUT"
 # plain tail and not a tail | sed per lane). Python's output to a file is block-buffered: unbuffer the lanes.
 export PYTHONUNBUFFERED=1
 LANE_TAIL=
+LANE_HOLD=
 start_lane_tail() {  # <log>...: truncated here, so the tail exists before the lanes write and shows only this cell
   local f
   for f in "$@"; do : > "$f"; done
-  tail -n +1 -f "$@" 2>/dev/null &
+  # GNU tail --pid: it follows until LANE_HOLD is gone, then reads what's left and exits, so stopping it after the
+  # lanes drops none of their last lines. Neither keeps the rig lock's fd 9: an orphan must not hold the rig.
+  sleep infinity 9>&- &
+  LANE_HOLD=$!
+  tail -n +1 -f --pid="$LANE_HOLD" "$@" 9>&- 2>/dev/null &
   LANE_TAIL=$!
 }
-stop_lane_tail() {
-  [[ -n $LANE_TAIL ]] || return 0
-  kill "$LANE_TAIL" 2>/dev/null || true
-  wait "$LANE_TAIL" 2>/dev/null || true
-  LANE_TAIL=
+stop_lane_tail() {  # after the lanes: the tail drains the logs and exits
+  [[ -n $LANE_HOLD ]] && kill "$LANE_HOLD" 2>/dev/null
+  [[ -n $LANE_TAIL ]] && wait "$LANE_TAIL" 2>/dev/null
+  [[ -n $LANE_HOLD ]] && wait "$LANE_HOLD" 2>/dev/null
+  LANE_TAIL='' LANE_HOLD=''
 }
-# An interrupted run (Ctrl-C, CI cancelling the job) stops the cell's lanes, then the tail, and only then exits --
-# `exit` runs the rig lock's EXIT trap, which releases the lock, and lanes still driving the boards must not outlive
-# it. Their whole trees: a lane is a subshell -> test.sh -> pytest, or timeout -> bp32_hil.py, and background jobs
-# of a non-interactive script ignore SIGINT, so a Ctrl-C never reaches them on its own.
-LANE_PIDS=()
-# shellcheck disable=SC2329  # called from stop_lanes, which only the traps below call
+# An interrupted run (Ctrl-C, CI cancelling the job, a hangup) stops everything it started in the background and
+# waits until it's gone before exiting: `exit` runs the rig lock's EXIT trap, which releases the lock, and nothing
+# still driving the boards may outlive it. Whole trees (a lane is a subshell -> test.sh -> pytest, or timeout ->
+# bp32_hil.py), and background jobs of a non-interactive script ignore SIGINT, so a Ctrl-C never reaches them on
+# its own. The roots come from the job table, not from saved $! values, so a job started just before the signal
+# (its PID not yet recorded) is caught too; the rig lock's health sampler is left to its own EXIT handling.
+# shellcheck disable=SC2329  # called from on_signal, which only the traps below call
 descendants() {  # <pid>: every process below it
   local c
   for c in $(pgrep -P "$1"); do
@@ -186,22 +192,42 @@ descendants() {  # <pid>: every process below it
     descendants "$c"
   done
 }
+# shellcheck disable=SC2329  # called from on_signal
+alive() {  # <pid>: running, and not a zombie waiting to be reaped
+  local st
+  st=$(ps -o stat= -p "$1" 2>/dev/null) && [[ $st != Z* ]]
+}
 # shellcheck disable=SC2329  # only the traps below call it
-stop_lanes() {
-  ((${#LANE_PIDS[@]})) || return 0
-  local all=() kids=() p
+on_signal() {  # <exit code>
+  trap '' INT TERM HUP  # one cleanup, however many signals arrive
+  local roots=() all=() kids=() left=() p deadline
+  for p in $(jobs -p); do [[ $p == "${_RL_HEALTH_PID:-}" ]] || roots+=("$p"); done
   # The whole tree first, then one kill: killing a parent first would let its children run on unnoticed, killing
   # a child first would let the subshell start its next step (the SDL3 compare).
-  for p in "${LANE_PIDS[@]}"; do
+  for p in "${roots[@]}"; do
     mapfile -t kids < <(descendants "$p")
     all+=("$p" "${kids[@]}")
   done
-  kill "${all[@]}" 2>/dev/null || true
-  wait "${LANE_PIDS[@]}" 2>/dev/null || true
-  LANE_PIDS=()
+  ((${#all[@]})) && kill "${all[@]}" 2>/dev/null
+  # Every one of them, not just the roots: a lane's own cleanup still uses the rig (sdl3_compare.py restores the
+  # sinput driver on SIGTERM). Up to 30 s, then SIGKILL.
+  deadline=$((SECONDS + 30))
+  while :; do
+    left=()
+    for p in "${all[@]}"; do alive "$p" && left+=("$p"); done
+    ((${#left[@]})) || break
+    if ((SECONDS >= deadline)); then
+      kill -KILL "${left[@]}" 2>/dev/null
+      break
+    fi
+    sleep 0.2
+  done
+  ((${#roots[@]})) && wait "${roots[@]}" 2>/dev/null
+  exit "$1"
 }
-trap 'stop_lanes; stop_lane_tail; exit 130' INT
-trap 'stop_lanes; stop_lane_tail; exit 143' TERM
+trap 'on_signal 130' INT
+trap 'on_signal 143' TERM
+trap 'on_signal 129' HUP
 rm -f "$OUT/flash-log.jsonl"  # this run's flashes only (host/hil/matrixsummary.py totals them)
 VERDICTS=results/matrix-verdicts.md
 echo "## matrix $(date -u +%FT%TZ) rotations=${ROTATIONS[*]} profiles=${PROFILES[*]} lanes=$LANES" >> "$VERDICTS"
@@ -282,17 +308,14 @@ for obs in "${ROTATIONS[@]}"; do
       fi
     ) > "$OUT/$tag-bluez-$bz.log" 2>&1 &
     bz_pid=$!
-    LANE_PIDS=("$bz_pid")
     if [[ $LANES == serial ]]; then wait $bz_pid; bz_rc=$?; fi
     PYTHONPATH=host timeout 900 "$PY" tester/bp32_hil.py --profile "$p" "$(port "$bp")" "$(port "$obs")" \
       ${obs_rst:+--bp32-reset-port "$obs_rst"} \
       --mcu-csv "results/mcu-bp32-$obs-$p.csv" --observer-board "$obs" --gamepad-board "$bp" \
       > "$OUT/$tag-bp32-$bp.log" 2>&1 &
     bp_pid=$!
-    LANE_PIDS+=("$bp_pid")
     if [[ $LANES != serial ]]; then wait $bz_pid; bz_rc=$?; fi
     wait $bp_pid; bp_rc=$?
-    LANE_PIDS=()
     stop_lane_tail
     echo  # the tail's last line may lack a newline
     for lane in "bluez:$bz:$bz_rc" "bp32:$bp:$bp_rc"; do
