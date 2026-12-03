@@ -22,6 +22,8 @@
 #include <climits>
 #include <BleGamepad.h>
 #include <NimBLEDevice.h>
+#include <Preferences.h>
+#include <new>
 #include <soc/soc_caps.h>
 #include "hil_profile.h"
 #include "hil_slots.h"
@@ -32,8 +34,89 @@
 // it has to fit the 31-byte legacy BLE advertising packet alongside flags +
 // appearance + the HID service UUID or NimBLE drops the UUID then the name.
 // hil_runner reports the live value over serial via `NAME?`.
-static BleGamepad bleGamepad(HIL_DEVICE_NAME, HIL_DIS_MANUFACTURER);
+//
+// A name stored with `NAME <text>` (NVS, below) replaces it, so two boards of one kind on one site don't advertise the
+// same name. BleGamepad takes its name only in its constructor and NVS can't be read during static initialization, so
+// the object is built in setup() (placement new into this storage), once the stored name is known; nothing touches
+// bleGamepad before that.
+alignas(BleGamepad) static unsigned char bleGamepadStorage[sizeof(BleGamepad)];
+static BleGamepad &bleGamepad = *reinterpret_cast<BleGamepad *>(bleGamepadStorage);
 static BleGamepadConfiguration bleGamepadConfig;
+
+// --- board identity (NVS namespace "hil"): a stored BLE name and a host accept list ---------------------------------
+// NAME <text> | NAME -   store (or clear) the advertised name, then restart to apply it -- BleGamepad sets it once.
+// ALLOW <addr>[,<addr>...] | ALLOW -   only these hosts may connect (or any host): NimBLE's filter accept list and an
+//                          advertising connect filter, applied at once, no restart. A host's name isn't visible at
+//                          connect time, only its address, so this is by address.
+// IDENT?                  -> IDENT stored=<0|1> allow=<addr,...|->
+// The harness sets both for the host under test (host/hil/identity.py); a flash that wipes NVS clears both.
+static const size_t HIL_NAME_MAX = 18;  // the legacy advertising packet's room, see above
+static const int HIL_ALLOW_MAX = 4;
+static String storedName;  // "" = HIL_DEVICE_NAME
+static String allowList;   // "" = any host
+static std::string padName;
+static bool allowPending = false;  // allowList changed (or set at boot) and not yet in NimBLE
+
+static void identityLoad()
+{
+    Preferences p;
+    if (!p.begin("hil", false)) return;  // read-write: a read-only open of a missing namespace logs an error
+    storedName = p.getString("name", "");
+    allowList = p.getString("allow", "");
+    p.end();
+}
+
+static bool identityStore(const char *key, const String &value)
+{
+    Preferences p;
+    if (!p.begin("hil", false)) return false;
+    bool ok = value.length() ? p.putString(key, value) == value.length() : p.remove(key) || !p.isKey(key);
+    p.end();
+    return ok;
+}
+
+// "AA:BB:CC:DD:EE:FF"
+static bool validAddr(const String &a)
+{
+    if (a.length() != 17) return false;
+    for (int i = 0; i < 17; i++)
+    {
+        char ch = a[i];
+        if (i % 3 == 2 ? ch != ':' : !isxdigit((unsigned char)ch)) return false;
+    }
+    return true;
+}
+
+// Loads allowList into NimBLE once BLE is up (begin()'s server task brings it up and starts advertising some time
+// after setup()). The accept list can't change while advertising, so advertising stops for it and restarts -- unless
+// a host is connected, in which case the library restarts it with the new filter after the disconnect. Each address
+// goes in as public and as random: most hosts connect with their public address, some controllers only have a random
+// static one.
+static void allowApply()
+{
+    if (!allowPending || !NimBLEDevice::isInitialized()) return;
+    NimBLEAdvertising *adv = NimBLEDevice::getAdvertising();
+    bool connected = bleGamepad.isConnected();
+    if (!connected && !adv->isAdvertising()) return;  // the library hasn't started advertising yet
+    if (adv->isAdvertising()) adv->stop();
+    for (size_t n = NimBLEDevice::getWhiteListCount(); n > 0; n--)
+        if (!NimBLEDevice::whiteListRemove(NimBLEDevice::getWhiteListAddress(0))) break;
+    int added = 0;
+    int from = 0;
+    while (from < (int)allowList.length())
+    {
+        int comma = allowList.indexOf(',', from);
+        String a = allowList.substring(from, comma < 0 ? allowList.length() : comma);
+        from = comma < 0 ? allowList.length() : comma + 1;
+        if (!validAddr(a)) continue;
+        std::string sa(a.c_str());
+        added += NimBLEDevice::whiteListAdd(NimBLEAddress(sa, BLE_ADDR_PUBLIC));
+        added += NimBLEDevice::whiteListAdd(NimBLEAddress(sa, BLE_ADDR_RANDOM));
+    }
+    adv->setScanFilter(false, added > 0);
+    if (!connected) adv->start();
+    allowPending = false;
+}
 
 // Upper bound on BURST iterations -- a tight sendReport() loop past this risks
 // overrunning the NimBLE notification queue / tripping the task watchdog.
@@ -433,6 +516,58 @@ static void handle(const String &cmd)
         // The advertised BLE name (getDeviceName()) -- so the host knows exactly
         // which device to pair without guessing from board/profile.
         Serial.printf("NAME %s\n", bleGamepad.getDeviceName().c_str());
+        return;
+    }
+
+    if (c == "IDENT?")
+    {
+        Serial.printf("IDENT stored=%d allow=%s\n", storedName.length() ? 1 : 0,
+                      allowList.length() ? allowList.c_str() : "-");
+        return;
+    }
+
+    if (c == "NAME")
+    {
+        // The rest of the line, spaces included: "NAME HILpad pi4dev".
+        String v = cmd.substring(4);
+        v.trim();
+        if (v.isEmpty()) { reply("ERR args"); return; }
+        if (v == "-") v = "";
+        if (v.length() > HIL_NAME_MAX) { reply("ERR range"); return; }
+        for (size_t i = 0; i < v.length(); i++)
+            if (v[i] < 0x20 || v[i] > 0x7e) { reply("ERR args"); return; }
+        if (v == storedName)
+        {
+            Serial.printf("OK name=%s unchanged\n", bleGamepad.getDeviceName().c_str());
+            return;
+        }
+        if (!identityStore("name", v)) { reply("ERR nvs"); return; }
+        Serial.printf("OK name=%s restarting\n", v.length() ? v.c_str() : HIL_DEVICE_NAME);
+        Serial.flush();
+        delay(100);
+        ESP.restart();
+        return;
+    }
+
+    if (c == "ALLOW")
+    {
+        if (n != 2) { reply("ERR args"); return; }
+        String v = t[1] == "-" ? String("") : t[1];
+        v.toUpperCase();
+        int count = 0;
+        for (int from = 0; from < (int)v.length();)
+        {
+            int comma = v.indexOf(',', from);
+            String a = v.substring(from, comma < 0 ? v.length() : comma);
+            if (!validAddr(a)) { reply("ERR args"); return; }
+            if (++count > HIL_ALLOW_MAX) { reply("ERR range"); return; }
+            from = comma < 0 ? v.length() : comma + 1;
+        }
+        if (!identityStore("allow", v)) { reply("ERR nvs"); return; }
+        allowList = v;
+        allowPending = true;
+        allowApply();
+        Serial.printf("OK allow=%s\n", allowList.length() ? allowList.c_str() : "-");
         return;
     }
 
@@ -911,6 +1046,10 @@ void setup()
     line.reserve(64);
     ledSetup();
     connLedSetup();
+    identityLoad();
+    padName = storedName.length() ? std::string(storedName.c_str()) : std::string(HIL_DEVICE_NAME);
+    new (bleGamepadStorage) BleGamepad(padName, HIL_DIS_MANUFACTURER);
+    allowPending = allowList.length() > 0;
     hilApplyProfile(bleGamepadConfig);
     // begin() is called here, from setup(), exactly like the TestAll example.
     // Calling it later from loop() in response to a serial command reliably
@@ -942,4 +1081,5 @@ void loop()
     }
     ledService();
     connLedService();
+    allowApply();
 }

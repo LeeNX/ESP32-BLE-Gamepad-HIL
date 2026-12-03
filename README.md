@@ -515,6 +515,9 @@ banner and any debug lines are skipped by the host.
 | `PING` | `PONG` |
 | `ID?` | `ID hil_runner profile=… board=… built=…` |
 | `NAME?` | `NAME <advertised BLE name>` — `getDeviceName()`; `HILpad <board>`, or `HILdev <board>` / a `-D HIL_DEVICE_NAME` override for the `local` profile |
+| `NAME <text>` / `NAME -` | `OK name=<name> restarting` (or `… unchanged`) — store (or clear) the advertised name in NVS, ≤ 18 printable chars, and restart to apply it; `ERR range` / `ERR args` / `ERR nvs`. Set by the harness from `[board.<b>] ble_name` (`hil/identity.py`) |
+| `ALLOW <addr>[,<addr>…]` / `ALLOW -` | `OK allow=<addrs\|->` — only these hosts may connect (or any host): NimBLE's filter accept list + an advertising connect filter, applied at once and stored in NVS, ≤ 4 addresses (each as public and random); `ERR args` / `ERR range`. Set by the harness to the host under test |
+| `IDENT?` | `IDENT stored=<0\|1> allow=<addrs\|->` — whether a name is stored (else the built-in one is advertised) and the accept list |
 | `ADDR?` | `ADDR <aa:bb:cc:dd:ee:ff>` — this board's own BLE address (`NimBLEDevice::getAddress()`), e.g. to point a Bluepad32 observer's `allow <addr>` at it |
 | `SLOTS?` | `SLOTS running=<n> boot=<n> count=<n> <i>=<sha256>/<state>/<project>/<version> …` (or `<i>=empty`) — the OTA app slots; only meaningful on a board flashed with a multi-slot bundle (`docs/multislot-ota.md`). `running=-1` means a factory app (the observer's single-app layout) |
 | `BOOT <n> [WIPE]` | `OK`, then the board restarts into OTA slot `<n>` (`WIPE`: NVS — bonds — erased first); `<n>` is a single digit. `ERR no_such_slot` / `slot_empty` / `image_invalid` / `nvs_erase_failed` / `args` — any `ERR` leaves the next-boot slot unchanged. What `tester/flash.py` uses to switch a multi-slot board, `docs/multislot-ota.md` |
@@ -574,6 +577,17 @@ name) once it overruns. The `local` profile defaults to `HILdev <board>`;
 override it per box with `$HIL_DEVICE_NAME` or `builder/build.sh --name "…"` —
 so a developer's board never collides with the rig, or with another dev, in a
 shared BLE space.
+
+Two boards of the same kind on one site (a spare on another host in range)
+still share the built-in name, so a host pairing by name can take the wrong
+one. A board can store its own name and the hosts it accepts, in NVS:
+`NAME <text>` / `ALLOW <addr>` above. The harness (`host/hil/identity.py`) sets
+both at setup, before pairing: the name from `[board.<b>] ble_name` in
+`hil_config.local.toml` (none = the built-in name, and a stored one is
+cleared), and this host's adapter as the only host the board accepts
+(`rig.ble_allow = false` turns that off). A host's name isn't visible at
+connect time, only its address, so the accept list is by address. The
+Bluepad32 lane, where an observer board is the host, clears it.
 
 Hand-test: `python3 -m serial.tools.miniterm <port> 115200`, type `PING`,
 `CONFIG?`, `CONN?`, `PRESS 5`, `AXIS x 16000`, `HAT 4 3`.

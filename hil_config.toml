@@ -10,6 +10,7 @@ health_iface = "eth0"                 # hil.usbhealth: must have carrier if pres
 health_dwc_burst = 12                 # hil.usbhealth: this many new dwc_otg timeouts since baseline = unhealthy
 require_power_state = true            # test_battery: no 0x2A1A Battery Power State = fail (false = skip, for a library without it)
 evdev_settle_scale = 1                # evdev collect windows x this ($HIL_EVDEV_SETTLE_SCALE wins); 2 on a slow BLE host like a Pi 3B+
+ble_allow = true                      # hil/identity.py: a board under test accepts only this host's adapter (false = any host)
 pio = "pio"                           # or an absolute path, e.g. ~/.venvs/pio/bin/pio
 # local_device_name -- override the advertised BLE name for `--profiles local`
 # builds on THIS box (<= 18 chars), so a dev board doesn't collide with the rig
@@ -74,6 +75,11 @@ bundle_dir = "~/hil-bundles"
 
 [board.esp32dev]
 pio_env = "esp32dev"
+# ble_name -- the name this host gives the board (any [board.*], <= 18 chars, set on the board in NVS at setup by
+# hil/identity.py; firmware with NAME/ALLOW). For a second board of a kind on another host in range, so the two
+# don't share "HILpad esp32dev". Put it in hil_config.local.toml. Not one that `HILpad esp32dev` would match as a
+# word ("HILpad esp32dev pi4"): use e.g. "HILpad pi4dev".
+# ble_name = "HILpad pi4dev"
 # A CP2102 / CP210x / CH340 USB-UART bridge. Override per machine in .local
 # (ls -l /dev/serial/by-id/).
 port = "/dev/serial/by-id/CHANGE-ME"

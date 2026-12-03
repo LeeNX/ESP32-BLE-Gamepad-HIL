@@ -99,6 +99,12 @@ def main(argv=None):
             f"profile   : {cfg.get('profile')}  ({cfg.get('buttons')} btn / {cfg.get('hats')} hat / {cfg.get('axes')})"
         )
         print(f"advertises : {name}   <-- pair with THIS")
+        # A board that last ran on the rig only accepts the rig's host (`ALLOW`, host/hil/identity.py): open it to
+        # any host, or this computer can't connect.
+        ident = d.ident()
+        if ident and ident["allow"]:
+            d.set_allow([])
+            print(f"accepted hosts were {', '.join(ident['allow'])}: now any host")
         print(f"stored bonds: {len(bonds)}{' ' + ', '.join(bonds) if bonds else ''}")
 
         if args.clear_bonds and bonds:

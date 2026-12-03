@@ -14,6 +14,7 @@ REPLY_PREFIXES = (
     "CONN",
     "ID",
     "NAME",
+    "IDENT",
     "BONDS",
     "CONFIG",
     "DIS",
@@ -230,6 +231,41 @@ class SerialDev:
         """`NAME?` -> the advertised BLE name (getDeviceName())."""
         r = self.command("NAME?")
         return r.split(" ", 1)[1] if r.startswith("NAME ") else ""
+
+    def ident(self):
+        """`IDENT?` -> {"stored": bool, "allow": [addr, ...]}: whether a name is stored in NVS (else the built-in one is
+        advertised) and the host accept list (empty = any host). None from firmware without it (ERR unknown)."""
+        r = self.command("IDENT?")
+        if not r.startswith("IDENT "):
+            return None
+        kv = self._kv(r)
+        allow = kv.get("allow", "-")
+        return {
+            "stored": kv.get("stored") == "1",
+            "allow": [] if allow == "-" else allow.split(","),
+        }
+
+    def set_name(self, name, timeout=15.0):
+        """`NAME <name>` (`None`/"" -> `NAME -`, back to the built-in name). The board stores it and restarts when it
+        changes; this waits for it to answer again. Returns the name it advertises."""
+        r = self.command(f"NAME {name or '-'}", timeout=4.0, retries=0, replay=False)
+        if not r.startswith("OK"):
+            raise SerialError(f"NAME {name or '-'} -> {r!r}")
+        if r.endswith("restarting"):
+            time.sleep(1.5)
+            self.drain()
+            self.wait_ready(timeout=timeout)
+        return self.device_name()
+
+    def set_allow(self, addrs):
+        """`ALLOW <a,b,...>` (empty -> `ALLOW -`, any host): only these hosts may connect. Applied at once (stored
+        too); returns the list the board reports."""
+        v = ",".join(a.upper() for a in addrs) or "-"
+        r = self.command(f"ALLOW {v}")
+        if not r.startswith("OK allow="):
+            raise SerialError(f"ALLOW {v} -> {r!r}")
+        got = r.split("=", 1)[1]
+        return [] if got == "-" else got.split(",")
 
     def temp_c(self):
         """`TEMP?` -> on-die temp in Celsius (all 3 boards support it, via

@@ -28,6 +28,7 @@ from evdev import ecodes as e
 from hil import bluetooth as bt
 from hil import pathlatency as pl
 from hil.evdev_utils import find_gamepad
+from hil.identity import host_addresses
 from hil.sinput_driver import bound_driver, driver_ctl, hid_dev, wait_driver
 
 ap = argparse.ArgumentParser()
@@ -562,6 +563,12 @@ def driver_checks(dev):
 section("board")
 ident = cmd("ID?")
 check("serial: sinput profile", ident is not None and "profile=sinput" in ident, ident)
+# Only this host may connect while the lane runs (hil/identity.py; another host in range can't take the board).
+# Firmware without ALLOW answers ERR unknown.
+hosts = host_addresses()
+allow = cmd("ALLOW " + (",".join(hosts) or "-"))
+if allow is None or (allow.startswith("ERR") and allow != "ERR unknown"):
+    print(f"      WARNING: ALLOW {','.join(hosts) or '-'} -> {allow!r}", flush=True)
 print("     ", cmd("NAME?"), "|", cmd("PNP?"))
 ok, out = driver_ctl("status")
 print("     ", out.replace("\n", " | "))

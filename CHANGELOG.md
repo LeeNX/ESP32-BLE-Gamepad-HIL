@@ -20,6 +20,19 @@ What a bump means:
 
 ### Added
 
+- **A board's name and the hosts it accepts, stored on the board.** Two boards of one kind advertised the same
+  built-in name, so a host pairing by name could take the wrong one: on 2026-12-03 a Pi 4 paired mimir's esp32dev
+  instead of its own spare, twice during a CI arm64 job. `hil_runner` gains `NAME <text>` / `NAME -` (stored in NVS,
+  applied by a restart), `ALLOW <addr>[,...]` / `ALLOW -` (NimBLE's filter accept list and an advertising connect
+  filter: only those hosts can connect; stored, applied at once) and `IDENT?`. The harness sets both at setup, before
+  pairing (`host/hil/identity.py`, from conftest's `dut` fixture and `tester/sinput_hil.py`): the name from the new
+  `[board.<b>] ble_name` (none = the built-in name; a stored one is cleared), and this host's adapter as the only
+  host the board accepts (`rig.ble_allow`, default `true`). `tester/bp32_hil.py` clears the list (its host is an
+  observer board), as do `desktop/conftest.py` and `desktop/pair-assist.py` (a desktop's address isn't readable
+  portably), and `tester/remote-host-check.sh` clears a stored name before reading it. Firmware without these
+  commands is left as it is. New `host/tests/test_identity.py`. On the Pi 4: a board allowed only another address
+  refused the bonded Pi (`le-connection-abort-by-local`); allowed again, it connected in 0.3 s.
+
 - **CI test targets: x64, bp32, arm64.** `hil.yml` runs three targets, each its own job, check, job summary and results
   artifact, one after another under the rig lock: **x64** (the suite, with the rig as the BLE central; check "HIL x64",
   was "HIL"), **bp32** (the observer matrix, which used to run inside the suite's job; artifact `hil-results-bp32`) and

@@ -19,7 +19,7 @@ import pytest
 
 REPO = pathlib.Path(__file__).resolve().parent
 sys.path.insert(0, str(REPO / "host"))
-from hil import bluetooth, hidraw  # noqa: E402
+from hil import bluetooth, hidraw, identity  # noqa: E402
 from hil.config import load as load_config  # noqa: E402
 from hil.evdev_utils import Capture, find_all_nodes, find_gamepad  # noqa: E402
 from hil.mcustats import McuLog  # noqa: E402
@@ -115,7 +115,11 @@ def rigcfg(pytestconfig):
     # actual override is carried in the bundle manifest -- see the `manifest`
     # fixture and test_connection.py::test_advertised_name.
     prefix = "HILdev" if b.get("profile") == "local" else cfg["rig"]["device_name"]
-    b["device_name"] = pytestconfig.getoption("device_name") or f"{prefix} {board}"
+    # [board.<b>] ble_name: the name this host gives the board (hil/identity.py sets it on the board at setup), so
+    # two boards of one kind in range of each other don't share one.
+    b["device_name"] = (
+        pytestconfig.getoption("device_name") or b.get("ble_name") or f"{prefix} {board}"
+    )
     for key in ("port", "flash_port"):
         if "CHANGE-ME" in b[key]:
             pytest.exit(
@@ -287,6 +291,14 @@ def dut(rigcfg, firmware, manifest, pytestconfig):
             d.close()
             pytest.exit(f"[dut] MISMATCH: {msg}", returncode=HIL_MISMATCH_EXIT)
         print(f"[dut] WARNING: {msg}")
+    # The name the board advertises and the hosts it accepts (hil/identity.py): ble_name (or the built-in name), and
+    # this host's adapter only -- before anything pairs, so no other host can take the board, and this host can't
+    # take another board of the same kind by name. rig.ble_allow = false lets any host connect.
+    identity.prepare(
+        d,
+        name=rigcfg.get("ble_name"),
+        allow=identity.NOT_SET if rigcfg["rig"].get("ble_allow", True) else (),
+    )
     # MCU health log (hil/mcustats.py): a "boot" sample now, before BEGIN and pairing -- the board is only
     # advertising -- then one before every test (_mcu_sample) and an "end" sample plus a TASKS? snapshot here.
     d.mcu = McuLog(REPO / "results" / f"mcu-{rigcfg['name']}-{want}.csv", rigcfg["name"], want)
