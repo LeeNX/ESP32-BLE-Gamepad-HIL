@@ -76,6 +76,21 @@ These ESP32-BLE-Gamepad features have **no firmware command and no test**:
   one sudoers line for it, from the ansible `hil` role, sampled with
   `STATS?`. The Bluepad32 lane needs no permission: the observer can read the
   link RSSI itself (BTstack `gap_read_rssi`) into its `stats?`.
+- [ ] **Name a board from the serial console, kept in NVS.** Every build
+  advertises `<rig.device_name> <board>`, so two boards of one kind share a
+  name: on 2026-12-03 a spare esp32dev on the Pi 4's USB and mimir's esp32dev
+  were both "HILpad esp32dev", the Pi paired mimir's (in range, still bonded),
+  drove the local one over serial and failed 20 tests -- and took mimir's board
+  in the middle of a CI arm64 job. Plan: `hil_runner` `NAME <text>` stores the
+  name in NVS and restarts (the BLE name is set when advertising starts),
+  `NAME -` clears it, a stored name overrides the built-in one at boot, `NAME?`
+  (exists) reports it. Harness: `[board.<b>] name = "..."` in
+  `hil_config.local.toml` (the ansible `hil` role per host); conftest compares
+  `NAME?` at setup and sends `NAME` when it differs, which also covers flashes
+  that wipe NVS. Names must be unique, not just prefixed: `name_matches` is a
+  prefix match ("HILpad esp32dev" matches "HILpad esp32dev2"). A serial
+  protocol addition: minor bump. Until then: pin the board's address in
+  `~/.cache/esp32-hil/state.json`.
 - [ ] **Gate on arm64.** Once the arm64 target has a run of green pushes, set
   the repo variable `HIL_ARM64_GATE=true` so a red arm64 job fails the workflow.
 - [ ] **The arm64 target's controller and kernels.** Notes from the Pi PoC
