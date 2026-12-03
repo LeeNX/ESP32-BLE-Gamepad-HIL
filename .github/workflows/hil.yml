@@ -493,14 +493,16 @@ jobs:
             export HIL_ARM64_HOST RIG_SHA
             tester/ci-arm64.sh --profiles "$ARM64_PROFILES" --boards "$BOARDS"
 
-      # Report-only: say what failed, as a warning on the run page, since the job itself stays green.
+      # Report-only: say what failed, as a warning on the run page, since the job itself stays green. failure()
+      # covers a step before the session (checkout, bundle download), which skips the session; the session's own
+      # failure only shows in its outcome, as its continue-on-error makes it count as a success.
       - name: Report-only failure
-        if: steps.session.outcome == 'failure' && vars.HIL_ARM64_GATE != 'true'
+        if: (failure() || steps.session.outcome == 'failure') && vars.HIL_ARM64_GATE != 'true'
         run: |
           # || true: Actions runs bash -eo pipefail, and no verdicts file or no FAIL line (a setup failure) must
           # still reach the warning below
           fails=$(grep -h '^FAIL' results/arm64/remote-verdicts.md 2>/dev/null | paste -sd ';' -) || true
-          echo "::warning title=arm64 (report-only)::the remote host's run failed: ${fails:-see the step log}. Not gating: HIL_ARM64_GATE isn't true."
+          echo "::warning title=arm64 (report-only)::the arm64 run failed: ${fails:-see the step log}. Not gating: HIL_ARM64_GATE isn't true."
 
       - name: Job summary
         if: always()
