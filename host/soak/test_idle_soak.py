@@ -300,6 +300,9 @@ def test_idle_soak(connected_dut, gamepad, bt_mac, rigcfg):
                             "stack_ble",
                             "reports",
                             "rssi",
+                            "links",
+                            "link_ms",
+                            "disc",
                         )
                     },
                 )

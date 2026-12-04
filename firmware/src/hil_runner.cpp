@@ -223,13 +223,50 @@ static int linkRssi()
     return INT_MIN;
 }
 
-// STATS <shared fields> conn=<0|1> stack_loop=<b> stack_ble=<b|na> reports=<n> rssi=<dBm|na> took_us=<us>
+// The link as this board sees it, for STATS?: connections since boot, how long the current one has been up, and why
+// the last one ended. From NimBLE's GAP event listener, which sees every connect and disconnect without taking the
+// library's server callbacks. The listener runs on the NimBLE host task and STATS? on the loop task: 32-bit values,
+// which both cores read and write whole.
+static struct ble_gap_event_listener linkListener;
+static bool linkListening = false;
+static volatile uint32_t linkCount = 0;     // connections established since boot
+static volatile bool linkUp = false;        // the latest connection is still up
+static volatile uint32_t linkSinceMs = 0;   // millis() when it came up
+static volatile int32_t linkDiscReason = -1; // last disconnect: HCI reason (0x13, 0x08, 0x3e, ...), or -1 none yet;
+                                             // a host-side (non-HCI) reason is stored as 0x1000 + NimBLE's code
+
+static int onLinkEvent(struct ble_gap_event *ev, void *)
+{
+    if (ev->type == BLE_GAP_EVENT_CONNECT && ev->connect.status == 0)
+    {
+        linkSinceMs = millis();
+        linkUp = true;
+        linkCount = linkCount + 1;
+    }
+    else if (ev->type == BLE_GAP_EVENT_DISCONNECT)
+    {
+        int r = ev->disconnect.reason;
+        linkDiscReason = r >= BLE_HS_ERR_HCI_BASE ? r - BLE_HS_ERR_HCI_BASE : 0x1000 + r;
+        linkUp = false;
+    }
+    return 0;
+}
+
+// Once, as soon as NimBLE is up (BEGIN starts it): from loop(), like allowApply().
+static void linkWatchStart()
+{
+    if (linkListening || !NimBLEDevice::isInitialized()) return;
+    linkListening = ble_gap_event_listener_register(&linkListener, onLinkEvent, nullptr) == 0;
+}
+
+// STATS <shared fields> conn=<0|1> stack_loop=<b> stack_ble=<b|na> reports=<n> rssi=<dBm|na> links=<n>
+//       link_ms=<ms|na> disc=<0xNN|hsN|na> took_us=<us>
 // The loop task polls serial without sleeping, so its core reads ~100% busy whatever BLE is doing: bt= is the number
 // that tracks BLE load. Takes ~5 ms on the MCU (it walks the task list), so the host samples between tests.
 static void printStats()
 {
     int64_t t0 = esp_timer_get_time();
-    char buf[320];
+    char buf[384];
     int n = snprintf(buf, sizeof buf, "STATS ");
     n += hil_stats_body(&statsState, buf + n, sizeof buf - n, HIL_BT_TASKS);
     TaskHandle_t ble = xTaskGetHandle("nimble_host");
@@ -243,6 +280,24 @@ static void printStats()
     {
         if (rssi == INT_MIN) n += snprintf(buf + n, sizeof buf - n, " rssi=na");
         else n += snprintf(buf + n, sizeof buf - n, " rssi=%d", rssi);
+    }
+    if (n < (int)sizeof buf)
+    {
+        bool up = linkUp;
+        uint32_t since = linkSinceMs;
+        int32_t disc = linkDiscReason;
+        n += snprintf(buf + n, sizeof buf - n, " links=%lu", (unsigned long)linkCount);
+        if (n < (int)sizeof buf)
+        {
+            if (up) n += snprintf(buf + n, sizeof buf - n, " link_ms=%lu", (unsigned long)(millis() - since));
+            else n += snprintf(buf + n, sizeof buf - n, " link_ms=na");
+        }
+        if (n < (int)sizeof buf)
+        {
+            if (disc < 0) n += snprintf(buf + n, sizeof buf - n, " disc=na");
+            else if (disc >= 0x1000) n += snprintf(buf + n, sizeof buf - n, " disc=hs%ld", (long)(disc - 0x1000));
+            else n += snprintf(buf + n, sizeof buf - n, " disc=0x%02lx", (unsigned long)disc);
+        }
     }
     if (n < (int)sizeof buf)
         snprintf(buf + n, sizeof buf - n, " took_us=%lu", (unsigned long)(esp_timer_get_time() - t0));
@@ -1211,6 +1266,7 @@ void loop()
     }
     ledService();
     connLedService();
+    linkWatchStart();
     allowApply();
     banCheck();
 }

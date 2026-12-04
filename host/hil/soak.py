@@ -59,6 +59,9 @@ FIELDS = (
     "stack_ble",
     "reports",
     "rssi",
+    "links",  # connections since boot, as the board counts them
+    "link_ms",  # age of the current connection when sampled (before this cycle's reconnect)
+    "disc",  # the board's reason for the last disconnect
     "button_p50",
     "button_p99",
     "button_drop",
@@ -326,6 +329,28 @@ def summary(session_dir):
         for r in rec:
             if r.get("reconnect_err"):  # failures and retried successes alike
                 lines.append(f"  - cycle {r['cycle']}: {r['reconnect_err']}")
+    # The board's own count: every reconnect the soak asked for adds one, and so does a link that dropped and came
+    # back. More than that means connections nobody asked for (BlueZ reconnecting by itself, another host).
+    links = [_num(r.get("links")) for r in rows if _num(r.get("links")) is not None]
+    if len(links) >= 2 and not restarts(rows):
+        asked = sum(1 for r in rows[:-1] if r.get("reconnect_s") or r.get("reconnect_err"))
+        asked += sum(int(_num(r.get("link_drops")) or 0) for r in rows[1:])
+        extra = int(links[-1] - links[0]) - asked
+        lines.append(
+            f"- **Connections the board counted:** {int(links[-1] - links[0])} "
+            f"(asked for {asked}{f', **{extra} unexplained**' if extra > 0 else ''})"
+        )
+    # One sample per cycle, after that cycle's reconnect was asked for in the cycle before: so with a reconnect every
+    # cycle, each sample's reason is one disconnect. 0x13 is the host closing the link (the soak's own disconnect).
+    reasons = {}
+    for r in rows:
+        if r.get("disc"):
+            reasons[r["disc"]] = reasons.get(r["disc"], 0) + 1
+    if reasons:
+        lines.append(
+            "- **Last disconnect reason, per sample:** "
+            + ", ".join(f"{k} x{v}" for k, v in sorted(reasons.items()))
+        )
     drops = sum(int(_num(r.get("link_drops")) or 0) for r in rows)
     if drops:
         lines.append(f"- **Unplanned link drops:** {drops}")

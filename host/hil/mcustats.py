@@ -37,6 +37,9 @@ FIELDS = (
     "reports",
     "took_us",
     "rssi",  # the host's signal as the board receives it, dBm (hil_runner STATS? rssi=); last so old columns keep place
+    "links",  # connections since boot (hil_runner STATS? links=)
+    "link_ms",  # how long the current connection has been up, ms; empty with none
+    "disc",  # the last disconnect's reason as the board saw it: 0x13, 0x08, 0x3e (HCI), hsN (NimBLE host), empty
 )
 
 _INT_KEYS = {
@@ -52,6 +55,8 @@ _INT_KEYS = {
     "reports",
     "took_us",
     "rssi",
+    "links",
+    "link_ms",
 }
 _FLOAT_KEYS = {"temp", "cpu0", "cpu1", "bt"}
 
@@ -137,6 +142,9 @@ def row_from_stats(stats, board, profile, phase, test=""):
         "reports": stats.get("reports", stats.get("states")),
         "took_us": stats.get("took_us"),
         "rssi": stats.get("rssi"),
+        "links": stats.get("links"),
+        "link_ms": stats.get("link_ms"),
+        "disc": stats.get("disc"),
     }
 
 

@@ -50,6 +50,23 @@ def test_stats_reply(dut):
     assert "rssi" in s, "STATS? has no rssi="
     if s["rssi"] is not None:
         assert -127 <= s["rssi"] <= 20, f"implausible RSSI: {s['rssi']} dBm"
+    # The link as the board sees it: connections since boot, time on the current one ("na" with none up), and the
+    # last disconnect's reason ("na" before the first one).
+    for key in ("links", "link_ms", "disc"):
+        assert key in s, f"STATS? has no {key}="
+    assert s["links"] >= 0
+
+
+def test_stats_link(connected_dut, bt_mac):
+    """With the host connected: at least one connection since boot, and the current one's age is within the
+    board's uptime."""
+    s = parse_stats(connected_dut.command("STATS?"))
+    assert s["conn"] == 1
+    assert s["links"] >= 1, f"connected, but links={s['links']}"
+    assert s["link_ms"] is not None, "connected, but link_ms=na"
+    assert 0 <= s["link_ms"] <= s["up"], f"link_ms {s['link_ms']} vs up {s['up']}"
+    disc = s["disc"]
+    assert disc is None or disc.startswith(("0x", "hs")), f"disc={disc}"
 
 
 def test_tasks_reply(dut):
