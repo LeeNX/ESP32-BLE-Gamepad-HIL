@@ -18,6 +18,17 @@ What a bump means:
 
 ## [Unreleased]
 
+### Added
+
+- **`tester/bluez-cache-fsync-repro.sh`: a one-minute reproducer for the BlueZ stall behind the Pi hosts' late input
+  (#108).** BlueZ rewrites a temporary device's unchanged `cache/<peer>` file, with `fsync`, on bluetoothd's main loop
+  when the device expires after a scan; on a microSD card that held HID over GATT input back for up to ~1 s. The
+  script needs no gamepad: it straces bluetoothd, pings it over D-Bus every ~50 ms, scans, waits for the devices to
+  expire, and reports the unchanged rewrites, their `fsync`s and the slowest pings (REPRODUCED / NOT REPRODUCED /
+  INCONCLUSIVE). `--slow-ms N` puts `cache/` on a RAM-backed dm-delay device for the run to emulate slow storage: on
+  the Pi 4 at 100 ms, bluetoothd stopped answering for 2.2 s. `docs/bluez-cache-fsync.md` has the investigation,
+  results, evidence and the proposed BlueZ patch.
+
 ## [0.11.0] — 2026-12-04
 
 ### Added
