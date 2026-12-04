@@ -58,7 +58,7 @@ jobs:
       lib_sha: ${{ steps.lib.outputs.sha }}
       lib_describe: ${{ steps.lib.outputs.describe }}
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
         with:
           ref: ${{ inputs.tag || github.ref_name }}
           fetch-depth: 0  # make_bundle.py records `git describe` as each manifest's rig_describe
@@ -78,7 +78,7 @@ jobs:
             *)   echo "prerelease=false" >> "$GITHUB_OUTPUT" ;;
           esac
 
-      - uses: actions/setup-python@v6
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
 
@@ -86,7 +86,7 @@ jobs:
         run: pip install --upgrade platformio
 
       - name: Cache PlatformIO
-        uses: actions/cache@v5
+        uses: actions/cache@v6
         with:
           path: ~/.platformio
           key: pio-${{ runner.os }}-${{ hashFiles('firmware/platformio.ini') }}
@@ -111,7 +111,7 @@ jobs:
           EOF
           ./builder/build.sh --boards "$BOARDS" --profiles "$PROFILES"
 
-      - uses: actions/upload-artifact@v6
+      - uses: actions/upload-artifact@v7
         with:
           name: firmware-bundles
           path: bundles/
@@ -121,7 +121,7 @@ jobs:
     if: github.repository == 'LeeNX/ESP32-BLE-Gamepad-HIL' || vars.HIL_RIG_ENABLED == 'true'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
         with:
           ref: ${{ inputs.tag || github.ref_name }}
 
@@ -141,14 +141,14 @@ jobs:
           esac
 
       - name: Fetch the firmware bundles
-        uses: actions/download-artifact@v7
+        uses: actions/download-artifact@v8
         with:
           name: firmware-bundles
           path: bundles/
 
       # They ship in the firmware tarball, under firmware-bundles/matrix/.
       - name: Fetch the observer bundles
-        uses: actions/download-artifact@v7
+        uses: actions/download-artifact@v8
         with:
           name: observer-bundles
           path: bundles/matrix/
@@ -206,7 +206,7 @@ jobs:
               "${notes_flag[@]}" dist/*.tar.gz dist/SHA256SUMS
           fi
 
-      - uses: actions/upload-artifact@v6
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: release-dist

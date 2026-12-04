@@ -38,6 +38,18 @@ What a bump means:
   portably), and `tester/remote-host-check.sh` clears a stored name before reading it. Firmware without these
   commands is left as it is. New `host/tests/test_identity.py`. On the Pi 4: a board allowed only another address
   refused the bonded Pi (`le-connection-abort-by-local`); allowed again, it connected in 0.3 s.
+- **`tester/bluez-cache-fsync-repro.sh`: a one-minute reproducer for the BlueZ stall behind the Pi hosts' late input
+  (#108).** BlueZ rewrites a temporary device's unchanged `cache/<peer>` file, with `fsync`, on bluetoothd's main loop
+  when the device expires after a scan; on a microSD card that held HID over GATT input back for up to ~1 s. The
+  script needs no gamepad: it straces bluetoothd, pings it over D-Bus every ~50 ms, scans, waits for the devices to
+  expire, and reports the unchanged rewrites, their `fsync`s and the slowest pings (REPRODUCED / NOT REPRODUCED /
+  INCONCLUSIVE). `--slow-ms N` puts `cache/` on a RAM-backed dm-delay device for the run to emulate slow storage: on
+  the Pi 4 at 100 ms, bluetoothd stopped answering for 2.2 s. `docs/bluez-cache-fsync.md` has the investigation,
+  results, evidence and the proposed BlueZ patch.
+
+## [0.11.0] — 2026-12-04
+
+### Added
 
 - **CI test targets: x64, bp32, arm64.** `hil.yml` runs three targets, each its own job, check, job summary and results
   artifact, one after another under the rig lock: **x64** (the suite, with the rig as the BLE central; check "HIL x64",
@@ -1208,7 +1220,8 @@ descriptor + latency suite, and the Tailscale-based CI. Plus:
   `HIL_RIG_ENABLED=true` is set — so a fork with no tester wired gets a clean
   skipped run, not a failure on the missing Tailscale secret.
 
-[Unreleased]: https://github.com/LeeNX/ESP32-BLE-Gamepad-HIL/compare/v0.10.0...HEAD
+[Unreleased]: https://github.com/LeeNX/ESP32-BLE-Gamepad-HIL/compare/v0.11.0...HEAD
+[0.11.0]: https://github.com/LeeNX/ESP32-BLE-Gamepad-HIL/releases/tag/v0.11.0
 [0.10.0]: https://github.com/LeeNX/ESP32-BLE-Gamepad-HIL/releases/tag/v0.10.0
 [0.9.0]: https://github.com/LeeNX/ESP32-BLE-Gamepad-HIL/releases/tag/v0.9.0
 [0.8.0]: https://github.com/LeeNX/ESP32-BLE-Gamepad-HIL/releases/tag/v0.8.0
