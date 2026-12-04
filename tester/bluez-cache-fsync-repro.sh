@@ -62,7 +62,6 @@ done
 store="/var/lib/bluetooth/$aaddr"
 cache="$store/cache"
 [[ -d "$store" ]] || { echo "error: $store doesn't exist" >&2; exit 1; }
-mkdir -p "$cache"
 
 tt=$(awk -F= '/^[[:space:]]*TemporaryTimeout[[:space:]]*=/{gsub(/[[:space:]]/,"",$2); print $2}' \
   /etc/bluetooth/main.conf 2>/dev/null | tail -1)
@@ -71,12 +70,14 @@ tt=${tt:-30}
 out=${out:-/tmp/bluez-cache-fsync-$(date +%Y%m%d-%H%M%S)}
 mkdir -p "$out"
 
-dm_name="bluez-cache-fsync-$$" img="" loopdev="" mounted=false spid="" ppid_=""
+dm_name="bluez-cache-fsync-$$" img="" loopdev="" mounted=false stage="" made_cache=false spid="" ppid_=""
 cleanup() {
   set +e
   [[ -n "$ppid_" ]] && kill "$ppid_" 2>/dev/null
   [[ -n "$spid" ]] && kill "$spid" 2>/dev/null && wait "$spid" 2>/dev/null
+  if [[ -n "$stage" ]]; then mountpoint -q "$stage" && umount "$stage"; rmdir "$stage"; fi
   if $mounted; then umount "$cache" 2>/dev/null || umount -l "$cache"; fi
+  $made_cache && rmdir "$cache" 2>/dev/null # only if bluetoothd hasn't put anything in it since
   dmsetup info "$dm_name" >/dev/null 2>&1 && dmsetup remove "$dm_name"
   [[ -n "$loopdev" ]] && losetup -d "$loopdev"
   [[ -n "$img" ]] && rm -f "$img"
@@ -95,11 +96,13 @@ if ((slow_ms > 0)); then
   dmsetup create "$dm_name" --table "0 $sectors delay $loopdev 0 0 $loopdev 0 $slow_ms $loopdev 0 $slow_ms" \
     2>/dev/null || dmsetup create "$dm_name" --table "0 $sectors delay $loopdev 0 0 $loopdev 0 $slow_ms"
   mkfs.ext4 -q -F "/dev/mapper/$dm_name"
+  [[ -d "$cache" ]] || { mkdir "$cache" && chmod 0700 "$cache" && made_cache=true; } # the mount point
   stage=$(mktemp -d)
   mount "/dev/mapper/$dm_name" "$stage"
   cp -a "$cache/." "$stage/" 2>/dev/null || true
   chmod 0700 "$stage"
   umount "$stage" && rmdir "$stage"
+  stage=""
   mount "/dev/mapper/$dm_name" "$cache"
   mounted=true
 fi
@@ -138,7 +141,11 @@ sleep 3 # a baseline before the scan
 n0=$(devices | wc -l)
 t_scan=$(date +%s.%N)
 echo "scanning ${scan}s ..."
-bluetoothctl --timeout "$scan" scan on >"$out/scan.txt" 2>&1 || true
+# On the adapter being measured: bluetoothctl scans with its default controller unless told otherwise. The pauses
+# give it time to list the controllers before "select", and to stop discovery before stdin closes.
+{ sleep 1; echo "select $aaddr"; sleep 0.5; echo "scan on"; sleep "$scan"; echo "scan off"; sleep 1; } |
+  bluetoothctl >"$out/scan.txt" 2>&1 || true
+grep -q "Controller $aaddr" "$out/scan.txt" || echo "warning: bluetoothctl output names no controller $aaddr (see scan.txt)" >&2
 t_stop=$(date +%s.%N)
 devices >"$out/devices-after-scan.txt"
 n1=$(wc -l <"$out/devices-after-scan.txt")
