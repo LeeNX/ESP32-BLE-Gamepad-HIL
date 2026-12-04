@@ -1,0 +1,214 @@
+#!/usr/bin/env bash
+# Reproduce BlueZ rewriting unchanged cache files (with fsync, on bluetoothd's main loop) when temporary
+# devices expire after a scan, and measure how long that blocks bluetoothd. No gamepad or HIL rig needed:
+# any Linux host with BlueZ, one adapter and some BLE advertisers nearby (phones, TVs, tags).
+# See docs/bluez-cache-fsync.md.
+#
+#   sudo tester/bluez-cache-fsync-repro.sh                  # count the rewrites (any storage)
+#   sudo tester/bluez-cache-fsync-repro.sh --slow-ms 500    # + emulate slow storage: every write to cache/
+#                                                           #   waits 500 ms (dm-delay), shows the stall
+# Options:
+#   --adapter hciN|ADDR  adapter to scan with (default: BlueZ's first)
+#   --scan SECS          how long to scan (default 15)
+#   --wait SECS          how long to watch after the scan (default: TemporaryTimeout + 15)
+#   --slow-ms MS         put cache/ on a dm-delay device (RAM-backed) for the run; removed afterwards
+#   --out DIR            where the logs go (default /tmp/bluez-cache-fsync-<time>)
+#
+# What it does: attaches strace to bluetoothd (fsync/fdatasync/rename* only, with paths), pings bluetoothd
+# over D-Bus (org.freedesktop.DBus.Peer.Ping, answered from its main loop) every ~50 ms, scans, then waits
+# for the temporary devices to expire. Report: cache files rewritten with unchanged content (new inode,
+# same bytes), their fsync times, and the worst D-Bus ping during the expiry. Nothing in /var/lib/bluetooth
+# is changed by the script itself; with --slow-ms the run's cache writes land on the scratch device and are
+# thrown away (the real cache/ is underneath the mount, untouched).
+#
+# Needs root, strace, busctl, bluetoothctl, python3; --slow-ms also dmsetup, losetup, mkfs.ext4, dm-delay.
+# Don't run it on a rig while a test holds it: it scans and pings bluetoothd.
+set -euo pipefail
+
+adapter="" scan=15 wait="" slow_ms=0 out=""
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --adapter) adapter="${2:?}"; shift 2 ;;
+    --scan) scan="${2:?}"; shift 2 ;;
+    --wait) wait="${2:?}"; shift 2 ;;
+    --slow-ms) slow_ms="${2:?}"; shift 2 ;;
+    --out) out="${2:?}"; shift 2 ;;
+    -h | --help) sed -n '2,25p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    *) echo "unknown option: $1" >&2; exit 2 ;;
+  esac
+done
+for n in "$scan" "$slow_ms" ${wait:+"$wait"}; do
+  [[ "$n" =~ ^[0-9]+$ ]] || { echo "error: '$n' is not a whole number" >&2; exit 2; }
+done
+
+[[ $EUID -eq 0 ]] || { echo "error: run as root (strace attaches to bluetoothd)" >&2; exit 1; }
+export PATH="$PATH:/usr/sbin:/sbin"
+need=(strace busctl bluetoothctl python3)
+((slow_ms > 0)) && need+=(dmsetup losetup mkfs.ext4 modprobe)
+for c in "${need[@]}"; do command -v "$c" >/dev/null || { echo "error: $c not found" >&2; exit 1; }; done
+pid=$(pidof bluetoothd || true)
+[[ -n "$pid" && "$pid" != *" "* ]] || { echo "error: expected one bluetoothd, got '${pid:-none}'" >&2; exit 1; }
+ver=$(bluetoothd --version 2>/dev/null || /usr/libexec/bluetooth/bluetoothd --version 2>/dev/null || echo "?")
+
+# Adapter: object path + address. --adapter takes hciN or a BD address.
+paths=$(busctl --list tree org.bluez | grep -E '^/org/bluez/hci[0-9]+$' || true)
+[[ -n "$paths" ]] || { echo "error: no adapter in BlueZ" >&2; exit 1; }
+apath="" aaddr=""
+for p in $paths; do
+  a=$(busctl get-property org.bluez "$p" org.bluez.Adapter1 Address | awk '{print $2}' | tr -d '"')
+  if [[ -z "$adapter" || "$adapter" == "${p##*/}" || "${adapter^^}" == "$a" ]]; then apath=$p aaddr=$a; break; fi
+done
+[[ -n "$apath" ]] || { echo "error: adapter '$adapter' not found; have: $paths" >&2; exit 1; }
+store="/var/lib/bluetooth/$aaddr"
+cache="$store/cache"
+[[ -d "$store" ]] || { echo "error: $store doesn't exist" >&2; exit 1; }
+mkdir -p "$cache"
+
+tt=$(awk -F= '/^[[:space:]]*TemporaryTimeout[[:space:]]*=/{gsub(/[[:space:]]/,"",$2); print $2}' \
+  /etc/bluetooth/main.conf 2>/dev/null | tail -1)
+tt=${tt:-30}
+[[ -n "$wait" ]] || wait=$((tt + 15))
+out=${out:-/tmp/bluez-cache-fsync-$(date +%Y%m%d-%H%M%S)}
+mkdir -p "$out"
+
+dm_name="bluez-cache-fsync-$$" img="" loopdev="" mounted=false spid="" ppid_=""
+cleanup() {
+  set +e
+  [[ -n "$ppid_" ]] && kill "$ppid_" 2>/dev/null
+  [[ -n "$spid" ]] && kill "$spid" 2>/dev/null && wait "$spid" 2>/dev/null
+  if $mounted; then umount "$cache" 2>/dev/null || umount -l "$cache"; fi
+  dmsetup info "$dm_name" >/dev/null 2>&1 && dmsetup remove "$dm_name"
+  [[ -n "$loopdev" ]] && losetup -d "$loopdev"
+  [[ -n "$img" ]] && rm -f "$img"
+}
+trap cleanup EXIT
+trap 'exit 130' INT TERM
+
+if ((slow_ms > 0)); then
+  # A RAM-backed image (in /dev/shm) behind dm-delay: reads immediate, writes and flushes wait slow_ms.
+  # The cache's current files are copied in first, so devices already cached behave as before.
+  modprobe dm-delay
+  img=$(mktemp /dev/shm/bluez-cache-fsync.XXXXXX)
+  truncate -s 64M "$img"
+  loopdev=$(losetup --find --show "$img")
+  sectors=$(($(blockdev --getsz "$loopdev")))
+  dmsetup create "$dm_name" --table "0 $sectors delay $loopdev 0 0 $loopdev 0 $slow_ms $loopdev 0 $slow_ms" \
+    2>/dev/null || dmsetup create "$dm_name" --table "0 $sectors delay $loopdev 0 0 $loopdev 0 $slow_ms"
+  mkfs.ext4 -q -F "/dev/mapper/$dm_name"
+  stage=$(mktemp -d)
+  mount "/dev/mapper/$dm_name" "$stage"
+  cp -a "$cache/." "$stage/" 2>/dev/null || true
+  chmod 0700 "$stage"
+  umount "$stage" && rmdir "$stage"
+  mount "/dev/mapper/$dm_name" "$cache"
+  mounted=true
+fi
+
+snapshot() { # path inode sha256, one line per cache file
+  find "$cache" -maxdepth 1 -type f ! -name '*.*' -printf '%p %i\n' 2>/dev/null |
+    while read -r f i; do printf '%s %s %s\n' "${f##*/}" "$i" "$(sha256sum <"$f" | cut -c1-64)"; done
+}
+ndevices() { busctl --list tree org.bluez | grep -c "^$apath/dev_" || true; }
+
+{
+  echo "bluetoothd $ver, pid $pid; adapter ${apath##*/} $aaddr; TemporaryTimeout $tt s"
+  echo "kernel $(uname -r); cache $(findmnt -n -o FSTYPE,SOURCE --target "$cache" | tr -s ' ')"
+  echo "scan ${scan}s, then watch ${wait}s; slow storage: $( ((slow_ms > 0)) && echo "dm-delay ${slow_ms} ms" || echo off)"
+} | tee "$out/env.txt"
+
+strace -f -tt -T -y -e trace=fsync,fdatasync,rename,renameat,renameat2 -p "$pid" -o "$out/strace.txt" 2>/dev/null &
+spid=$!
+sleep 1
+
+# D-Bus ping loop: "<epoch seconds> <round trip ms>" per line. A blocked main loop answers late.
+(
+  while :; do
+    t0=$(date +%s.%N)
+    busctl --timeout=60 call org.bluez / org.freedesktop.DBus.Peer Ping >/dev/null 2>&1 || true
+    t1=$(date +%s.%N)
+    awk -v a="$t0" -v b="$t1" 'BEGIN{printf "%.3f %.1f\n", a, (b-a)*1000}'
+    sleep 0.05
+  done
+) >"$out/ping.txt" &
+ppid_=$!
+sleep 3 # a baseline before the scan
+
+n0=$(ndevices)
+t_scan=$(date +%s.%N)
+echo "scanning ${scan}s ..."
+bluetoothctl --timeout "$scan" scan on >"$out/scan.txt" 2>&1 || true
+t_stop=$(date +%s.%N)
+n1=$(ndevices)
+snapshot >"$out/cache-before.txt"
+echo "scan stopped: $n0 -> $n1 device objects; watching ${wait}s for them to expire ..."
+sleep "$wait"
+t_end=$(date +%s.%N)
+n2=$(ndevices)
+snapshot >"$out/cache-after.txt"
+kill "$ppid_" 2>/dev/null || true
+ppid_=""
+kill "$spid" 2>/dev/null || true
+wait "$spid" 2>/dev/null || true
+spid=""
+echo "after: $n2 device objects"
+
+python3 - "$out" "$cache" "$t_scan" "$t_stop" "$t_end" "$n1" "$n2" "$slow_ms" <<'PY' | tee "$out/report.txt"
+import re, sys, time, statistics as st
+out, cache, t_scan, t_stop, t_end, n1, n2, slow = sys.argv[1:]
+t_scan, t_stop, t_end = float(t_scan), float(t_stop), float(t_end)
+
+def snap(name):
+    d = {}
+    for ln in open(f"{out}/{name}"):
+        f, ino, sha = ln.split()
+        d[f] = (ino, sha)
+    return d
+before, after = snap("cache-before.txt"), snap("cache-after.txt")
+unchanged_rewrites = sorted(f for f in before if f in after and after[f][1] == before[f][1] and after[f][0] != before[f][0])
+changed = sorted(f for f in before if f in after and after[f][1] != before[f][1])
+removed = sorted(f for f in before if f not in after)
+
+# strace -tt gives wall-clock time of day; anchor it to today's date (local time).
+day = time.mktime(time.localtime(t_scan)[:3] + (0, 0, 0, 0, 0, -1))
+fs = []  # (epoch, secs, path)
+for ln in open(f"{out}/strace.txt"):
+    m = re.search(r"(\d+):(\d+):(\d+\.\d+) f(?:data)?sync\((\d+)<([^>]*)>\) = \S+ <([\d.]+)>", ln)
+    if m and re.search(r"/cache(/|$)", m.group(5)):  # cache files and the cache directory itself
+        hh, mm, ss = int(m.group(1)), int(m.group(2)), float(m.group(3))
+        fs.append((day + hh * 3600 + mm * 60 + ss, float(m.group(6)), m.group(5)))
+scan_fs = [x for x in fs if x[0] < t_stop]
+exp_fs = [x for x in fs if x[0] >= t_stop]
+
+pings = [tuple(map(float, ln.split())) for ln in open(f"{out}/ping.txt") if ln.strip()]
+base = [ms for t, ms in pings if t < t_scan] or [ms for t, ms in pings]
+exp_p = [(t, ms) for t, ms in pings if t >= t_stop]
+med = st.median(base) if base else 0.0
+worst = max(exp_p, key=lambda p: p[1]) if exp_p else (0.0, 0.0)
+
+def ms(x): return f"{x * 1000:.0f} ms"
+print()
+print(f"device objects after the scan: {n1}, after the wait: {n2} ({int(n1) - int(n2)} expired)")
+print(f"cache files after the scan: {len(before)}; rewritten with UNCHANGED content during the expiry: "
+      f"{len(unchanged_rewrites)}; changed: {len(changed)}; removed: {len(removed)}")
+print(f"fsync on cache/ during the scan: {len(scan_fs)}"
+      + (f" (max {ms(max(s for _, s, _ in scan_fs))})" if scan_fs else ""))
+print(f"fsync on cache/ after the scan (expiry): {len(exp_fs)}"
+      + (f", total {ms(sum(s for _, s, _ in exp_fs))}, max {ms(max(s for _, s, _ in exp_fs))}" if exp_fs else ""))
+print(f"D-Bus ping to bluetoothd: baseline median {med:.0f} ms; worst during expiry {worst[1]:.0f} ms"
+      + (f" at +{worst[0] - t_stop:.1f} s after the scan" if exp_p else ""))
+slow_pings = [(t, v) for t, v in exp_p if v > med + 100]
+for t, v in slow_pings[:10]:
+    near = [x for x in exp_fs if t - 1.0 <= x[0] <= t + v / 1000]
+    tag = f"  <- {len(near)} cache fsync(s) in that window, longest {ms(max(s for _, s, _ in near))}" if near else ""
+    print(f"  ping +{t - t_stop:6.1f} s  {v:6.0f} ms{tag}")
+print()
+if unchanged_rewrites or exp_fs:
+    print(f"REPRODUCED: expiring temporary devices made bluetoothd rewrite {len(unchanged_rewrites)} unchanged "
+          f"cache file(s) with {len(exp_fs)} fsync(s) on its main loop"
+          + (f"; worst D-Bus ping {worst[1]:.0f} ms" if exp_p else "") + ".")
+elif int(n1) - int(n2) <= 0:
+    print("INCONCLUSIVE: no device expired (nothing advertising nearby, or another client kept discovery on).")
+else:
+    print("NOT REPRODUCED: devices expired without rewriting their cache files (a fixed bluetoothd?).")
+print(f"logs: {out}")
+PY
