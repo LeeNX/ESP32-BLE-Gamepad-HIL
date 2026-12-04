@@ -216,7 +216,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout harness
-        uses: actions/checkout@v5
+        uses: actions/checkout@v7
 
       - name: Checkout library under test
         run: |
@@ -225,7 +225,7 @@ jobs:
           git -C "$HOME/ci-lib" checkout "$LIB_REF"
           git -C "$HOME/ci-lib" rev-parse --short HEAD
 
-      - uses: actions/setup-python@v6
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
 
@@ -233,14 +233,14 @@ jobs:
         run: pip install --upgrade platformio
 
       - name: Cache PlatformIO
-        uses: actions/cache@v5
+        uses: actions/cache@v6
         with:
           path: ~/.platformio
           key: pio-${{ runner.os }}-${{ hashFiles('firmware/platformio.ini') }}
 
       - name: Cache PlatformIO build artifacts
         if: github.event_name != 'repository_dispatch'
-        uses: actions/cache@v5
+        uses: actions/cache@v6
         with:
           path: firmware/.pio/build
           key: pio-build-${{ runner.os }}-${{ hashFiles('firmware/**', 'builder/**', 'platformio.ini') }}
@@ -272,7 +272,7 @@ jobs:
           # The plan job's union of every selected target's profiles.
           ./builder/build.sh --boards "$BOARDS" --profiles "$BUILD_PROFILES"
 
-      - uses: actions/upload-artifact@v6
+      - uses: actions/upload-artifact@v7
         with:
           name: hil-bundles
           path: bundles/
@@ -303,9 +303,9 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout harness            # the rig-session action, the summary scripts, test-reporter source links
-        uses: actions/checkout@v5
+        uses: actions/checkout@v7
 
-      - uses: actions/download-artifact@v7
+      - uses: actions/download-artifact@v8
         with:
           name: hil-bundles
           path: bundles/
@@ -380,7 +380,7 @@ jobs:
           # Each board's on-die temperature, CPU and BLE load, heap and reset reason (hil/mcustats.py; STATS? samples).
           python3 host/hil/mcustats.py results/ >> "$GITHUB_STEP_SUMMARY" || true
 
-      - uses: actions/upload-artifact@v6
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: hil-results
@@ -408,14 +408,14 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout harness
-        uses: actions/checkout@v5
+        uses: actions/checkout@v7
 
-      - uses: actions/download-artifact@v7
+      - uses: actions/download-artifact@v8
         with:
           name: hil-bundles
           path: bundles/
 
-      - uses: actions/download-artifact@v7
+      - uses: actions/download-artifact@v8
         with:
           name: observer-bundles
           path: bundles/matrix/
@@ -444,7 +444,7 @@ jobs:
           python3 host/hil/healthsummary.py results/ >> "$GITHUB_STEP_SUMMARY" || true
           python3 host/hil/mcustats.py results/ >> "$GITHUB_STEP_SUMMARY" || true
 
-      - uses: actions/upload-artifact@v6
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: hil-results-bp32
@@ -468,9 +468,9 @@ jobs:
       HIL_ARM64_HOST: ${{ vars.HIL_ARM64_HOST || 'hil-arm64' }}
     steps:
       - name: Checkout harness
-        uses: actions/checkout@v5
+        uses: actions/checkout@v7
 
-      - uses: actions/download-artifact@v7
+      - uses: actions/download-artifact@v8
         with:
           name: hil-bundles
           path: bundles/
@@ -521,7 +521,7 @@ jobs:
           python3 host/hil/healthsummary.py results/ --title "Rig health (flashing + serial)" >> "$GITHUB_STEP_SUMMARY" || true
           python3 host/hil/mcustats.py results/arm64/ >> "$GITHUB_STEP_SUMMARY" || true
 
-      - uses: actions/upload-artifact@v6
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: hil-results-arm64
