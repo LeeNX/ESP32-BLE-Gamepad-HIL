@@ -78,7 +78,11 @@ cleanup() {
   if [[ -n "$stage" ]]; then mountpoint -q "$stage" && umount "$stage"; rmdir "$stage"; fi
   if $mounted; then umount "$cache" 2>/dev/null || umount -l "$cache"; fi
   $made_cache && rmdir "$cache" 2>/dev/null # only if bluetoothd hasn't put anything in it since
-  dmsetup info "$dm_name" >/dev/null 2>&1 && dmsetup remove "$dm_name"
+  if dmsetup info "$dm_name" >/dev/null 2>&1 && ! dmsetup remove "$dm_name"; then
+    echo "warning: device-mapper device $dm_name is still in use; remove it by hand once $cache is" \
+      "unmounted: dmsetup remove $dm_name; losetup -d $loopdev; rm -f $img" >&2
+    return
+  fi
   [[ -n "$loopdev" ]] && losetup -d "$loopdev"
   [[ -n "$img" ]] && rm -f "$img"
 }
@@ -87,14 +91,14 @@ trap 'exit 130' INT TERM
 
 if ((slow_ms > 0)); then
   # A RAM-backed image (in /dev/shm) behind dm-delay: reads immediate, writes and flushes wait slow_ms.
-  # The cache's current files are copied in first, so devices already cached behave as before.
+  # The cache's current files are copied in first, so devices already cached behave as before. Setup (mkfs, the copy)
+  # runs on a plain linear table; the delay is switched on just before the mount, so it doesn't slow the setup.
   modprobe dm-delay
   img=$(mktemp /dev/shm/bluez-cache-fsync.XXXXXX)
   truncate -s 64M "$img"
   loopdev=$(losetup --find --show "$img")
   sectors=$(($(blockdev --getsz "$loopdev")))
-  dmsetup create "$dm_name" --table "0 $sectors delay $loopdev 0 0 $loopdev 0 $slow_ms $loopdev 0 $slow_ms" \
-    2>/dev/null || dmsetup create "$dm_name" --table "0 $sectors delay $loopdev 0 0 $loopdev 0 $slow_ms"
+  dmsetup create "$dm_name" --table "0 $sectors linear $loopdev 0"
   mkfs.ext4 -q -F "/dev/mapper/$dm_name"
   [[ -d "$cache" ]] || { mkdir "$cache" && chmod 0700 "$cache" && made_cache=true; } # the mount point
   stage=$(mktemp -d)
@@ -103,11 +107,16 @@ if ((slow_ms > 0)); then
   chmod 0700 "$stage"
   umount "$stage" && rmdir "$stage"
   stage=""
+  # Writes and flushes wait slow_ms (older dm-delay takes no separate flush group).
+  dmsetup reload "$dm_name" --table "0 $sectors delay $loopdev 0 0 $loopdev 0 $slow_ms $loopdev 0 $slow_ms" \
+    2>/dev/null || dmsetup reload "$dm_name" --table "0 $sectors delay $loopdev 0 0 $loopdev 0 $slow_ms"
+  dmsetup resume "$dm_name"
   mount "/dev/mapper/$dm_name" "$cache"
   mounted=true
 fi
 
-snapshot() { # path inode sha256, one line per cache file
+snapshot() { # path inode sha256, one line per cache file; none if the adapter has no cache/ yet
+  [[ -d "$cache" ]] || return 0
   find "$cache" -maxdepth 1 -type f ! -name '*.*' -printf '%p %i\n' 2>/dev/null |
     while read -r f i; do printf '%s %s %s\n' "${f##*/}" "$i" "$(sha256sum <"$f" | cut -c1-64)"; done
 }
@@ -121,7 +130,7 @@ devices() { # BD addresses of the adapter's device objects, one per line
   echo "scan ${scan}s, then watch ${wait}s; slow storage: $( ((slow_ms > 0)) && echo "dm-delay ${slow_ms} ms" || echo off)"
 } | tee "$out/env.txt"
 
-strace -f -tt -T -y -e trace=fsync,fdatasync,rename,renameat,renameat2 -p "$pid" -o "$out/strace.txt" 2>/dev/null &
+strace -f -ttt -T -y -e trace=fsync,fdatasync,rename,renameat,renameat2 -p "$pid" -o "$out/strace.txt" 2>/dev/null &
 spid=$!
 sleep 1
 
@@ -152,6 +161,14 @@ n1=$(wc -l <"$out/devices-after-scan.txt")
 snapshot >"$out/cache-before.txt"
 echo "scan stopped: $n0 -> $n1 device objects; watching ${wait}s for them to expire ..."
 sleep "$wait"
+# Let a rewrite still in progress finish (slow storage): wait until no cache fsync for 5 s, at most 60 s more.
+for _ in $(seq 60); do
+  last=$(grep -E 'f(data)?sync\([0-9]+<[^>]*/cache' "$out/strace.txt" 2>/dev/null | tail -1 |
+    grep -oE '[0-9]{9,}\.[0-9]+' | head -1 || true)
+  [[ -z "$last" ]] && break
+  awk -v l="$last" -v n="$(date +%s.%N)" 'BEGIN{exit !(n - l >= 5)}' && break
+  sleep 1
+done
 t_end=$(date +%s.%N)
 devices >"$out/devices-after-wait.txt"
 n2=$(wc -l <"$out/devices-after-wait.txt")
@@ -164,7 +181,7 @@ spid=""
 echo "after: $n2 device objects"
 
 python3 - "$out" "$cache" "$t_scan" "$t_stop" "$t_end" "$n1" "$n2" "$slow_ms" <<'PY' | tee "$out/report.txt"
-import re, sys, time, statistics as st
+import re, sys, statistics as st
 out, cache, t_scan, t_stop, t_end, n1, n2, slow = sys.argv[1:]
 t_scan, t_stop, t_end = float(t_scan), float(t_stop), float(t_end)
 
@@ -184,14 +201,11 @@ expired_addrs = addrs("devices-after-scan.txt") - addrs("devices-after-wait.txt"
 candidates = sorted(a for a in expired_addrs if a in before)
 rewritten = [a for a in candidates if a in unchanged_rewrites]
 
-# strace -tt gives wall-clock time of day; anchor it to today's date (local time).
-day = time.mktime(time.localtime(t_scan)[:3] + (0, 0, 0, 0, 0, -1))
-fs = []  # (epoch, secs, path)
+fs = []  # (epoch, secs, path); strace -ttt gives epoch seconds
 for ln in open(f"{out}/strace.txt"):
-    m = re.search(r"(\d+):(\d+):(\d+\.\d+) f(?:data)?sync\((\d+)<([^>]*)>\) = \S+ <([\d.]+)>", ln)
-    if m and re.search(r"/cache(/|$)", m.group(5)):  # cache files and the cache directory itself
-        hh, mm, ss = int(m.group(1)), int(m.group(2)), float(m.group(3))
-        fs.append((day + hh * 3600 + mm * 60 + ss, float(m.group(6)), m.group(5)))
+    m = re.search(r"(\d+\.\d+) f(?:data)?sync\((\d+)<([^>]*)>\) = \S+ <([\d.]+)>", ln)
+    if m and re.search(r"/cache(/|$)", m.group(3)):  # cache files and the cache directory itself
+        fs.append((float(m.group(1)), float(m.group(4)), m.group(3)))
 scan_fs = [x for x in fs if x[0] < t_stop]
 exp_fs = [x for x in fs if x[0] >= t_stop]
 
@@ -220,15 +234,16 @@ for t, v in slow_pings[:10]:
 # The fsyncs that belong to the unchanged rewrites: GLib's temp file "<peer>.XXXXXX" for one of those files.
 # Anything else in the window (a pairing, another client's write) is reported, but proves nothing.
 rewrite_fs = [x for x in exp_fs if x[2].rsplit("/", 1)[-1].split(".")[0] in unchanged_rewrites]
-other_fs = [x for x in exp_fs if "/cache/" in x[2] and x not in rewrite_fs]
-if other_fs:
-    print(f"  other cache file fsyncs after the scan (not unchanged rewrites): {len(other_fs)}")
+dir_fs = [x for x in exp_fs if not re.search(r"/cache/", x[2])]  # the cache directory itself, after a rename
+other_fs = [x for x in exp_fs if x not in rewrite_fs and x not in dir_fs]
+print(f"  of those: {len(rewrite_fs)} for the unchanged rewrites, {len(dir_fs)} on the cache directory, "
+      f"{len(other_fs)} for other cache files")
 print()
 expired = len(expired_addrs)
 print(f"expired devices with a cache file: {len(candidates)}; of those rewritten unchanged: {len(rewritten)}")
 if rewritten:
     print(f"REPRODUCED: {expired} temporary device(s) expired and bluetoothd rewrote {len(rewritten)} of their "
-          f"unchanged cache files ({len(rewrite_fs)} file fsync(s), plus the cache directory's) on its main loop"
+          f"unchanged cache files ({len(rewrite_fs)} file fsync(s)) on its main loop"
           + (f"; worst D-Bus ping {worst[1]:.0f} ms" if exp_p else "") + ".")
 elif expired == 0:
     print("INCONCLUSIVE: no device expired (nothing advertising nearby, or another client kept discovery on).")
