@@ -573,9 +573,20 @@ if not hosts:
         flush=True,
     )
 else:
+    # A ban on this host (BAN, set by hand) would disconnect every pairing attempt: lift it, as identity.prepare does.
+    bans = cmd("BAN?") or ""
+    for h in hosts:
+        if bans.startswith("BAN ") and h in bans[4:].split(","):
+            print(f"      this host ({h}) was banned on the board: {cmd('UNBAN ' + h)}", flush=True)
     allow = cmd("ALLOW " + ",".join(hosts))
-    if allow is None or (allow.startswith("ERR") and allow != "ERR unknown"):
-        print(f"      WARNING: ALLOW {','.join(hosts)} -> {allow!r}", flush=True)
+    # ERR unknown = firmware built before ALLOW: nothing to apply. Any other failure leaves the board open to other
+    # hosts (or closed to this one), so the lane fails rather than run without the isolation it asked for.
+    if allow != "ERR unknown":
+        check(
+            "serial: accept list set to this host",
+            bool(allow) and allow.startswith("OK allow="),
+            allow,
+        )
 print("     ", cmd("NAME?"), "|", cmd("PNP?"))
 ok, out = driver_ctl("status")
 print("     ", out.replace("\n", " | "))

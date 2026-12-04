@@ -234,6 +234,16 @@ def firmware(rigcfg, pytestconfig):
 
 
 @pytest.fixture(scope="session")
+def expected_name(rigcfg, manifest, pytestconfig):
+    """The name the board should advertise: a name set for this run (--device-name, or [board.<b>] ble_name -- the
+    harness stores it on the board at setup, hil/identity.py), else the bundle's build-time override (--name, in its
+    manifest), else the firmware's built-in name."""
+    if pytestconfig.getoption("device_name") or rigcfg.get("ble_name"):
+        return rigcfg["device_name"]
+    return manifest.get("device_name") or rigcfg["device_name"]
+
+
+@pytest.fixture(scope="session")
 def manifest(pytestconfig):
     """The flashed bundle's manifest.json, or {} when building from source /
     --no-flash. Tests read optional keys (e.g. `device_name`, set only when the

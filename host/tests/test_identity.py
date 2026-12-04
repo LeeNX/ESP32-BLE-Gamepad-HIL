@@ -18,17 +18,19 @@ def ident(dut):
     return st
 
 
-def test_ident_reply(dut, ident, rigcfg):
+def test_ident_reply(dut, ident, rigcfg, expected_name, pytestconfig):
     """IDENT? parses; with rig.ble_allow on, the setup left this host's adapter as the only accepted host, and the
-    board advertises the name this host expects."""
+    board advertises the name this host expects. With no name set for this run (no --device-name, no ble_name) the
+    setup leaves no stored name."""
     if rigcfg["rig"].get("ble_allow", True):
         assert ident["allow"] == identity.host_addresses(), (
             f"accepted hosts {ident['allow']} != this host {identity.host_addresses()}"
         )
     else:
         assert ident["allow"] == []
-    assert dut.device_name() == rigcfg["device_name"]
-    assert ident["stored"] == bool(rigcfg.get("ble_name"))
+    assert dut.device_name() == expected_name
+    if not (pytestconfig.getoption("device_name") or rigcfg.get("ble_name")):
+        assert not ident["stored"], "no name set for this run, but the board has one stored"
 
 
 def test_allow_rejects_bad_input(dut, ident):
@@ -42,14 +44,15 @@ def test_allow_rejects_bad_input(dut, ident):
     assert dut.ident()["allow"] == before
 
 
-def test_name_unchanged_and_too_long(dut, ident, rigcfg):
+def test_name_unchanged_and_too_long(dut, ident, expected_name):
     """Setting the name it already has doesn't restart the board; a name past the advertising packet's room is
     refused."""
-    current = rigcfg.get("ble_name") or "-"
+    # What the setup left: a stored name (--device-name or ble_name), or none ("-" keeps it that way).
+    current = dut.device_name() if ident["stored"] else "-"
     r = dut.command(f"NAME {current}", retries=0, replay=False)
     assert r.startswith("OK") and r.endswith("unchanged"), r
     assert dut.command("NAME " + "x" * 19, retries=0, replay=False) == "ERR range"
-    assert dut.device_name() == rigcfg["device_name"]
+    assert dut.device_name() == expected_name
 
 
 def test_settings_reply(dut, ident, rigcfg):

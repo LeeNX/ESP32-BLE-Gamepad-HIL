@@ -34,11 +34,9 @@ def prepare(dut, name=None, allow=NOT_SET, log=print):
     name: the name to advertise; None = the built-in one (clears a stored name).
     allow: host addresses that may connect; () = any host; default: this host's adapter.
     Returns the name the board advertises afterwards, or None when the firmware doesn't support identities."""
-    try:
-        st = dut.ident()
-    except Exception as e:  # noqa: BLE001
-        log(f"[ident] IDENT? failed ({e}); leaving the board's name and accept list as they are")
-        return None
+    # A failed IDENT? (serial timeout, transport error) is an error: carrying on would pair with whatever accept list
+    # the board has -- none at all on a fresh one -- which is what this module is here to prevent.
+    st = dut.ident()
     if st is None:
         log(
             "[ident] firmware has no IDENT? (built before NAME/ALLOW): name and accept list left as they are"
