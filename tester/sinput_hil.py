@@ -565,10 +565,17 @@ ident = cmd("ID?")
 check("serial: sinput profile", ident is not None and "profile=sinput" in ident, ident)
 # Only this host may connect while the lane runs (hil/identity.py; another host in range can't take the board).
 # Firmware without ALLOW answers ERR unknown.
+# No adapter address to list: leave the board's list as it is rather than open it to every host with `ALLOW -`.
 hosts = host_addresses()
-allow = cmd("ALLOW " + (",".join(hosts) or "-"))
-if allow is None or (allow.startswith("ERR") and allow != "ERR unknown"):
-    print(f"      WARNING: ALLOW {','.join(hosts) or '-'} -> {allow!r}", flush=True)
+if not hosts:
+    print(
+        "      WARNING: can't read this host's adapter address; the board's accept list is left as it is",
+        flush=True,
+    )
+else:
+    allow = cmd("ALLOW " + ",".join(hosts))
+    if allow is None or (allow.startswith("ERR") and allow != "ERR unknown"):
+        print(f"      WARNING: ALLOW {','.join(hosts)} -> {allow!r}", flush=True)
 print("     ", cmd("NAME?"), "|", cmd("PNP?"))
 ok, out = driver_ctl("status")
 print("     ", out.replace("\n", " | "))

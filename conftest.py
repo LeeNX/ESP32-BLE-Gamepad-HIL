@@ -296,7 +296,10 @@ def dut(rigcfg, firmware, manifest, pytestconfig):
     # take another board of the same kind by name. rig.ble_allow = false lets any host connect.
     identity.prepare(
         d,
-        name=rigcfg.get("ble_name"),
+        # --device-name names the board for this run: set the board to it (and look for it), rather than clear it.
+        name=rigcfg["device_name"]
+        if pytestconfig.getoption("device_name")
+        else rigcfg.get("ble_name"),
         allow=identity.NOT_SET if rigcfg["rig"].get("ble_allow", True) else (),
     )
     # MCU health log (hil/mcustats.py): a "boot" sample now, before BEGIN and pairing -- the board is only

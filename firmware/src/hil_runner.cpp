@@ -109,12 +109,15 @@ static String upperAddr(const NimBLEAddress &a)
     return s;
 }
 
-// A banned host connected (the connection address, or the identity address once a host with private addresses has
-// paired and been resolved): disconnect it and drop its bond. Checked from loop() every 50 ms.
+// Checked from loop() every 50 ms, by the connection address and by the identity address (a host with private
+// addresses, once it has paired and been resolved):
+// - a banned host connected: disconnect it and drop its bond;
+// - an accept list is set and the connected host isn't on it (it connected before ALLOW): disconnect it. Its bond
+//   stays; the accept list keeps it out from now on.
 static void banCheck()
 {
     static uint32_t last = 0;
-    if (!banList.length() || millis() - last < 50) return;
+    if ((!banList.length() && !allowList.length()) || millis() - last < 50) return;
     last = millis();
     if (!NimBLEDevice::isInitialized() || !bleGamepad.isConnected()) return;
     NimBLEServer *server = NimBLEDevice::getServer();
@@ -122,27 +125,38 @@ static void banCheck()
     for (uint16_t handle : server->getPeerDevices())
     {
         NimBLEConnInfo ci = server->getPeerInfoByHandle(handle);
-        if (!inList(banList, upperAddr(ci.getAddress())) && !inList(banList, upperAddr(ci.getIdAddress()))) continue;
-        NimBLEDevice::deleteBond(ci.getIdAddress());
-        server->disconnect(handle);
+        String a = upperAddr(ci.getAddress()), id = upperAddr(ci.getIdAddress());
+        if (inList(banList, a) || inList(banList, id))
+        {
+            NimBLEDevice::deleteBond(ci.getIdAddress());
+            server->disconnect(handle);
+        }
+        else if (allowList.length() && !inList(allowList, a) && !inList(allowList, id))
+            server->disconnect(handle);
     }
 }
 
 // Loads allowList into NimBLE once BLE is up (begin()'s server task brings it up and starts advertising some time
-// after setup()). The accept list can't change while advertising, so advertising stops for it and restarts -- unless
-// a host is connected, in which case the library restarts it with the new filter after the disconnect. Each address
-// goes in as public and as random: most hosts connect with their public address, some controllers only have a random
-// static one.
+// after setup()). The accept list can't change while advertising, so advertising stops for it and restarts. Only
+// while no host is connected: applied with a connection up (the library keeps advertising then, for more hosts),
+// the new list didn't take -- a host left off it got back in after a disconnect (Pi 4, 2026-12-04). So with a host
+// connected this only stops advertising and leaves the change pending; banCheck() disconnects a host the new list
+// leaves out, and once nothing is connected and NimBLE advertises again, the list is applied here. Each address
+// goes in as public and as random: most hosts connect with their public address, some controllers only have a
+// random static one.
 static void allowApply()
 {
     if (!allowPending || !NimBLEDevice::isInitialized()) return;
     NimBLEAdvertising *adv = NimBLEDevice::getAdvertising();
-    bool connected = bleGamepad.isConnected();
-    if (!connected && !adv->isAdvertising()) return;  // the library hasn't started advertising yet
-    if (adv->isAdvertising()) adv->stop();
+    if (bleGamepad.isConnected())
+    {
+        if (adv->isAdvertising()) adv->stop();  // no new host under the old list meanwhile
+        return;                                 // still pending: applied once nothing is connected
+    }
+    if (!adv->isAdvertising()) return;  // the library hasn't (re)started advertising yet
+    adv->stop();
     for (size_t n = NimBLEDevice::getWhiteListCount(); n > 0; n--)
         if (!NimBLEDevice::whiteListRemove(NimBLEDevice::getWhiteListAddress(0))) break;
-    int added = 0;
     int from = 0;
     while (from < (int)allowList.length())
     {
@@ -151,11 +165,14 @@ static void allowApply()
         from = comma < 0 ? allowList.length() : comma + 1;
         if (!validAddr(a)) continue;
         std::string sa(a.c_str());
-        added += NimBLEDevice::whiteListAdd(NimBLEAddress(sa, BLE_ADDR_PUBLIC));
-        added += NimBLEDevice::whiteListAdd(NimBLEAddress(sa, BLE_ADDR_RANDOM));
+        NimBLEDevice::whiteListAdd(NimBLEAddress(sa, BLE_ADDR_PUBLIC));
+        NimBLEDevice::whiteListAdd(NimBLEAddress(sa, BLE_ADDR_RANDOM));
     }
-    adv->setScanFilter(false, added > 0);
-    if (!connected) adv->start();
+    // Fail closed: with addresses listed but none taken by the controller (its list full or refusing), the connect
+    // filter stays on with an empty list -- nobody connects -- rather than off, which would let any host in.
+    // IDENT? still shows the stored list.
+    adv->setScanFilter(false, allowList.length() > 0);
+    adv->start();
     allowPending = false;
 }
 

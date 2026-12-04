@@ -58,7 +58,17 @@ def prepare(dut, name=None, allow=NOT_SET, log=print):
             f"[ident] clearing the stored name {current!r} (back to the built-in one; the board restarts)"
         )
         current = dut.set_name(None)
-    want = host_addresses() if allow is NOT_SET else [a.upper() for a in allow]
+    if allow is NOT_SET:
+        want = host_addresses()
+        if not want:
+            # Sending `ALLOW -` here would leave the board open to every host in range: the opposite of asking for
+            # "this host only". Say so instead (rig.ble_allow = false, or allow=(), opens it on purpose).
+            raise RuntimeError(
+                "[ident] can't read this host's adapter address to put the board's accept list on it; "
+                "set rig.ble_allow = false to let any host connect"
+            )
+    else:
+        want = [a.upper() for a in allow]
     if sorted(st["allow"]) != sorted(want):
         got = dut.set_allow(want)
         log(f"[ident] accepted hosts: {', '.join(got) if got else 'any'}")
