@@ -568,9 +568,12 @@ check("serial: sinput profile", ident is not None and "profile=sinput" in ident,
 # No adapter address to list: leave the board's list as it is rather than open it to every host with `ALLOW -`.
 hosts = host_addresses()
 if not hosts:
-    print(
-        "      WARNING: can't read this host's adapter address; the board's accept list is left as it is",
-        flush=True,
+    # Without it the board can't be limited to this host (a fresh board accepts any host): fail the lane, like
+    # identity.prepare() does for the suite, rather than pair while another host in range could take the board.
+    check(
+        "serial: this host's adapter address for the accept list",
+        False,
+        "can't read it (bluetooth.adapter())",
     )
 else:
     # A ban on this host (BAN, set by hand) would disconnect every pairing attempt: lift it, as identity.prepare does.

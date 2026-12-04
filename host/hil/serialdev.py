@@ -298,8 +298,15 @@ class SerialDev:
 
     def ban(self, addr):
         """`BAN <addr>` (or "CURRENT": the connected host, by identity address; "-": clear every ban). A banned host is
-        disconnected as soon as it connects and its bond dropped. Returns the ban list."""
-        return self._ban_reply(self.command(f"BAN {addr}"), f"BAN {addr}")
+        disconnected as soon as it connects and its bond dropped. Returns the ban list.
+
+        `BAN CURRENT` is sent once, never retried or replayed: a resend after a lost reply could ban whichever host is
+        connected by then. An explicit address is the same target on a retry."""
+        if str(addr).upper() == "CURRENT":
+            r = self.command("BAN CURRENT", retries=0, replay=False)
+        else:
+            r = self.command(f"BAN {addr}")
+        return self._ban_reply(r, f"BAN {addr}")
 
     def unban(self, addr):
         """`UNBAN <addr>`; returns the ban list."""
@@ -312,8 +319,9 @@ class SerialDev:
         return _addrs(r.split("=", 1)[1])
 
     def set_allow(self, addrs):
-        """`ALLOW <a,b,...>` (empty -> `ALLOW -`, any host): only these hosts may connect. Applied at once (stored
-        too); returns the list the board reports."""
+        """`ALLOW <a,b,...>` (empty -> `ALLOW -`, any host): only these hosts may connect. Returns the list the board
+        stored. With no host connected it's applied at once; with one connected, a host the list leaves out is
+        disconnected and the list goes into the controller once nothing is connected."""
         v = ",".join(a.upper() for a in addrs) or "-"
         r = self.command(f"ALLOW {v}")
         if not r.startswith("OK allow="):

@@ -73,7 +73,16 @@ def test_ban_list(dut, ident):
     before = dut.ident()["ban"]
     assert dut.command("BAN?") == "BAN " + (",".join(before) or "-")
     assert dut.command("BAN not-an-address") == "ERR args"
-    other = "02:00:00:00:00:01"
+    if len(before) >= 4:
+        pytest.skip(
+            f"the board's ban list is full ({', '.join(before)}): no room for the round trip"
+        )
+    # An address the board doesn't already ban, so the round trip leaves its list exactly as it was.
+    other = next(
+        a
+        for a in (f"02:00:00:00:00:{i:02X}" for i in range(1, 9))
+        if a not in before and a not in identity.host_addresses()
+    )
     assert other in dut.ban(other)
     assert other not in dut.unban(other)
     assert dut.ident()["ban"] == before
