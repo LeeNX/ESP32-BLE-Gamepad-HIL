@@ -37,7 +37,7 @@ What a bump means:
   observer board), as do `desktop/conftest.py` and `desktop/pair-assist.py` (a desktop's address isn't readable
   portably), and `tester/remote-host-check.sh` clears a stored name before reading it. Firmware without these
   commands is left as it is; `sinput_hil.py` clears a stored name that hides the one it was given, and stops
-  before pairing (exit 3; the matrix then skips the SDL3 compare) unless the board confirms the name and it can
+  before pairing (exit 3; the matrix runs the SDL3 compare only after its `SETUP OK` line) unless the board confirms the name and it can
   limit the board to this host (and lift a ban on it). Names are trimmed, as the
   firmware trims them. A
   serial command containing a CR or LF (a configured name, say) is refused rather than sent as two. New

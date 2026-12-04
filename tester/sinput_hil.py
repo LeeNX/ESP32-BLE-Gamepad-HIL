@@ -29,6 +29,7 @@ from hil import bluetooth as bt
 from hil import pathlatency as pl
 from hil.evdev_utils import find_gamepad
 from hil.identity import host_addresses
+from hil.names import name_matches
 from hil.sinput_driver import bound_driver, driver_ctl, hid_dev, wait_driver
 
 ap = argparse.ArgumentParser()
@@ -582,7 +583,12 @@ check("serial: sinput profile", ident is not None and "profile=sinput" in ident,
 # A name stored by an earlier lane on this board ([board.<b>] ble_name, hil/identity.py) would be advertised instead
 # of args.name, so discovery could never find it: clear it, as identity.prepare() does when no name is wanted.
 adv = cmd("NAME?") or ""
-if adv.startswith("NAME ") and adv[5:] != args.name and " stored=1" in (cmd("IDENT?") or ""):
+# args.name is a "name contains" selector, matched as discovery matches it (hil.names.name_matches).
+if (
+    adv.startswith("NAME ")
+    and not name_matches(adv[5:], args.name)
+    and " stored=1" in (cmd("IDENT?") or "")
+):
     print(
         f"      clearing the stored name {adv[5:]!r} (back to the built-in one; the board restarts)",
         flush=True,
@@ -597,7 +603,9 @@ if adv.startswith("NAME ") and adv[5:] != args.name and " stored=1" in (cmd("IDE
 # Confirmed, not assumed: no reply (still restarting, say) fails too. Only firmware without NAME? (ERR unknown) is
 # taken on trust, as before.
 if adv != "ERR unknown" and not check(
-    f"serial: board advertises {args.name!r}", adv == "NAME " + args.name, adv or "no reply"
+    f"serial: board advertises a name matching {args.name!r}",
+    adv.startswith("NAME ") and name_matches(adv[5:], args.name),
+    adv or "no reply",
 ):
     stop(
         "discovery would look for a name the board doesn't advertise: not pairing",
@@ -643,6 +651,9 @@ else:
         allow,
     ):
         stop("accept list not applied: not pairing", SETUP_FAILED_RC)
+# The positive signal tester/test-matrix.sh looks for before running the SDL3 compare on this board: name and
+# host restriction confirmed (an exception or stop before here leaves it out, whatever the exit status).
+print("SETUP OK: name confirmed, host restriction applied", flush=True)
 print("     ", cmd("NAME?"), "|", cmd("PNP?"))
 ok, out = driver_ctl("status")
 print("     ", out.replace("\n", " | "))
