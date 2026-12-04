@@ -161,12 +161,15 @@ n1=$(wc -l <"$out/devices-after-scan.txt")
 snapshot >"$out/cache-before.txt"
 echo "scan stopped: $n0 -> $n1 device objects; watching ${wait}s for them to expire ..."
 sleep "$wait"
-# Let a rewrite still in progress finish (slow storage): wait until no cache fsync for 5 s, at most 60 s more.
+# Let a rewrite still in progress finish (slow storage), at most 60 s more: wait until no cache fsync has completed
+# for 5 s AND bluetoothd answers a D-Bus ping within 1 s. strace logs an fsync only once it returns, so one still
+# blocked is invisible in the log -- but it holds bluetoothd's main loop, which then can't answer the ping.
 for _ in $(seq 60); do
   last=$(grep -E 'f(data)?sync\([0-9]+<[^>]*/cache' "$out/strace.txt" 2>/dev/null | tail -1 |
     grep -oE '[0-9]{9,}\.[0-9]+' | head -1 || true)
-  [[ -z "$last" ]] && break
-  awk -v l="$last" -v n="$(date +%s.%N)" 'BEGIN{exit !(n - l >= 5)}' && break
+  if [[ -z "$last" ]] || awk -v l="$last" -v n="$(date +%s.%N)" 'BEGIN{exit !(n - l >= 5)}'; then
+    busctl --timeout=1 call org.bluez / org.freedesktop.DBus.Peer Ping >/dev/null 2>&1 && break
+  fi
   sleep 1
 done
 t_end=$(date +%s.%N)
@@ -250,6 +253,7 @@ elif expired == 0:
 elif not candidates:
     print("INCONCLUSIVE: the devices that expired had no cache file (no name seen); run again, or scan longer.")
 else:
-    print(f"NOT REPRODUCED: {len(candidates)} expired device(s) had a cache file and none was rewritten (a fixed bluetoothd?).")
+    print(f"NOT REPRODUCED: {len(candidates)} expired device(s) had a cache file and none was rewritten with unchanged "
+          "content (a fixed bluetoothd?).")
 print(f"logs: {out}")
 PY

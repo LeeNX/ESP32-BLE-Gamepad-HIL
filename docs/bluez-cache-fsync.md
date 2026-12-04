@@ -90,7 +90,7 @@ sudo tester/bluez-cache-fsync-repro.sh --slow-ms 100   # + emulate slow storage 
 It attaches strace to bluetoothd (`fsync`/`fdatasync`/`rename*`, with paths), pings bluetoothd over D-Bus
 (`org.freedesktop.DBus.Peer.Ping`, answered from its main loop) every ~50 ms, scans for 15 s, then waits for the
 temporary devices to expire (plus up to a minute more if a rewrite is still under way on slow storage: it waits
-until no cache `fsync` for 5 s). The report lists the cache files rewritten with unchanged content (new inode, same
+until no cache `fsync` for 5 s and bluetoothd answers on D-Bus again). The report lists the cache files rewritten with unchanged content (new inode, same
 bytes), the `fsync`s (split into those rewrites, the cache directory and any other cache file), and the slowest
 D-Bus pings with the `fsync`s that overlap them. `--slow-ms` puts `cache/`
 on a RAM-backed dm-delay device for the run, so every write waits that long (the delay is switched on after the
@@ -114,8 +114,9 @@ The verdict looks only at the devices that expired and had a cache file after th
 bluetoothd rewrites:
 
 - `REPRODUCED`: at least one of those files was rewritten with unchanged content.
-- `NOT REPRODUCED`: there were such files and none was rewritten (a fixed bluetoothd). Other cache files may still
-  have been written in the window (counted separately); they don't decide the verdict.
+- `NOT REPRODUCED`: there were such files and none was rewritten with unchanged content (a fixed bluetoothd). One
+  rewritten with new content (BlueZ had something to drop) doesn't count, and other cache files written in the window
+  are counted separately; neither decides the verdict.
 - `INCONCLUSIVE`: no device expired (nothing advertising nearby, or another client keeps discovery running), or the
   devices that expired had no cache file (BlueZ stores one once it has a name). Run again, or scan longer.
 
