@@ -108,7 +108,9 @@ snapshot() { # path inode sha256, one line per cache file
   find "$cache" -maxdepth 1 -type f ! -name '*.*' -printf '%p %i\n' 2>/dev/null |
     while read -r f i; do printf '%s %s %s\n' "${f##*/}" "$i" "$(sha256sum <"$f" | cut -c1-64)"; done
 }
-ndevices() { busctl --list tree org.bluez | grep -c "^$apath/dev_" || true; }
+devices() { # BD addresses of the adapter's device objects, one per line
+  busctl --list tree org.bluez | sed -n "s#^$apath/dev_\\([0-9A-F_]*\\)\$#\\1#p" | tr _ : | sort
+}
 
 {
   echo "bluetoothd $ver, pid $pid; adapter ${apath##*/} $aaddr; TemporaryTimeout $tt s"
@@ -133,17 +135,19 @@ sleep 1
 ppid_=$!
 sleep 3 # a baseline before the scan
 
-n0=$(ndevices)
+n0=$(devices | wc -l)
 t_scan=$(date +%s.%N)
 echo "scanning ${scan}s ..."
 bluetoothctl --timeout "$scan" scan on >"$out/scan.txt" 2>&1 || true
 t_stop=$(date +%s.%N)
-n1=$(ndevices)
+devices >"$out/devices-after-scan.txt"
+n1=$(wc -l <"$out/devices-after-scan.txt")
 snapshot >"$out/cache-before.txt"
 echo "scan stopped: $n0 -> $n1 device objects; watching ${wait}s for them to expire ..."
 sleep "$wait"
 t_end=$(date +%s.%N)
-n2=$(ndevices)
+devices >"$out/devices-after-wait.txt"
+n2=$(wc -l <"$out/devices-after-wait.txt")
 snapshot >"$out/cache-after.txt"
 kill "$ppid_" 2>/dev/null || true
 ppid_=""
@@ -167,6 +171,11 @@ before, after = snap("cache-before.txt"), snap("cache-after.txt")
 unchanged_rewrites = sorted(f for f in before if f in after and after[f][1] == before[f][1] and after[f][0] != before[f][0])
 changed = sorted(f for f in before if f in after and after[f][1] != before[f][1])
 removed = sorted(f for f in before if f not in after)
+def addrs(name): return {ln.strip() for ln in open(f"{out}/{name}") if ln.strip()}
+expired_addrs = addrs("devices-after-scan.txt") - addrs("devices-after-wait.txt")
+# Expired devices that had a cache file: the ones a buggy bluetoothd rewrites, a fixed one leaves alone.
+candidates = sorted(a for a in expired_addrs if a in before)
+rewritten = [a for a in candidates if a in unchanged_rewrites]
 
 # strace -tt gives wall-clock time of day; anchor it to today's date (local time).
 day = time.mktime(time.localtime(t_scan)[:3] + (0, 0, 0, 0, 0, -1))
@@ -187,7 +196,7 @@ worst = max(exp_p, key=lambda p: p[1]) if exp_p else (0.0, 0.0)
 
 def ms(x): return f"{x * 1000:.0f} ms"
 print()
-print(f"device objects after the scan: {n1}, after the wait: {n2} ({int(n1) - int(n2)} expired)")
+print(f"device objects after the scan: {n1}, after the wait: {n2} ({len(expired_addrs)} expired)")
 print(f"cache files after the scan: {len(before)}; rewritten with UNCHANGED content during the expiry: "
       f"{len(unchanged_rewrites)}; changed: {len(changed)}; removed: {len(removed)}")
 print(f"fsync on cache/ during the scan: {len(scan_fs)}"
@@ -201,14 +210,24 @@ for t, v in slow_pings[:10]:
     near = [x for x in exp_fs if t - 1.0 <= x[0] <= t + v / 1000]
     tag = f"  <- {len(near)} cache fsync(s) in that window, longest {ms(max(s for _, s, _ in near))}" if near else ""
     print(f"  ping +{t - t_stop:6.1f} s  {v:6.0f} ms{tag}")
+# The fsyncs that belong to the unchanged rewrites: GLib's temp file "<peer>.XXXXXX" for one of those files.
+# Anything else in the window (a pairing, another client's write) is reported, but proves nothing.
+rewrite_fs = [x for x in exp_fs if x[2].rsplit("/", 1)[-1].split(".")[0] in unchanged_rewrites]
+other_fs = [x for x in exp_fs if "/cache/" in x[2] and x not in rewrite_fs]
+if other_fs:
+    print(f"  other cache file fsyncs after the scan (not unchanged rewrites): {len(other_fs)}")
 print()
-if unchanged_rewrites or exp_fs:
-    print(f"REPRODUCED: expiring temporary devices made bluetoothd rewrite {len(unchanged_rewrites)} unchanged "
-          f"cache file(s) with {len(exp_fs)} fsync(s) on its main loop"
+expired = len(expired_addrs)
+print(f"expired devices with a cache file: {len(candidates)}; of those rewritten unchanged: {len(rewritten)}")
+if rewritten:
+    print(f"REPRODUCED: {expired} temporary device(s) expired and bluetoothd rewrote {len(rewritten)} of their "
+          f"unchanged cache files ({len(rewrite_fs)} file fsync(s), plus the cache directory's) on its main loop"
           + (f"; worst D-Bus ping {worst[1]:.0f} ms" if exp_p else "") + ".")
-elif int(n1) - int(n2) <= 0:
+elif expired == 0:
     print("INCONCLUSIVE: no device expired (nothing advertising nearby, or another client kept discovery on).")
+elif not candidates:
+    print("INCONCLUSIVE: the devices that expired had no cache file (no name seen); run again, or scan longer.")
 else:
-    print("NOT REPRODUCED: devices expired without rewriting their cache files (a fixed bluetoothd?).")
+    print(f"NOT REPRODUCED: {len(candidates)} expired device(s) had a cache file and none was rewritten (a fixed bluetoothd?).")
 print(f"logs: {out}")
 PY
