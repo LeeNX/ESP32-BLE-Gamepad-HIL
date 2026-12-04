@@ -18,6 +18,31 @@ What a bump means:
 
 ## [Unreleased]
 
+### Added
+
+- **The link as the board sees it, in `STATS?`.** `hil_runner` adds `links=` (connections since boot), `link_ms=`
+  (how long the current one has been up, `na` with none) and `disc=` (why the last one ended: an HCI reason such as
+  `0x13` host closed it, `0x08` supervision timeout, `0x3e` never established, or `hsN` for a NimBLE host error).
+  They come from NimBLE's GAP event listener, so the library is untouched. `up=` is now 64-bit: as a 32-bit count of
+  milliseconds it wrapped after 49.7 days. `host/hil/mcustats.py` logs the new fields, and `test_diagnostics.py`
+  checks them (`test_stats_link`: with the host connected, `links>=1` and `link_ms` within `up`).
+- **Idle soak: long runs of one board, for what minutes-long CI runs can't show** (docs/TODO.md "Idle soak").
+  `tester/idle-soak.sh --board B` takes the rig lock, marked as a preemptible idle soak in `rig-status.sh`, and runs
+  `host/soak/test_idle_soak.py` (outside `host/tests`, so the suite never collects it): runs of 15 min (`--run-min`)
+  made of ~60 s cycles. Each cycle samples `STATS?`, times paced button / axis / hat events to evdev, sets the
+  battery level and reads it back over GATT, round-trips the Output and Feature reports where the profile has them,
+  and every 5th cycle (`--reconnect-every`) reconnects with the kept bond; then the link idles. One CSV row per cycle,
+  and `summary.md` after every run: heap and `bluetoothd` memory trends, latency, reconnects, the board's connection
+  count against the reconnects the soak asked for, disconnect reasons, and how much the host wrote to its disks. The
+  board is never reflashed or reset; if it restarts, the session stops and fails. A soak gives the rig up when asked:
+  `python3 host/hil/soak.py yield` (what CI will do) is noticed within seconds. `--ram-cache` keeps the harness cache
+  off an SD card. Nothing schedules soaks or asks them to yield yet.
+
+### Changed
+
+- **`conftest.py` keeps `state.json` under `$XDG_CACHE_HOME`,** like the rig lock and the slot cache, instead of always
+  `~/.cache`. Nothing changes where `XDG_CACHE_HOME` is unset.
+
 ## [0.12.0] — 2026-12-04
 
 ### Added

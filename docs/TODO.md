@@ -283,7 +283,7 @@ a few minutes of a CI run asking for it.
   wait timeout (`flock -w 2700`) is stale: the soak ignores and removes it, so
   a job killed too hard for its trap to run (runner lost, `SIGKILL`) can't
   stop idle soaks for good.
-- [ ] **Idle-soak runner (`tester/idle-soak.sh <board>`).** Short cycles (1–5 min) so
+- [x] **Idle-soak runner (`tester/idle-soak.sh <board>`).** Short cycles (1–5 min) so
   yielding is fast: input bursts across buttons / axes / hats, a
   disconnect / reconnect, battery and Output / Feature report traffic. After
   each cycle, sample `STATS?` (`up`, `heap`, `heap_min`, `heap_big`, `reset`,
@@ -295,7 +295,16 @@ a few minutes of a CI run asking for it.
   matrix bond / observer reset does (the next CI run must not inherit the
   soak's bond or connection), write `ended=preempted run=<id>`, and release
   the lock.
-- [ ] **Same firmware image for the whole session.** A leak test only means
+  *Built (unreleased), first run on the Pi 4's own board:* `tester/idle-soak.sh`,
+  `host/soak/test_idle_soak.py`, `host/hil/soak.py`. Runs of 15 min made of
+  ~60 s cycles; one row per cycle in `<session>/soak.csv` (under
+  `/tmp/esp32-hil-soak`, with `--ram-cache` nothing goes on an SD card),
+  `summary.md` per run. The kept-bond reconnect runs every 5th cycle
+  (`--reconnect-every`): each one makes BlueZ rewrite the bond's files on the
+  host's disk, unchanged. Still to do: on a yield, the matrix-style BlueZ
+  reset (today the soak disconnects and keeps the bond), and `--copy-to`
+  needs a restricted key from the ansible role.
+- [x] **Same firmware image for the whole session.** A leak test only means
   something if the device keeps running without a reflash or reset. Use the
   ordinary CI firmware (the most honest leak test), not a heap-tracing build.
   CI reflashes when it runs, so a preempted session ends there and the next
@@ -303,6 +312,9 @@ a few minutes of a CI run asking for it.
   clean results. An unexpected `reset=` value (panic, watchdog, brownout)
   mid-session is itself a finding: stop and keep the evidence (serial log,
   `STATS?` history, kernel log).
+  *Built:* nothing is flashed; the board's uptime going backwards stops the
+  session as a failure, with `reset=` in the CSV. The serial and kernel logs
+  aren't kept yet.
 - [ ] **Scheduling and rotation.** A systemd timer on the rig (every ~10 min)
   starts or resumes a soak when the rig is idle, nothing is pending and the
   cooldown has passed. Rotate one board per day (by day of year, mod the
