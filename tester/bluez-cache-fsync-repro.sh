@@ -103,7 +103,7 @@ if ((slow_ms > 0)); then
   [[ -d "$cache" ]] || { mkdir "$cache" && chmod 0700 "$cache" && made_cache=true; } # the mount point
   stage=$(mktemp -d)
   mount "/dev/mapper/$dm_name" "$stage"
-  cp -a "$cache/." "$stage/" 2>/dev/null || true
+  cp -a "$cache/." "$stage/" || { echo "error: copying $cache to the scratch device failed; nothing mounted" >&2; exit 1; }
   chmod 0700 "$stage"
   umount "$stage" && rmdir "$stage"
   stage=""
@@ -130,9 +130,17 @@ devices() { # BD addresses of the adapter's device objects, one per line
   echo "scan ${scan}s, then watch ${wait}s; slow storage: $( ((slow_ms > 0)) && echo "dm-delay ${slow_ms} ms" || echo off)"
 } | tee "$out/env.txt"
 
-strace -f -ttt -T -y -e trace=fsync,fdatasync,rename,renameat,renameat2 -p "$pid" -o "$out/strace.txt" 2>/dev/null &
+strace -f -ttt -T -y -e trace=fsync,fdatasync,rename,renameat,renameat2 -p "$pid" -o "$out/strace.txt" \
+  2>"$out/strace.err" &
 spid=$!
 sleep 1
+# No trace, no evidence: a verdict on an empty trace would read like "no fsync". (strace prints its "attached"
+# lines to stderr once it has the process.)
+if ! kill -0 "$spid" 2>/dev/null || ! grep -q "attached" "$out/strace.err"; then
+  echo "error: strace couldn't attach to bluetoothd (pid $pid):" >&2
+  cat "$out/strace.err" >&2
+  exit 1
+fi
 
 # D-Bus ping loop: "<epoch seconds> <round trip ms>" per line. A blocked main loop answers late.
 (
