@@ -35,6 +35,12 @@ What a bump means:
   take `--title`; `host/hil/junit_add.py` appends a case to a junit file.
 - **`hil.bluetooth.BtCtl.connect_error()`**: connects like `connect()`, and returns bluetoothctl's
   `Failed to connect: ...` line when it fails.
+- **`rig.evdev_settle_scale` / `$HIL_EVDEV_SETTLE_SCALE`** (default 1, the environment wins): stretches every evdev
+  collect window, the quiet time and the hard timeout, on a BLE host that delivers input late. On the Raspberry Pi
+  hosts (BlueZ 5.82), a report reached the HCI on time, then sat in the host for up to ~0.8 s before evdev got it,
+  together with the next few; the 0.35 s window had closed, and the next step threw the events away, so the suite saw
+  a lost press or release (2 in 5 sessions on the Pi 3B+). At 2 the same host lost nothing in 8 of 8 sessions. Set it
+  in that host's `hil_config.local.toml`; the x64 rig keeps 1.
 
 - **Signal strength both ways.** `STATS?` gains `rssi=` (`hil_runner`): the connected host's signal as the board
   receives it, in dBm, or `na` with no connection or a failed read; `results/mcu-*.csv` gets an `rssi` column (last,
@@ -49,6 +55,11 @@ What a bump means:
   failed reconnects in 5 of 6 sessions, the boards at -46 and -53 dBm in 0 and 2.
 
 ### Changed
+
+- **A report-only arm64 run that fails is a warning on a green job, not a red one.** The test step has its own
+  `continue-on-error` while `HIL_ARM64_GATE` isn't `true`, a "Report-only failure" step posts a warning naming the
+  failed boards (from `remote-verdicts.md`), and the test reporter fails its step only when gating. The "HIL arm64"
+  test report still lists the failed tests.
 
 - **The observer matrix (CI's bp32 target) streams its lanes live.** `tester/test-matrix.sh` ran each cell's BlueZ
   and Bluepad32 lanes into their own logs and printed nothing until both had finished, so the CI log sat on

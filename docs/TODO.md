@@ -76,6 +76,40 @@ These ESP32-BLE-Gamepad features have **no firmware command and no test**:
   one sudoers line for it, from the ansible `hil` role, sampled with
   `STATS?`. The Bluepad32 lane needs no permission: the observer can read the
   link RSSI itself (BTstack `gap_read_rssi`) into its `stats?`.
+- [ ] **Name a board from the serial console, and limit which hosts it accepts,
+  both kept in NVS.** Every build
+  advertises `<rig.device_name> <board>`, so two boards of one kind share a
+  name: on 2026-12-03 a spare esp32dev on the Pi 4's USB and mimir's esp32dev
+  were both "HILpad esp32dev", the Pi paired mimir's (in range, still bonded),
+  drove the local one over serial and failed 20 tests -- and took mimir's board
+  in the middle of a CI arm64 job. Plan: `hil_runner` `NAME <text>` stores the
+  name in NVS and restarts (the BLE name is set when advertising starts),
+  `NAME -` clears it, a stored name overrides the built-in one at boot, `NAME?`
+  (exists) reports it. Harness: `[board.<b>] name = "..."` in
+  `hil_config.local.toml` (the ansible `hil` role per host); conftest compares
+  `NAME?` at setup and sends `NAME` when it differs, which also covers flashes
+  that wipe NVS. No configured name may be another one plus a
+  separator: `name_matches` (host/hil/names.py) is a substring match that
+  only requires no word character right after it, so "HILpad esp32dev" doesn't
+  match "HILpad esp32dev2" but does match "HILpad esp32dev pi4" (on purpose:
+  it has to match the kernel's "HILpad esp32dev Consumer Control" node). A serial
+  protocol addition: minor bump. Until then: pin the board's address in
+  `~/.cache/esp32-hil/state.json` -- which isn't enough on its own: the same
+  evening the harness's pairing-failure fallback (adapter restart + re-pair by
+  name) paired mimir's esp32dev from the Pi 4 twice more, once during an arm64
+  job, and a BlueZ `block` on the Pi didn't survive the fallback's bond clean-up.
+  The other half, on the board: a host filter accept list. A host's name isn't
+  visible at connect time (only its address; GAP Device Name is readable only
+  once connected), so filter by address: `hil_runner` `ALLOW <addr>` (NVS,
+  `ALLOW -` clears) puts the host in NimBLE's accept list
+  (`NimBLEDevice::whiteListAdd()`) and advertises with a connect filter policy,
+  so only listed hosts can connect. The harness sends `ALLOW` with the host
+  under test's adapter address at setup (`bluetooth.adapter()`; for arm64, the
+  rig sends the remote host's over RFC2217 before it pairs), so a board is
+  open to one host per session. The rig's hosts use fixed public addresses and
+  BlueZ doesn't connect with private ones by default. Name and accept list
+  together: a host can't pick the wrong board, and a board can't accept the
+  wrong host. The Bluepad32 observer already does the reverse with `allow`.
 - [ ] **Gate on arm64.** Once the arm64 target has a run of green pushes, set
   the repo variable `HIL_ARM64_GATE=true` so a red arm64 job fails the workflow.
 - [ ] **The arm64 target's controller and kernels.** Notes from the Pi PoC
