@@ -132,6 +132,12 @@ def dut(port, profile, flashed):
             f"firmware profile {got!r} != expected {profile!r} -- "
             f"flash the right bundle (--bundle) or pass --profile {got}"
         )
+    # A board that last ran on the rig only accepts the rig's host (host/hil/identity.py, `ALLOW`): open it to any
+    # host, this computer included (its address isn't readable portably). Firmware without IDENT? is left alone.
+    ident = d.ident()
+    if ident and ident["allow"]:
+        print(f"[dut] accepted hosts were {', '.join(ident['allow'])}: now any host")
+        d.set_allow([])
     yield d
     d.close()
 

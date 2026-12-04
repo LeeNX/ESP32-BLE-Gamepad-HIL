@@ -288,6 +288,11 @@ check(
     ident is not None and f"profile={args.profile}" in ident,
     ident,
 )
+# The observer board is the host in this lane: the gamepad must accept any host, or an accept list a BlueZ session left
+# on it (hil/identity.py, `ALLOW`) would keep the observer out. Firmware without ALLOW answers ERR unknown.
+allow = cmd("ALLOW -")
+if allow is None or (allow.startswith("ERR") and allow != "ERR unknown"):
+    print(f"      WARNING: ALLOW - (accept any host) -> {allow!r}", flush=True)
 print("     ", cmd("NAME?"), "|", cmd("PNP?"))
 addr = args.addr
 if not addr:

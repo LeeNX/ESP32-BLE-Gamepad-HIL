@@ -28,6 +28,8 @@ from evdev import ecodes as e
 from hil import bluetooth as bt
 from hil import pathlatency as pl
 from hil.evdev_utils import find_gamepad
+from hil.identity import host_addresses
+from hil.names import name_matches
 from hil.sinput_driver import bound_driver, driver_ctl, hid_dev, wait_driver
 
 ap = argparse.ArgumentParser()
@@ -60,6 +62,20 @@ def check(name, ok, detail=""):
         flush=True,
     )
     return ok
+
+
+# Exit status when the run stops in board setup, before pairing (tester/test-matrix.sh then skips the SDL3 compare,
+# which would pair the same board by the same name).
+SETUP_FAILED_RC = 3
+
+
+def stop(why="", rc=1):
+    """End the run here, failed: for a failure the later sections can't run safely after (pairing without the
+    host restriction, say)."""
+    if why:
+        print(f"      {why}", flush=True)
+    print(f"FAILED ({results.count(False)} failures of {len(results)})", flush=True)
+    sys.exit(rc)
 
 
 def section(title):
@@ -562,6 +578,82 @@ def driver_checks(dev):
 section("board")
 ident = cmd("ID?")
 check("serial: sinput profile", ident is not None and "profile=sinput" in ident, ident)
+# Only this host may connect while the lane runs (hil/identity.py; another host in range can't take the board).
+# Firmware without ALLOW answers ERR unknown.
+# A name stored by an earlier lane on this board ([board.<b>] ble_name, hil/identity.py) would be advertised instead
+# of args.name, so discovery could never find it: clear it, as identity.prepare() does when no name is wanted.
+adv = cmd("NAME?") or ""
+# args.name is a "name contains" selector, matched as discovery matches it (hil.names.name_matches).
+if (
+    adv.startswith("NAME ")
+    and not name_matches(adv[5:], args.name)
+    and " stored=1" in (cmd("IDENT?") or "")
+):
+    print(
+        f"      clearing the stored name {adv[5:]!r} (back to the built-in one; the board restarts)",
+        flush=True,
+    )
+    r = cmd("NAME -", timeout=4.0)
+    if r and r.endswith("restarting"):
+        time.sleep(1.5)
+        end = time.monotonic() + 15
+        while cmd("PING") != "PONG" and time.monotonic() < end:
+            pass
+    adv = cmd("NAME?") or ""
+# Confirmed, not assumed: no reply (still restarting, say) fails too. Only firmware without NAME? (ERR unknown) is
+# taken on trust, as before.
+if adv != "ERR unknown" and not check(
+    f"serial: board advertises a name matching {args.name!r}",
+    adv.startswith("NAME ") and name_matches(adv[5:], args.name),
+    adv or "no reply",
+):
+    stop(
+        "discovery would look for a name the board doesn't advertise: not pairing",
+        SETUP_FAILED_RC,
+    )
+# No adapter address to list: leave the board's list as it is rather than open it to every host with `ALLOW -`.
+hosts = host_addresses()
+if not hosts:
+    # Without it the board can't be limited to this host (a fresh board accepts any host): fail the lane, like
+    # identity.prepare() does for the suite, rather than pair while another host in range could take the board.
+    check(
+        "serial: this host's adapter address for the accept list",
+        False,
+        "can't read it (bluetooth.adapter())",
+    )
+    stop("can't limit the board to this host: not pairing", SETUP_FAILED_RC)
+else:
+    # A ban on this host (BAN, set by hand) would disconnect every pairing attempt: lift it, as identity.prepare does.
+    bans = cmd("BAN?") or ""
+    # No reply or a garbled one isn't "no bans": a ban left on this host would drop every pairing attempt.
+    # ERR unknown = firmware without BAN?, nothing to lift.
+    if bans != "ERR unknown" and not check(
+        "serial: ban list read", bans.startswith("BAN "), bans or "no reply"
+    ):
+        stop("can't tell whether this host is banned: not pairing", SETUP_FAILED_RC)
+    for h in hosts:
+        if bans.startswith("BAN ") and h in bans[4:].split(","):
+            r = cmd("UNBAN " + h) or ""
+            print(f"      this host ({h}) was banned on the board: {r}", flush=True)
+            # Still banned, the board would drop every connection from this host: stop rather than pair.
+            if not check(
+                f"serial: ban on this host ({h}) lifted",
+                r.startswith("OK ban=") and h not in r.split("=", 1)[1].split(","),
+                r,
+            ):
+                stop("this host is still banned on the board: not pairing", SETUP_FAILED_RC)
+    allow = cmd("ALLOW " + ",".join(hosts))
+    # ERR unknown = firmware built before ALLOW: nothing to apply. Any other failure leaves the board open to other
+    # hosts (or closed to this one), so the lane fails rather than run without the isolation it asked for.
+    if allow != "ERR unknown" and not check(
+        "serial: accept list set to this host",
+        bool(allow) and allow.startswith("OK allow="),
+        allow,
+    ):
+        stop("accept list not applied: not pairing", SETUP_FAILED_RC)
+# The positive signal tester/test-matrix.sh looks for before running the SDL3 compare on this board: name and
+# host restriction confirmed (an exception or stop before here leaves it out, whatever the exit status).
+print("SETUP OK: name confirmed, host restriction applied", flush=True)
 print("     ", cmd("NAME?"), "|", cmd("PNP?"))
 ok, out = driver_ctl("status")
 print("     ", out.replace("\n", " | "))
@@ -670,8 +762,7 @@ if not check(
     f"{hid_dev() or 'no device'}, 15 s",
 ):
     # Unloading now would only bring back the race this wait is for.
-    print(f"FAILED ({results.count(False)} failures of {len(results)})")
-    sys.exit(1)
+    stop()
 print(
     f"      after pairing: bound to {bound_driver()} (a new device autoloads sinput via its modalias)"
 )

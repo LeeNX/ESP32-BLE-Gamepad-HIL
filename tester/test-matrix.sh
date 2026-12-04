@@ -323,13 +323,20 @@ for obs in "${ROTATIONS[@]}"; do
     [[ $p == sinput ]] && ((SDL3)) && lane_logs+=("$OUT/$tag-sdl3-$bz.log")
     echo "== $obs/$p: lanes running (BlueZ<-$bz, Bluepad32<-$bp), live:"
     start_lane_tail "${lane_logs[@]}"
+    # SC2094: the subshell reads its own log (the SETUP OK grep) only after sinput_hil.py has exited.
+    # shellcheck disable=SC2094
     (
       if [[ $p == sinput ]]; then
         PYTHONPATH=host "$PY" tester/sinput_hil.py "$(port "$bz")" "HILpad $bz" --cycles 3
         rc=$?
         # Report-only, after the lane's own checks (whose rc stays the lane's): SDL3 HIDAPI vs evdev on the same
         # board and link, under hid-generic and the sinput driver. Own log, and an INFO line below.
-        if ((SDL3)); then
+        # Only after sinput_hil.py printed SETUP OK (name confirmed, this host the only one allowed): if it stopped
+        # (rc 3) or crashed before that, SDL3 would pair the same board by name without that setup, so it's skipped.
+        # The lane's own log is this subshell's stdout: sinput_hil.py has exited, so this reads finished output.
+        if ((SDL3)) && ! grep -aq '^SETUP OK' "$OUT/$tag-bluez-$bz.log"; then
+          echo "SKIP sinput lane didn't finish board setup (rc $rc): SDL3 compare not run" > "$OUT/$tag-sdl3-$bz.log"
+        elif ((SDL3)); then
           PYTHONPATH=host timeout 600 "$PY" tester/sdl3_compare.py "$(port "$bz")" "HILpad $bz" \
             --json "$OUT/sdl3-compare-$obs-$bz.json" > "$OUT/$tag-sdl3-$bz.log" 2>&1
         fi

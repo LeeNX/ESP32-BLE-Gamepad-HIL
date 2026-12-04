@@ -14,6 +14,9 @@ REPLY_PREFIXES = (
     "CONN",
     "ID",
     "NAME",
+    "IDENT",
+    "SETTINGS",
+    "BAN",
     "BONDS",
     "CONFIG",
     "DIS",
@@ -31,6 +34,11 @@ REPLY_PREFIXES = (
     "TASKS",
     "LED",
 )
+
+
+def _addrs(v):
+    """ "AA:..,BB:.." -> [..]; "-" or None -> []."""
+    return [] if v in (None, "", "-") else v.split(",")
 
 
 class SerialError(RuntimeError):
@@ -181,7 +189,12 @@ class SerialDev:
         has taken the bytes (~8 ms on the esp32c3's FTDI) -- the bytes go out just the same without it.
 
         A write that fails is re-sent once on a reopened port, unless replay=False: then the port is reopened and
-        SerialError raised, since the first write may already have reached the firmware."""
+        SerialError raised, since the first write may already have reached the firmware.
+
+        The protocol is one command per line, so a CR or LF inside `cmd` (a configured name, say) would send the rest
+        as a second command: refused with ValueError before anything is written."""
+        if "\n" in cmd or "\r" in cmd:
+            raise ValueError(f"serial command must be one line: {cmd!r}")
         try:
             self.ser.write((cmd + "\n").encode("ascii"))
             if flush:
@@ -230,6 +243,96 @@ class SerialDev:
         """`NAME?` -> the advertised BLE name (getDeviceName())."""
         r = self.command("NAME?")
         return r.split(" ", 1)[1] if r.startswith("NAME ") else ""
+
+    def ident(self):
+        """`IDENT?` -> {"stored": bool, "allow": [addr, ...], "ban": [addr, ...]}: whether a name is stored in NVS (else
+        the built-in one is advertised), the host accept list (empty = any host) and the banned hosts. None from
+        firmware without it (ERR unknown)."""
+        r = self.command("IDENT?")
+        if not r.startswith("IDENT "):
+            return None
+        kv = self._kv(r)
+        return {
+            "stored": kv.get("stored") == "1",
+            "allow": _addrs(kv.get("allow")),
+            "ban": _addrs(kv.get("ban")),
+        }
+
+    def set_name(self, name, timeout=15.0):
+        """`NAME <name>` (`None`/"" -> `NAME -`, back to the built-in name). The board stores it and restarts when it
+        changes; this waits for it to answer again. Returns the name it advertises."""
+        r = self.command(f"NAME {name or '-'}", timeout=4.0, retries=0, replay=False)
+        if not r.startswith("OK"):
+            raise SerialError(f"NAME {name or '-'} -> {r!r}")
+        if r.endswith("restarting"):
+            time.sleep(1.5)
+            self.drain()
+            self.wait_ready(timeout=timeout)
+        return self.device_name()
+
+    def settings(self):
+        """`SETTINGS?` -> {"board", "profile", "slot", "bonds", "allow": [...], "ban": [...], "stored", "name"}: every
+        setting in one line; the name is the rest of the line after "name=" (it may contain spaces). None from
+        firmware without it."""
+        r = self.command("SETTINGS?")
+        if not r.startswith("SETTINGS ") or " name=" not in r:
+            return None
+        head, name = r.split(" name=", 1)
+        kv = self._kv(head)
+        return {
+            "board": kv.get("board"),
+            "profile": kv.get("profile"),
+            "slot": int(kv.get("slot", -1)),
+            "bonds": int(kv.get("bonds", 0)),
+            "allow": _addrs(kv.get("allow")),
+            "ban": _addrs(kv.get("ban")),
+            "stored": kv.get("stored") == "1",
+            "name": name,
+        }
+
+    def factory_reset(self, timeout=15.0):
+        """`FACTORYRESET`: the board erases NVS (stored name, host accept list, bonds) and restarts on its built-in
+        defaults; this waits for it to answer again. Returns settings() afterwards."""
+        r = self.command("FACTORYRESET", timeout=4.0, retries=0, replay=False)
+        if r != "OK factoryreset restarting":
+            raise SerialError(f"FACTORYRESET -> {r!r}")
+        time.sleep(1.5)
+        self.drain()
+        self.wait_ready(timeout=timeout)
+        return self.settings()
+
+    def ban(self, addr):
+        """`BAN <addr>` (or "CURRENT": the connected host, by identity address; "-": clear every ban). A banned host is
+        disconnected as soon as it connects and its bond dropped. Returns the ban list.
+
+        `BAN CURRENT` is sent once, never retried or replayed: a resend after a lost reply could ban whichever host is
+        connected by then. An explicit address is the same target on a retry."""
+        if str(addr).upper() == "CURRENT":
+            r = self.command("BAN CURRENT", retries=0, replay=False)
+        else:
+            r = self.command(f"BAN {addr}")
+        return self._ban_reply(r, f"BAN {addr}")
+
+    def unban(self, addr):
+        """`UNBAN <addr>`; returns the ban list."""
+        return self._ban_reply(self.command(f"UNBAN {addr}"), f"UNBAN {addr}")
+
+    @staticmethod
+    def _ban_reply(r, sent):
+        if not r.startswith("OK ban="):
+            raise SerialError(f"{sent} -> {r!r}")
+        return _addrs(r.split("=", 1)[1])
+
+    def set_allow(self, addrs):
+        """`ALLOW <a,b,...>` (empty -> `ALLOW -`, any host): only these hosts may connect. Returns the list the board
+        stored. With no host connected it's applied at once; with one connected, a host the list leaves out is
+        disconnected and the list goes into the controller once nothing is connected."""
+        v = ",".join(a.upper() for a in addrs) or "-"
+        r = self.command(f"ALLOW {v}")
+        if not r.startswith("OK allow="):
+            raise SerialError(f"ALLOW {v} -> {r!r}")
+        got = r.split("=", 1)[1]
+        return [] if got == "-" else got.split(",")
 
     def temp_c(self):
         """`TEMP?` -> on-die temp in Celsius (all 3 boards support it, via

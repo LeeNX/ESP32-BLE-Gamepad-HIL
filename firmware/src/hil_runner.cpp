@@ -22,6 +22,8 @@
 #include <climits>
 #include <BleGamepad.h>
 #include <NimBLEDevice.h>
+#include <Preferences.h>
+#include <new>
 #include <soc/soc_caps.h>
 #include "hil_profile.h"
 #include "hil_slots.h"
@@ -32,8 +34,147 @@
 // it has to fit the 31-byte legacy BLE advertising packet alongside flags +
 // appearance + the HID service UUID or NimBLE drops the UUID then the name.
 // hil_runner reports the live value over serial via `NAME?`.
-static BleGamepad bleGamepad(HIL_DEVICE_NAME, HIL_DIS_MANUFACTURER);
+//
+// A name stored with `NAME <text>` (NVS, below) replaces it, so two boards of one kind on one site don't advertise the
+// same name. BleGamepad takes its name only in its constructor and NVS can't be read during static initialization, so
+// the object is built in setup() (placement new into this storage), once the stored name is known; nothing touches
+// bleGamepad before that.
+alignas(BleGamepad) static unsigned char bleGamepadStorage[sizeof(BleGamepad)];
+static BleGamepad &bleGamepad = *reinterpret_cast<BleGamepad *>(bleGamepadStorage);
 static BleGamepadConfiguration bleGamepadConfig;
+
+// --- board identity (NVS namespace "hil"): a stored BLE name and a host accept list ---------------------------------
+// NAME <text> | NAME -   store (or clear) the advertised name, then restart to apply it -- BleGamepad sets it once.
+// ALLOW <addr>[,<addr>...] | ALLOW -   only these hosts may connect (or any host): NimBLE's filter accept list and an
+//                          advertising connect filter, applied at once, no restart. A host's name isn't visible at
+//                          connect time, only its address, so this is by address.
+// BAN CURRENT | BAN <addr> | UNBAN <addr> | BAN -   keep a host off: the connected one (by its identity address, so a
+//                          host with changing private addresses is caught once it has paired), or an address; BAN -
+//                          clears them all. A banned host is disconnected as soon as it's seen and its bond dropped.
+//                          The accept list can only allow, so this is enforced here, from loop().
+// BAN?                    -> BAN <addr,...|->
+// IDENT?                  -> IDENT stored=<0|1> allow=<addr,...|-> ban=<addr,...|->
+// SETTINGS?               -> every setting in one line (below); FACTORYRESET wipes NVS and restarts on the defaults
+// The harness sets both for the host under test (host/hil/identity.py); a flash that wipes NVS clears both.
+static const size_t HIL_NAME_MAX = 18;  // the legacy advertising packet's room, see above
+static const int HIL_ALLOW_MAX = 4;
+static String storedName;  // "" = HIL_DEVICE_NAME
+static String allowList;   // "" = any host
+static String banList;     // "" = nobody banned
+static std::string padName;
+static bool allowPending = false;  // allowList changed (or set at boot) and not yet in NimBLE
+
+static void identityLoad()
+{
+    Preferences p;
+    if (!p.begin("hil", false)) return;  // read-write: a read-only open of a missing namespace logs an error
+    storedName = p.getString("name", "");
+    allowList = p.getString("allow", "");
+    banList = p.getString("ban", "");
+    p.end();
+}
+
+static bool identityStore(const char *key, const String &value)
+{
+    Preferences p;
+    if (!p.begin("hil", false)) return false;
+    bool ok = value.length() ? p.putString(key, value) == value.length() : p.remove(key) || !p.isKey(key);
+    p.end();
+    return ok;
+}
+
+// "AA:BB:CC:DD:EE:FF"
+static bool validAddr(const String &a)
+{
+    if (a.length() != 17) return false;
+    for (int i = 0; i < 17; i++)
+    {
+        char ch = a[i];
+        if (i % 3 == 2 ? ch != ':' : !isxdigit((unsigned char)ch)) return false;
+    }
+    return true;
+}
+
+// Is addr one of the comma-separated addresses in list?
+static bool inList(const String &list, const String &addr)
+{
+    if (!list.length() || !addr.length()) return false;
+    return ("," + list + ",").indexOf("," + addr + ",") >= 0;
+}
+
+static String upperAddr(const NimBLEAddress &a)
+{
+    String s(a.toString().c_str());
+    s.toUpperCase();
+    return s;
+}
+
+// Checked from loop() every 50 ms, by the connection address and by the identity address (a host with private
+// addresses, once it has paired and been resolved):
+// - a banned host connected: disconnect it and drop its bond;
+// - an accept list is set and the connected host isn't on it (it connected before ALLOW): disconnect it. Its bond
+//   stays; the accept list keeps it out from now on.
+static void banCheck()
+{
+    static uint32_t last = 0;
+    if ((!banList.length() && !allowList.length()) || millis() - last < 50) return;
+    last = millis();
+    if (!NimBLEDevice::isInitialized() || !bleGamepad.isConnected()) return;
+    NimBLEServer *server = NimBLEDevice::getServer();
+    if (!server) return;
+    for (uint16_t handle : server->getPeerDevices())
+    {
+        NimBLEConnInfo ci = server->getPeerInfoByHandle(handle);
+        String a = upperAddr(ci.getAddress()), id = upperAddr(ci.getIdAddress());
+        if (inList(banList, a) || inList(banList, id))
+        {
+            NimBLEDevice::deleteBond(ci.getIdAddress());
+            server->disconnect(handle);
+        }
+        else if (allowList.length() && !inList(allowList, a) && !inList(allowList, id))
+            server->disconnect(handle);
+    }
+}
+
+// Loads allowList into NimBLE once BLE is up (begin()'s server task brings it up and starts advertising some time
+// after setup()). The accept list can't change while advertising, so advertising stops for it and restarts. Only
+// while no host is connected: applied with a connection up (the library keeps advertising then, for more hosts),
+// the new list didn't take -- a host left off it got back in after a disconnect (Pi 4, 2026-12-04). So with a host
+// connected this only stops advertising and leaves the change pending; banCheck() disconnects a host the new list
+// leaves out, and once nothing is connected and NimBLE advertises again, the list is applied here. Each address
+// goes in as public and as random: most hosts connect with their public address, some controllers only have a
+// random static one.
+static void allowApply()
+{
+    if (!allowPending || !NimBLEDevice::isInitialized()) return;
+    NimBLEAdvertising *adv = NimBLEDevice::getAdvertising();
+    if (bleGamepad.isConnected())
+    {
+        if (adv->isAdvertising()) adv->stop();  // no new host under the old list meanwhile
+        return;                                 // still pending: applied once nothing is connected
+    }
+    if (!adv->isAdvertising()) return;  // the library hasn't (re)started advertising yet
+    adv->stop();
+    for (size_t n = NimBLEDevice::getWhiteListCount(); n > 0; n--)
+        if (!NimBLEDevice::whiteListRemove(NimBLEDevice::getWhiteListAddress(0))) break;
+    int from = 0;
+    while (from < (int)allowList.length())
+    {
+        int comma = allowList.indexOf(',', from);
+        String a = allowList.substring(from, comma < 0 ? allowList.length() : comma);
+        from = comma < 0 ? allowList.length() : comma + 1;
+        if (!validAddr(a)) continue;
+        std::string sa(a.c_str());
+        NimBLEDevice::whiteListAdd(NimBLEAddress(sa, BLE_ADDR_PUBLIC));
+        NimBLEDevice::whiteListAdd(NimBLEAddress(sa, BLE_ADDR_RANDOM));
+    }
+    // Fail closed: with addresses listed but none taken by the controller (its list full or refusing), the connect
+    // filter stays on with an empty list -- nobody connects -- rather than off, which would let any host in.
+    // IDENT? still shows the stored list.
+    adv->setScanFilter(false, allowList.length() > 0);
+    adv->start();
+    allowPending = false;
+}
 
 // Upper bound on BURST iterations -- a tight sendReport() loop past this risks
 // overrunning the NimBLE notification queue / tripping the task watchdog.
@@ -433,6 +574,130 @@ static void handle(const String &cmd)
         // The advertised BLE name (getDeviceName()) -- so the host knows exactly
         // which device to pair without guessing from board/profile.
         Serial.printf("NAME %s\n", bleGamepad.getDeviceName().c_str());
+        return;
+    }
+
+    if (c == "IDENT?")
+    {
+        Serial.printf("IDENT stored=%d allow=%s ban=%s\n", storedName.length() ? 1 : 0,
+                      allowList.length() ? allowList.c_str() : "-", banList.length() ? banList.c_str() : "-");
+        return;
+    }
+
+    if (c == "SETTINGS?")
+    {
+        // One line with every setting: the build, the running OTA slot, the stored identity and the bonds. The name
+        // goes last, as it may contain spaces: everything after "name=" is the name.
+        Serial.printf("SETTINGS board=%s profile=%s slot=%d bonds=%d allow=%s ban=%s stored=%d name=%s\n",
+                      HIL_BOARD_NAME, HIL_PROFILE_NAME, hil_slot_index(esp_ota_get_running_partition()),
+                      NimBLEDevice::getNumBonds(), allowList.length() ? allowList.c_str() : "-",
+                      banList.length() ? banList.c_str() : "-", storedName.length() ? 1 : 0,
+                      bleGamepad.getDeviceName().c_str());
+        return;
+    }
+
+    if (c == "FACTORYRESET")
+    {
+        // Back to the built-in defaults: erase the whole NVS partition -- the stored name, the host accept list and
+        // every bond -- and restart, the way BOOT <n> WIPE does (a raw erase, then a restart before anything writes
+        // the old state back). The OTA slot to boot isn't in NVS: the board comes back on the same slot.
+        const esp_partition_t *nvs =
+            esp_partition_find_first(ESP_PARTITION_TYPE_DATA, ESP_PARTITION_SUBTYPE_DATA_NVS, "nvs");
+        if (!nvs || esp_partition_erase_range(nvs, 0, nvs->size) != ESP_OK) { reply("ERR nvs"); return; }
+        reply("OK factoryreset restarting");
+        Serial.flush();
+        delay(100);
+        ESP.restart();
+        return;
+    }
+
+    if (c == "NAME")
+    {
+        // The rest of the line, spaces included: "NAME HILpad pi4dev".
+        String v = cmd.substring(4);
+        v.trim();
+        if (v.isEmpty()) { reply("ERR args"); return; }
+        if (v == "-") v = "";
+        if (v.length() > HIL_NAME_MAX) { reply("ERR range"); return; }
+        for (size_t i = 0; i < v.length(); i++)
+            if (v[i] < 0x20 || v[i] > 0x7e) { reply("ERR args"); return; }
+        if (v == storedName)
+        {
+            Serial.printf("OK name=%s unchanged\n", bleGamepad.getDeviceName().c_str());
+            return;
+        }
+        if (!identityStore("name", v)) { reply("ERR nvs"); return; }
+        Serial.printf("OK name=%s restarting\n", v.length() ? v.c_str() : HIL_DEVICE_NAME);
+        Serial.flush();
+        delay(100);
+        ESP.restart();
+        return;
+    }
+
+    if (c == "BAN?")
+    {
+        Serial.printf("BAN %s\n", banList.length() ? banList.c_str() : "-");
+        return;
+    }
+
+    if (c == "BAN" || c == "UNBAN")
+    {
+        if (n != 2) { reply("ERR args"); return; }
+        String v = t[1];
+        v.toUpperCase();
+        String next = banList;
+        if (c == "BAN" && v == "-")
+            next = "";
+        else
+        {
+            if (c == "BAN" && v == "CURRENT")
+            {
+                if (!bleGamepad.isConnected()) { reply("ERR notconnected"); return; }
+                v = upperAddr(bleGamepad.getPeerInfo().getIdAddress());
+            }
+            if (!validAddr(v)) { reply("ERR args"); return; }
+            String list = "," + banList + ",";
+            if (c == "BAN" && !inList(banList, v))
+            {
+                int count = banList.length() ? 1 : 0;
+                for (size_t i = 0; i < banList.length(); i++) count += banList[i] == ',';
+                if (count >= HIL_ALLOW_MAX) { reply("ERR range"); return; }
+                next = banList.length() ? banList + "," + v : v;
+            }
+            else if (c == "UNBAN")
+            {
+                list.replace("," + v + ",", ",");
+                next = list.substring(1, list.length() - 1);
+                if (next == ",") next = "";
+            }
+        }
+        if (!identityStore("ban", next)) { reply("ERR nvs"); return; }
+        banList = next;
+        Serial.printf("OK ban=%s\n", banList.length() ? banList.c_str() : "-");
+        banCheck();
+        return;
+    }
+
+    if (c == "ALLOW")
+    {
+        if (n != 2) { reply("ERR args"); return; }
+        String v = t[1] == "-" ? String("") : t[1];
+        v.toUpperCase();
+        if (v.endsWith(",")) { reply("ERR args"); return; }  // an empty last address
+        int count = 0;
+        for (int from = 0; from < (int)v.length();)
+        {
+            int comma = v.indexOf(',', from);
+            String a = v.substring(from, comma < 0 ? v.length() : comma);
+            if (!validAddr(a)) { reply("ERR args"); return; }
+            if (++count > HIL_ALLOW_MAX) { reply("ERR range"); return; }
+            from = comma < 0 ? v.length() : comma + 1;
+        }
+        if (!identityStore("allow", v)) { reply("ERR nvs"); return; }
+        allowList = v;
+        allowPending = true;
+        allowApply();
+        Serial.printf("OK allow=%s\n", allowList.length() ? allowList.c_str() : "-");
         return;
     }
 
@@ -911,6 +1176,10 @@ void setup()
     line.reserve(64);
     ledSetup();
     connLedSetup();
+    identityLoad();
+    padName = storedName.length() ? std::string(storedName.c_str()) : std::string(HIL_DEVICE_NAME);
+    new (bleGamepadStorage) BleGamepad(padName, HIL_DIS_MANUFACTURER);
+    allowPending = allowList.length() > 0;
     hilApplyProfile(bleGamepadConfig);
     // begin() is called here, from setup(), exactly like the TestAll example.
     // Calling it later from loop() in response to a serial command reliably
@@ -942,4 +1211,6 @@ void loop()
     }
     ledService();
     connLedService();
+    allowApply();
+    banCheck();
 }

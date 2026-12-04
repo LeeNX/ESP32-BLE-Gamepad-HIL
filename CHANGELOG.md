@@ -20,6 +20,29 @@ What a bump means:
 
 ### Added
 
+- **A board's name and the hosts it accepts, stored on the board.** Two boards of one kind advertised the same
+  built-in name, so a host pairing by name could take the wrong one: on 2026-12-03 a Pi 4 paired mimir's esp32dev
+  instead of its own spare, twice during a CI arm64 job. `hil_runner` gains `NAME <text>` / `NAME -` (stored in NVS,
+  applied by a restart), `ALLOW <addr>[,...]` / `ALLOW -` (NimBLE's filter accept list and an advertising connect
+  filter: only those hosts can connect; stored, and applied at once with no host connected -- with one connected, a
+  host the list leaves out is disconnected, its bond kept, and the list goes in once nothing is connected), `BAN CURRENT` / `BAN <addr>` / `UNBAN <addr>` /
+  `BAN -` / `BAN?` (keep a host off: the connected one, by identity address, or an address; a banned host is
+  disconnected as it connects and its bond dropped -- the harness lifts a ban on its own host), `IDENT?`,
+  `SETTINGS?` (every setting in one line: board, profile, OTA slot, bonds, accept list, bans, stored name,
+  advertised name) and `FACTORYRESET` (erase NVS -- name, accept list, bans, bonds -- and restart on the built-in
+  defaults). The harness sets both at setup, before
+  pairing (`host/hil/identity.py`, from conftest's `dut` fixture and `tester/sinput_hil.py`): the name from the new
+  `[board.<b>] ble_name` (none = the built-in name; a stored one is cleared), and this host's adapter as the only
+  host the board accepts (`rig.ble_allow`, default `true`). `tester/bp32_hil.py` clears the list (its host is an
+  observer board), as do `desktop/conftest.py` and `desktop/pair-assist.py` (a desktop's address isn't readable
+  portably), and `tester/remote-host-check.sh` clears a stored name before reading it. Firmware without these
+  commands is left as it is; `sinput_hil.py` clears a stored name that hides the one it was given, and stops
+  before pairing (exit 3; the matrix runs the SDL3 compare only after its `SETUP OK` line) unless the board confirms the name and it can
+  limit the board to this host (and lift a ban on it). Names are trimmed, as the
+  firmware trims them. A
+  serial command containing a CR or LF (a configured name, say) is refused rather than sent as two. New
+  `host/tests/test_identity.py`. On the Pi 4: a board allowed only another address
+  refused the bonded Pi (`le-connection-abort-by-local`); allowed again, it connected in 0.3 s.
 - **`tester/bluez-cache-fsync-repro.sh`: a one-minute reproducer for the BlueZ stall behind the Pi hosts' late input
   (#108).** BlueZ rewrites a temporary device's unchanged `cache/<peer>` file, with `fsync`, on bluetoothd's main loop
   when the device expires after a scan; on a microSD card that held HID over GATT input back for up to ~1 s. The

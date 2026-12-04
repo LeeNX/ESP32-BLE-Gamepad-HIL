@@ -83,6 +83,12 @@ def ask(c):
 cfg = ask("CONFIG?")
 if f"profile={profile}" not in cfg:
     sys.exit(f"board at {url} is not running profile={profile}: {cfg.strip()[-120:] or 'no reply'}")
+# A name stored on the board (`NAME`, hil/identity.py) is cleared here, before reading it: the suite's setup clears it
+# anyway (no ble_name on a remote host), which would leave the reconnect rounds pairing by a name nobody advertises.
+if "stored=1" in ask("IDENT?"):
+    ask("NAME -")
+    time.sleep(3)
+    s.reset_input_buffer()
 name = next((ln[5:].strip() for ln in ask("NAME?").splitlines() if ln.startswith("NAME ")), "")
 if not name:
     sys.exit(f"NAME? got no name from {url}")
