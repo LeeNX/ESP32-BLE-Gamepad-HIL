@@ -36,7 +36,9 @@ What a bump means:
   host the board accepts (`rig.ble_allow`, default `true`). `tester/bp32_hil.py` clears the list (its host is an
   observer board), as do `desktop/conftest.py` and `desktop/pair-assist.py` (a desktop's address isn't readable
   portably), and `tester/remote-host-check.sh` clears a stored name before reading it. Firmware without these
-  commands is left as it is. New `host/tests/test_identity.py`. On the Pi 4: a board allowed only another address
+  commands is left as it is; `sinput_hil.py` stops before pairing when it can't limit the board to this host. A
+  serial command containing a CR or LF (a configured name, say) is refused rather than sent as two. New
+  `host/tests/test_identity.py`. On the Pi 4: a board allowed only another address
   refused the bonded Pi (`le-connection-abort-by-local`); allowed again, it connected in 0.3 s.
 - **`tester/bluez-cache-fsync-repro.sh`: a one-minute reproducer for the BlueZ stall behind the Pi hosts' late input
   (#108).** BlueZ rewrites a temporary device's unchanged `cache/<peer>` file, with `fsync`, on bluetoothd's main loop

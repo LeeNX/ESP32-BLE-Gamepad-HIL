@@ -189,7 +189,12 @@ class SerialDev:
         has taken the bytes (~8 ms on the esp32c3's FTDI) -- the bytes go out just the same without it.
 
         A write that fails is re-sent once on a reopened port, unless replay=False: then the port is reopened and
-        SerialError raised, since the first write may already have reached the firmware."""
+        SerialError raised, since the first write may already have reached the firmware.
+
+        The protocol is one command per line, so a CR or LF inside `cmd` (a configured name, say) would send the rest
+        as a second command: refused with ValueError before anything is written."""
+        if "\n" in cmd or "\r" in cmd:
+            raise ValueError(f"serial command must be one line: {cmd!r}")
         try:
             self.ser.write((cmd + "\n").encode("ascii"))
             if flush:

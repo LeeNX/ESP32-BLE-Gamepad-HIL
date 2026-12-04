@@ -63,6 +63,15 @@ def check(name, ok, detail=""):
     return ok
 
 
+def stop(why=""):
+    """End the run here, failed: for a failure the later sections can't run safely after (pairing without the
+    host restriction, say)."""
+    if why:
+        print(f"      {why}", flush=True)
+    print(f"FAILED ({results.count(False)} failures of {len(results)})", flush=True)
+    sys.exit(1)
+
+
 def section(title):
     print(f"\n== {title}", flush=True)
 
@@ -575,6 +584,7 @@ if not hosts:
         False,
         "can't read it (bluetooth.adapter())",
     )
+    stop("can't limit the board to this host: not pairing")
 else:
     # A ban on this host (BAN, set by hand) would disconnect every pairing attempt: lift it, as identity.prepare does.
     bans = cmd("BAN?") or ""
@@ -584,12 +594,12 @@ else:
     allow = cmd("ALLOW " + ",".join(hosts))
     # ERR unknown = firmware built before ALLOW: nothing to apply. Any other failure leaves the board open to other
     # hosts (or closed to this one), so the lane fails rather than run without the isolation it asked for.
-    if allow != "ERR unknown":
-        check(
-            "serial: accept list set to this host",
-            bool(allow) and allow.startswith("OK allow="),
-            allow,
-        )
+    if allow != "ERR unknown" and not check(
+        "serial: accept list set to this host",
+        bool(allow) and allow.startswith("OK allow="),
+        allow,
+    ):
+        stop("accept list not applied: not pairing")
 print("     ", cmd("NAME?"), "|", cmd("PNP?"))
 ok, out = driver_ctl("status")
 print("     ", out.replace("\n", " | "))
@@ -698,8 +708,7 @@ if not check(
     f"{hid_dev() or 'no device'}, 15 s",
 ):
     # Unloading now would only bring back the race this wait is for.
-    print(f"FAILED ({results.count(False)} failures of {len(results)})")
-    sys.exit(1)
+    stop()
 print(
     f"      after pairing: bound to {bound_driver()} (a new device autoloads sinput via its modalias)"
 )
