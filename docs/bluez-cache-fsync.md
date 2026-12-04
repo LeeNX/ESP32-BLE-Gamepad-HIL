@@ -114,9 +114,10 @@ The verdict looks only at the devices that expired and had a cache file after th
 bluetoothd rewrites:
 
 - `REPRODUCED`: at least one of those files was rewritten with unchanged content.
-- `NOT REPRODUCED`: there were such files and none was rewritten with unchanged content (a fixed bluetoothd). One
-  rewritten with new content (BlueZ had something to drop) doesn't count, and other cache files written in the window
-  are counted separately; neither decides the verdict.
+- `NOT REPRODUCED`: there were such files and none was rewritten with unchanged content. That's what a fixed
+  bluetoothd gives, but it isn't proof of one: an unpatched daemon whose files all had something to drop (rewritten
+  with new content) gives it too. Other cache files written in the window are counted separately; they don't decide
+  the verdict. Compare a patched and an unpatched build on the same host to show the fix.
 - `INCONCLUSIVE`: no device expired (nothing advertising nearby, or another client keeps discovery running), or the
   devices that expired had no cache file (BlueZ stores one once it has a name). Run again, or scan longer.
 

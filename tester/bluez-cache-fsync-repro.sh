@@ -262,6 +262,6 @@ elif not candidates:
     print("INCONCLUSIVE: the devices that expired had no cache file (no name seen); run again, or scan longer.")
 else:
     print(f"NOT REPRODUCED: {len(candidates)} expired device(s) had a cache file and none was rewritten with unchanged "
-          "content (a fixed bluetoothd?).")
+          "content -- what a fixed bluetoothd gives, though not proof of one.")
 print(f"logs: {out}")
 PY
