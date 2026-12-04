@@ -128,24 +128,32 @@ bluetoothd rewrites:
   cache is rebuilt after a reboot.
 - **`rig.evdev_settle_scale = 2`** on the Pi 3B+ (#106): longer collect windows for late input. A fallback now.
 
-## Proposed fix (upstream)
+## Upstream fix
 
-Skip the rewrite when no group was removed. `device_store_cached_name()` already avoids writing an unchanged file
-the same way. An empty file is still unlinked as before. Against BlueZ 5.88:
+Sent to linux-bluetooth on 2026-12-04 as "[PATCH BlueZ] device: Don't rewrite unchanged cache on removal":
+[lore](https://lore.kernel.org/linux-bluetooth/20261204094926.24428-1-clinton.lee.taylor@gmail.com/),
+[patchwork 15054011](https://patchwork.kernel.org/project/bluetooth/patch/20261204094926.24428-1-clinton.lee.taylor@gmail.com/).
+Raspberry Pi OS was asked to carry it until a BlueZ release has it:
+[raspberrypi/trixie-feedback#125](https://github.com/raspberrypi/trixie-feedback/issues/125). Progress is tracked
+in issue [#108](https://github.com/LeeNX/ESP32-BLE-Gamepad-HIL/issues/108).
+
+The patch skips the rewrite when no group was removed (`device_store_cached_name()` already avoids writing an
+unchanged file the same way); an empty file is still unlinked as before. As sent, against bluez.git master
+(71f224fd6):
 
 <!-- markdownlint-disable MD010 -- BlueZ code is tab-indented; the patch keeps its tabs -->
 ```diff
 --- a/src/device.c
 +++ b/src/device.c
-@@ -5575,6 +5575,7 @@
+@@ -5590,6 +5590,7 @@ static void device_remove_stored(struct btd_device *device)
  	GError *gerr = NULL;
  	char *data;
  	gsize length = 0;
 +	gboolean changed = FALSE;
-
+ 
  	if (device->bredr_state.bonded)
  		device_remove_bonding(device, BDADDR_BREDR);
-@@ -5605,12 +5606,17 @@
+@@ -5620,20 +5621,24 @@ static void device_remove_stored(struct btd_device *device)
  		g_key_file_free(key_file);
  		return;
  	}
@@ -155,28 +163,41 @@ the same way. An empty file is still unlinked as before. Against BlueZ 5.88:
 +	changed |= g_key_file_remove_group(key_file, "ServiceRecords", NULL);
 +	changed |= g_key_file_remove_group(key_file, "Attributes", NULL);
 +	changed |= g_key_file_remove_group(key_file, "Endpoints", NULL);
-
+ 
  	data = g_key_file_to_data(key_file, &length, NULL);
 -	if (length > 0) {
-+	if (length > 0 && !changed) {
-+		/* Nothing to drop (e.g. a temporary device only seen while
-+		 * discovering, with just a cached name): don't rewrite and
-+		 * fsync the file on the main loop.
++	if (length == 0) {
++		unlink(filename);
++	} else if (changed) {
++		/* Only rewrite the file if a group was removed: a device that
++		 * was only seen while discovering has nothing to drop, and
++		 * g_file_set_contents() fsyncs on the main loop.
 +		 */
-+	} else if (length > 0) {
  		create_file(filename, 0600);
  		if (!g_file_set_contents(filename, data, length, &gerr)) {
  			error("Unable set contents for %s: (%s)", filename,
+ 								gerr->message);
+ 			g_error_free(gerr);
+ 		}
+-	} else {
+-		unlink(filename);
+ 	}
+ 
+ 	g_free(data);
 ```
 <!-- markdownlint-enable MD010 -->
+
+On that master with `cache/` writes slowed to 100 ms (`--slow-ms 100`), the reproducer gave: unpatched, 2 of 2
+expired devices with a cache file rewritten unchanged, 4 cache `fsync`s, worst D-Bus ping 692 ms; patched, 0 of 5
+rewritten, no cache `fsync`, worst ping 43 ms.
 
 Alternatives upstream might prefer: don't store the cache for temporary devices at all, or move cache writes off
 the main loop. Other main-loop writes to `cache/` remain (e.g. the cached name when a new device is found, GATT
 attributes after discovery); this patch only removes the one that writes nothing new.
 
-To send it: rebase onto current bluez.git master and check `device_remove_stored()` still rewrites unconditionally,
-add a Signed-off-by, and send with `git send-email` to `linux-bluetooth@vger.kernel.org`. It was found and tested with
-an AI coding assistant's help: say so in the mail.
+For a v2 or a similar patch: BlueZ userspace patches carry **no** `Signed-off-by` (its `HACKING` file), the
+subject is prefixed `[PATCH BlueZ]`, and they go with `git send-email` to `linux-bluetooth@vger.kernel.org`. The
+AI assistance is said in the notes below the `---`.
 
 ## Evidence
 

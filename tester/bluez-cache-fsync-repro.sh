@@ -48,7 +48,11 @@ need=(strace busctl bluetoothctl python3)
 for c in "${need[@]}"; do command -v "$c" >/dev/null || { echo "error: $c not found" >&2; exit 1; }; done
 pid=$(pidof bluetoothd || true)
 [[ -n "$pid" && "$pid" != *" "* ]] || { echo "error: expected one bluetoothd, got '${pid:-none}'" >&2; exit 1; }
-ver=$(bluetoothd --version 2>/dev/null || /usr/libexec/bluetooth/bluetoothd --version 2>/dev/null || echo "?")
+# The version of the bluetoothd that's running, not of whatever `bluetoothd` is on PATH: a patched build run by
+# hand, or a package upgraded since it started, differs. /proc/<pid>/exe runs that binary even if it's been
+# replaced on disk since (readlink then ends in " (deleted)").
+exe=$(readlink "/proc/$pid/exe" 2>/dev/null || echo "?")
+ver=$("/proc/$pid/exe" --version 2>/dev/null || echo "?")
 
 # Adapter: object path + address. --adapter takes hciN or a BD address.
 paths=$(busctl --list tree org.bluez | grep -E '^/org/bluez/hci[0-9]+$' || true)
@@ -125,7 +129,7 @@ devices() { # BD addresses of the adapter's device objects, one per line
 }
 
 {
-  echo "bluetoothd $ver, pid $pid; adapter ${apath##*/} $aaddr; TemporaryTimeout $tt s"
+  echo "bluetoothd $ver ($exe), pid $pid; adapter ${apath##*/} $aaddr; TemporaryTimeout $tt s"
   echo "kernel $(uname -r); cache $(findmnt -n -o FSTYPE,SOURCE --target "$cache" | tr -s ' ')"
   echo "scan ${scan}s, then watch ${wait}s; slow storage: $( ((slow_ms > 0)) && echo "dm-delay ${slow_ms} ms" || echo off)"
 } | tee "$out/env.txt"

@@ -18,6 +18,14 @@ What a bump means:
 
 ## [Unreleased]
 
+### Changed
+
+- **`docs/bluez-cache-fsync.md` documents the BlueZ patch as sent upstream** (lore/patchwork links,
+  raspberrypi/trixie-feedback#125, the diff against bluez.git master and its A/B numbers), and no longer says to
+  add a `Signed-off-by`, which BlueZ userspace patches don't carry.
+- **`tester/bluez-cache-fsync-repro.sh` reports the running bluetoothd's version** (`/proc/<pid>/exe`, with its
+  path), not the installed one, which differed for a hand-run patched build or after an upgrade.
+
 ## [0.12.0] — 2026-12-04
 
 ### Added
