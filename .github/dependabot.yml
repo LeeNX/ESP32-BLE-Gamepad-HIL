@@ -1,7 +1,8 @@
 # Dependabot: weekly update PRs for the GitHub Actions the workflows and the
 # composite action use (actions/checkout, dorny/test-reporter, ...).
-# All bumps arrive grouped in one PR. Its PR gets the lint workflow (actionlint
-# included), not the HIL rig run, which only runs on pushes to main and hil-*
+# Bumps are grouped per directory: one PR for the workflows, one for the
+# composite action (only when each has something to update). The PRs get the
+# lint workflow (actionlint included), not the HIL rig run, which only runs on pushes to main and hil-*
 # branches: a bump is exercised on the rig by the push to main when it merges.
 version: 2
 updates:
