@@ -11,6 +11,8 @@
 #   --check-min C    longest gap between checks for a yield request, in minutes (default 5). A check also runs
 #                    every few seconds of each cycle's idle wait, so the rig is usually free within a minute.
 #   --cycle-s S      seconds per cycle: the work (~30 s), then the link sits idle (default 60)
+#   --reconnect-every N   kept-bond reconnect every N cycles (default 5; 0 = never). Each one makes BlueZ rewrite
+#                    the bond's files on the host's disk, so on an SD-card host fewer is kinder to the card
 #   --root DIR       where sessions go (default $HIL_SOAK_ROOT, else /tmp/esp32-hil-soak: RAM on most hosts)
 #   --ram-cache      keep the harness cache (rig lock, rig-status.json, state.json, yield request) under
 #                    DIR/cache instead of ~/.cache, so nothing is written to the SD card. The lock then only
@@ -30,7 +32,7 @@ REPO=$(pwd)
 PY=${HIL_PY:-${HIL_VENV:-$HOME/.venvs/hil}/bin/python}
 
 board='' profile='' runs=1 run_min=15 check_min=5 cycle_s=60 root=${HIL_SOAK_ROOT:-/tmp/esp32-hil-soak}
-ram_cache=0 copy_to='' copy_key='' wait_args=(--no-wait)
+reconnect_every=${HIL_SOAK_RECONNECT_EVERY:-5} ram_cache=0 copy_to='' copy_key='' wait_args=(--no-wait)
 while [ $# -gt 0 ]; do
   case $1 in
     --board) board=$2; shift 2 ;;
@@ -39,18 +41,20 @@ while [ $# -gt 0 ]; do
     --run-min) run_min=$2; shift 2 ;;
     --check-min) check_min=$2; shift 2 ;;
     --cycle-s) cycle_s=$2; shift 2 ;;
+    --reconnect-every) reconnect_every=$2; shift 2 ;;
     --root) root=$2; shift 2 ;;
     --ram-cache) ram_cache=1; shift ;;
     --copy-to) copy_to=$2; shift 2 ;;
     --copy-key) copy_key=$2; shift 2 ;;
     --wait) wait_args=(--wait "$2"); shift 2 ;;
     --no-wait) wait_args=(--no-wait); shift ;;
-    -h|--help) sed -n '2,29p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) awk 'NR > 1 && !/^#/ { exit } NR > 1 { sub(/^# ?/, ""); print }' "$0"; exit 0 ;;
     --) shift; break ;;
     *) echo "idle-soak: unexpected argument: $1 (see --help)" >&2; exit 2 ;;
   esac
 done
 [ -n "$board" ] || { echo "idle-soak: --board is required" >&2; exit 2; }
+[[ $reconnect_every =~ ^[0-9]+$ ]] || { echo "idle-soak: --reconnect-every must be 0 or more" >&2; exit 2; }
 [ -x "$PY" ] || { echo "idle-soak: no python at $PY (set HIL_VENV or HIL_PY)" >&2; exit 2; }
 for n in "$runs" "$run_min" "$check_min" "$cycle_s"; do
   [[ $n =~ ^[0-9]+$ && $n -gt 0 ]] || { echo "idle-soak: counts and times must be positive integers" >&2; exit 2; }
@@ -106,7 +110,7 @@ echo "== session: $session"
 prof_args=()
 [ -n "$profile" ] && prof_args=(--profile "$profile")
 HIL_SOAK_DIR=$session HIL_SOAK_RUNS=$runs HIL_SOAK_RUN_S=$((run_min * 60)) HIL_SOAK_CHECK_S=$((check_min * 60)) \
-  HIL_SOAK_CYCLE_S=$cycle_s HIL_SOAK_COPY_TO=$copy_to HIL_SOAK_COPY_KEY=$copy_key \
+  HIL_SOAK_CYCLE_S=$cycle_s HIL_SOAK_RECONNECT_EVERY=$reconnect_every HIL_SOAK_COPY_TO=$copy_to HIL_SOAK_COPY_KEY=$copy_key \
   PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=host \
   "$PY" -m pytest -q -p no:cacheprovider -W ignore::DeprecationWarning host/soak/test_idle_soak.py \
   --board "$board" --no-flash "${prof_args[@]}" "$@"

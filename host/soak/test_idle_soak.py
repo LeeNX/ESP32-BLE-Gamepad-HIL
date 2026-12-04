@@ -10,13 +10,15 @@ tester/idle-soak.sh does, holding the rig lock, with the settings in the environ
                         between cycles and during each cycle's idle wait, so in practice it's every few seconds
     HIL_SOAK_CYCLE_S    one cycle's length: the work, then an idle wait on the open link (default 60)
     HIL_SOAK_SAMPLES    paced events per input kind per cycle (default 30)
-    HIL_SOAK_RECONNECT_EVERY  kept-bond reconnect every N cycles (default 1; 0 = never)
+    HIL_SOAK_RECONNECT_EVERY  kept-bond reconnect every N cycles (default 5; 0 = never). Every reconnect makes BlueZ
+                        rewrite the bond's files (<adapter>/<peer>/info, attributes) on the host's disk: on an SD-card
+                        host that's ~100 KiB of card writes each time
     HIL_SOAK_COPY_TO    rsync destination for the session directory after every run (best effort)
     HIL_SOAK_COPY_KEY   ssh key for that copy
 
 A cycle: one `STATS?` sample, paced button / axis / hat events timed to evdev, a battery level set and read back over
 GATT, an Output and Feature report round trip (on a profile that has them), then a strict reconnect with the kept
-bond (disconnect, connect, no pairing). The board is never reset or reflashed during a session: a restart (its uptime
+bond (disconnect, connect, no pairing) every few cycles. The board is never reset or reflashed during a session: a restart (its uptime
 going backwards) is a finding and stops the session.
 """
 
@@ -46,7 +48,7 @@ RUN_S = _env("HIL_SOAK_RUN_S", 900)
 CHECK_S = _env("HIL_SOAK_CHECK_S", 300)
 CYCLE_S = min(_env("HIL_SOAK_CYCLE_S", 60), CHECK_S)
 SAMPLES = _env("HIL_SOAK_SAMPLES", 30)
-RECONNECT_EVERY = _env("HIL_SOAK_RECONNECT_EVERY", 1)
+RECONNECT_EVERY = _env("HIL_SOAK_RECONNECT_EVERY", 5)
 # As tester/remote-host-check.sh: a link that never gets established (HCI 0x3e) is retried.
 CONNECT_RETRIES = 2
 
