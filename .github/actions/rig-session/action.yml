@@ -103,12 +103,35 @@ runs:
         # reset/cleaned out from under itself. Raw flock (not tester/rig-lock.sh): the git reset below may
         # rewrite that script. Waits ~45 min, then fails loudly with the holder.
         CACHE="${XDG_CACHE_HOME:-$HOME/.cache}/esp32-hil"; mkdir -p "$CACHE"
+        # An idle soak (tester/idle-soak.sh, host/hil/soak.py) gives the rig up when asked. Say we're waiting (no soak
+        # starts while "pending" exists) and, if one holds the rig, ask it to yield. Both files carry this session's
+        # id and are removed once the lock is ours, or on the way out; a file older than the 2700 s wait is stale to a
+        # soak anyway. Plain shell, not soak.py: the checkout may be another revision until the reset below.
+        mark() {
+          printf '{"run_id": "%s", "ts": "%s", "who": "CI"}\n' "$RIG_SESSION" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+            > "$CACHE/$1.tmp" && mv -f "$CACHE/$1.tmp" "$CACHE/$1"
+        }
+        unmark() {
+          for f in "$CACHE/pending" "$CACHE/yield-request"; do
+            grep -q "\"run_id\": \"$RIG_SESSION\"" "$f" 2>/dev/null && rm -f "$f"
+          done
+          return 0
+        }
+        trap unmark EXIT
+        trap 'unmark; exit 143' HUP INT TERM
+        mark pending
+        if grep -q '"state": "busy"' "$CACHE/rig-status.json" 2>/dev/null \
+          && grep -q '"preemptible": true' "$CACHE/rig-status.json" 2>/dev/null; then
+          mark yield-request
+          echo "::notice::HIL rig held by an idle soak; asked it to yield (expect it free within a minute or two)"
+        fi
         exec 9>"$CACHE/rig.lock"
         flock -w 2700 9 || {
           echo "::error::HIL rig is busy -- another run holds it:"
           cat "$CACHE/rig-status.json" 2>/dev/null || true
           exit 75
         }
+        unmark
         git fetch --quiet --prune origin || echo "::warning::tester: git fetch failed, trying the commit as is"
         git reset --quiet --hard "$RIG_SHA" \
           || { echo "::error::tester: rig commit $RIG_SHA not reachable from origin"; exit 1; }

@@ -266,13 +266,15 @@ a few minutes of a CI run asking for it.
   runner checks for it over its ssh link, or the server drops its clients
   and releases the lock). Until then, an idle soak driven from a remote host
   is **not** preemptible, and CI waits for it like any other holder.
-- [ ] **CI asks the rig to yield instead of only waiting.** In `hil.yml`, before
+- [x] **CI asks the rig to yield instead of only waiting.** In `hil.yml`, before
   the `flock`: if `rig-status.json` says the holder is a preemptible idle soak,
   write a yield request (`~/.cache/esp32-hil/yield-request`, with the run id)
   and log a notice like `Rig held by idle soak (esp32s3, 14h in); yield
   requested, expect free in ~4 min`. Then wait on the same `flock` as now. A
   CI or local holder is never asked to yield, so those runs queue exactly as
   they do today. Local `tester/test.sh` / `test-all.sh` runs do the same.
+  *Built:* `.github/actions/rig-session/action.yml` and `tester/rig-lock.sh`
+  (waiting runs only; `--no-wait` never asks).
 - [ ] **No grab-back race.** `flock` doesn't queue waiters fairly, so a soak
   that releases the lock could take it straight back. CI writes a "pending"
   marker before it waits. CI owns both the marker and the yield request: each
@@ -283,6 +285,8 @@ a few minutes of a CI run asking for it.
   wait timeout (`flock -w 2700`) is stale: the soak ignores and removes it, so
   a job killed too hard for its trap to run (runner lost, `SIGKILL`) can't
   stop idle soaks for good.
+  *Partly built:* the pending marker, removal of one's own markers, and stale
+  files. The cooldown before a soak resumes belongs to the scheduler (not built).
 - [x] **Idle-soak runner (`tester/idle-soak.sh --board <board>`).** Short cycles (1–5 min) so
   yielding is fast: input bursts across buttons / axes / hats, a
   disconnect / reconnect, battery and Output / Feature report traffic. After

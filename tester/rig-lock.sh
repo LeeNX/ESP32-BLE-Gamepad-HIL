@@ -53,7 +53,17 @@ rig_lock_acquire() {
   if [ "$wait" -eq 0 ]; then
     flock -n 9 || { _rl_busy; return 75; }
   else
-    flock -w "$wait" 9 || { _rl_busy; return 75; }
+    # A run that waits says so, and asks an idle soak holding the rig to give it up (host/hil/soak.py): no soak
+    # starts while the pending marker exists, and one that holds the rig stops within a minute of the yield request.
+    # --no-wait (how a soak takes the lock) never asks: a soak must not stop itself.
+    _rl_mark pending
+    _rl_ask_yield
+    if ! flock -w "$wait" 9; then
+      _rl_unmark
+      _rl_busy
+      return 75
+    fi
+    _rl_unmark
   fi
 
   export HIL_RIG_LOCK_HELD=$$ HIL_RUN_PID=$$
@@ -61,6 +71,29 @@ rig_lock_acquire() {
   _rl_health_start
   trap '_rl_on_exit "$?"' EXIT
   return 0
+}
+
+# The pending marker and yield request (host/hil/soak.py reads them): {"run_id", "ts", "who"}, written atomically.
+# run_id is this shell's pid, so _rl_unmark removes only our own, never another waiter's.
+_rl_mark() {  # <pending|yield-request>
+  printf '{"run_id": "rig-lock-%s", "ts": "%s", "who": "%s"}\n' "$$" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+    "${HIL_RUN_WHO:-${USER:-?}@$(hostname -s)}" >"$_RL_CACHE/$1.tmp" && mv -f "$_RL_CACHE/$1.tmp" "$_RL_CACHE/$1"
+}
+
+_rl_unmark() {
+  local f
+  for f in "$_RL_CACHE/pending" "$_RL_CACHE/yield-request"; do
+    grep -q "\"run_id\": \"rig-lock-$$\"" "$f" 2>/dev/null && rm -f "$f"
+  done
+  return 0
+}
+
+# Ask the holder to yield when rig-status.json says it's a preemptible idle soak; any other holder is waited for.
+_rl_ask_yield() {
+  local st="$_RL_CACHE/rig-status.json"
+  grep -q '"state": "busy"' "$st" 2>/dev/null && grep -q '"preemptible": true' "$st" 2>/dev/null || return 0
+  _rl_mark yield-request
+  echo "rig-lock: the rig is held by an idle soak; asked it to yield, expect it free within a minute or two" >&2
 }
 
 _rl_busy() {
