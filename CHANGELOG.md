@@ -18,6 +18,8 @@ What a bump means:
 
 ## [Unreleased]
 
+## [0.11.0] — 2026-12-04
+
 ### Added
 
 - **CI test targets: x64, bp32, arm64.** `hil.yml` runs three targets, each its own job, check, job summary and results
@@ -1189,7 +1191,8 @@ descriptor + latency suite, and the Tailscale-based CI. Plus:
   `HIL_RIG_ENABLED=true` is set — so a fork with no tester wired gets a clean
   skipped run, not a failure on the missing Tailscale secret.
 
-[Unreleased]: https://github.com/LeeNX/ESP32-BLE-Gamepad-HIL/compare/v0.10.0...HEAD
+[Unreleased]: https://github.com/LeeNX/ESP32-BLE-Gamepad-HIL/compare/v0.11.0...HEAD
+[0.11.0]: https://github.com/LeeNX/ESP32-BLE-Gamepad-HIL/releases/tag/v0.11.0
 [0.10.0]: https://github.com/LeeNX/ESP32-BLE-Gamepad-HIL/releases/tag/v0.10.0
 [0.9.0]: https://github.com/LeeNX/ESP32-BLE-Gamepad-HIL/releases/tag/v0.9.0
 [0.8.0]: https://github.com/LeeNX/ESP32-BLE-Gamepad-HIL/releases/tag/v0.8.0
