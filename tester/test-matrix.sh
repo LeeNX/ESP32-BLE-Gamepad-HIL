@@ -329,7 +329,11 @@ for obs in "${ROTATIONS[@]}"; do
         rc=$?
         # Report-only, after the lane's own checks (whose rc stays the lane's): SDL3 HIDAPI vs evdev on the same
         # board and link, under hid-generic and the sinput driver. Own log, and an INFO line below.
-        if ((SDL3)); then
+        # rc 3 = sinput_hil.py stopped in board setup (name not confirmed, or this host not the only one allowed):
+        # SDL3 would pair the same board by the same name without that, so it's skipped.
+        if ((SDL3)) && ((rc == 3)); then
+          echo "SKIP sinput lane stopped in board setup (rc 3): SDL3 compare not run" > "$OUT/$tag-sdl3-$bz.log"
+        elif ((SDL3)); then
           PYTHONPATH=host timeout 600 "$PY" tester/sdl3_compare.py "$(port "$bz")" "HILpad $bz" \
             --json "$OUT/sdl3-compare-$obs-$bz.json" > "$OUT/$tag-sdl3-$bz.log" 2>&1
         fi

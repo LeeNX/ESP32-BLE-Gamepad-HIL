@@ -63,13 +63,18 @@ def check(name, ok, detail=""):
     return ok
 
 
-def stop(why=""):
+# Exit status when the run stops in board setup, before pairing (tester/test-matrix.sh then skips the SDL3 compare,
+# which would pair the same board by the same name).
+SETUP_FAILED_RC = 3
+
+
+def stop(why="", rc=1):
     """End the run here, failed: for a failure the later sections can't run safely after (pairing without the
     host restriction, say)."""
     if why:
         print(f"      {why}", flush=True)
     print(f"FAILED ({results.count(False)} failures of {len(results)})", flush=True)
-    sys.exit(1)
+    sys.exit(rc)
 
 
 def section(title):
@@ -589,10 +594,15 @@ if adv.startswith("NAME ") and adv[5:] != args.name and " stored=1" in (cmd("IDE
         while cmd("PING") != "PONG" and time.monotonic() < end:
             pass
     adv = cmd("NAME?") or ""
-if adv.startswith("NAME ") and not check(
-    f"serial: board advertises {args.name!r}", adv[5:] == args.name, adv
+# Confirmed, not assumed: no reply (still restarting, say) fails too. Only firmware without NAME? (ERR unknown) is
+# taken on trust, as before.
+if adv != "ERR unknown" and not check(
+    f"serial: board advertises {args.name!r}", adv == "NAME " + args.name, adv or "no reply"
 ):
-    stop("discovery would look for a name the board doesn't advertise: not pairing")
+    stop(
+        "discovery would look for a name the board doesn't advertise: not pairing",
+        SETUP_FAILED_RC,
+    )
 # No adapter address to list: leave the board's list as it is rather than open it to every host with `ALLOW -`.
 hosts = host_addresses()
 if not hosts:
@@ -603,10 +613,16 @@ if not hosts:
         False,
         "can't read it (bluetooth.adapter())",
     )
-    stop("can't limit the board to this host: not pairing")
+    stop("can't limit the board to this host: not pairing", SETUP_FAILED_RC)
 else:
     # A ban on this host (BAN, set by hand) would disconnect every pairing attempt: lift it, as identity.prepare does.
     bans = cmd("BAN?") or ""
+    # No reply or a garbled one isn't "no bans": a ban left on this host would drop every pairing attempt.
+    # ERR unknown = firmware without BAN?, nothing to lift.
+    if bans != "ERR unknown" and not check(
+        "serial: ban list read", bans.startswith("BAN "), bans or "no reply"
+    ):
+        stop("can't tell whether this host is banned: not pairing", SETUP_FAILED_RC)
     for h in hosts:
         if bans.startswith("BAN ") and h in bans[4:].split(","):
             r = cmd("UNBAN " + h) or ""
@@ -617,7 +633,7 @@ else:
                 r.startswith("OK ban=") and h not in r.split("=", 1)[1].split(","),
                 r,
             ):
-                stop("this host is still banned on the board: not pairing")
+                stop("this host is still banned on the board: not pairing", SETUP_FAILED_RC)
     allow = cmd("ALLOW " + ",".join(hosts))
     # ERR unknown = firmware built before ALLOW: nothing to apply. Any other failure leaves the board open to other
     # hosts (or closed to this one), so the lane fails rather than run without the isolation it asked for.
@@ -626,7 +642,7 @@ else:
         bool(allow) and allow.startswith("OK allow="),
         allow,
     ):
-        stop("accept list not applied: not pairing")
+        stop("accept list not applied: not pairing", SETUP_FAILED_RC)
 print("     ", cmd("NAME?"), "|", cmd("PNP?"))
 ok, out = driver_ctl("status")
 print("     ", out.replace("\n", " | "))
