@@ -18,6 +18,8 @@ What a bump means:
 
 ## [Unreleased]
 
+## [0.12.0] — 2026-12-04
+
 ### Added
 
 - **A board's name and the hosts it accepts, stored on the board.** Two boards of one kind advertised the same
@@ -1225,7 +1227,8 @@ descriptor + latency suite, and the Tailscale-based CI. Plus:
   `HIL_RIG_ENABLED=true` is set — so a fork with no tester wired gets a clean
   skipped run, not a failure on the missing Tailscale secret.
 
-[Unreleased]: https://github.com/LeeNX/ESP32-BLE-Gamepad-HIL/compare/v0.11.0...HEAD
+[Unreleased]: https://github.com/LeeNX/ESP32-BLE-Gamepad-HIL/compare/v0.12.0...HEAD
+[0.12.0]: https://github.com/LeeNX/ESP32-BLE-Gamepad-HIL/releases/tag/v0.12.0
 [0.11.0]: https://github.com/LeeNX/ESP32-BLE-Gamepad-HIL/releases/tag/v0.11.0
 [0.10.0]: https://github.com/LeeNX/ESP32-BLE-Gamepad-HIL/releases/tag/v0.10.0
 [0.9.0]: https://github.com/LeeNX/ESP32-BLE-Gamepad-HIL/releases/tag/v0.9.0
