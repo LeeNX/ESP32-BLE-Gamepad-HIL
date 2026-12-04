@@ -36,6 +36,7 @@ def test_allow_rejects_bad_input(dut, ident):
     before = dut.ident()["allow"]
     assert dut.command("ALLOW not-an-address") == "ERR args"
     assert dut.command("ALLOW AA:BB:CC:DD:EE") == "ERR args"
+    assert dut.command("ALLOW AA:BB:CC:DD:EE:01,") == "ERR args"  # an empty last address
     five = ",".join(f"AA:BB:CC:DD:EE:0{i}" for i in range(5))
     assert dut.command(f"ALLOW {five}") == "ERR range"
     assert dut.ident()["allow"] == before

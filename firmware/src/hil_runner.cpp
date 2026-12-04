@@ -95,11 +95,7 @@ static bool validAddr(const String &a)
     return true;
 }
 
-// Loads allowList into NimBLE once BLE is up (begin()'s server task brings it up and starts advertising some time
-// after setup()). The accept list can't change while advertising, so advertising stops for it and restarts -- unless
-// a host is connected, in which case the library restarts it with the new filter after the disconnect. Each address
-// goes in as public and as random: most hosts connect with their public address, some controllers only have a random
-// static one.
+// Is addr one of the comma-separated addresses in list?
 static bool inList(const String &list, const String &addr)
 {
     if (!list.length() || !addr.length()) return false;
@@ -132,6 +128,11 @@ static void banCheck()
     }
 }
 
+// Loads allowList into NimBLE once BLE is up (begin()'s server task brings it up and starts advertising some time
+// after setup()). The accept list can't change while advertising, so advertising stops for it and restarts -- unless
+// a host is connected, in which case the library restarts it with the new filter after the disconnect. Each address
+// goes in as public and as random: most hosts connect with their public address, some controllers only have a random
+// static one.
 static void allowApply()
 {
     if (!allowPending || !NimBLEDevice::isInitialized()) return;
@@ -665,6 +666,7 @@ static void handle(const String &cmd)
         if (n != 2) { reply("ERR args"); return; }
         String v = t[1] == "-" ? String("") : t[1];
         v.toUpperCase();
+        if (v.endsWith(",")) { reply("ERR args"); return; }  // an empty last address
         int count = 0;
         for (int from = 0; from < (int)v.length();)
         {
