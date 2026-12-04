@@ -1,0 +1,128 @@
+#!/usr/bin/env bash
+# idle-soak.sh -- long-run test of one board on an idle rig (docs/TODO.md "Idle soak", host/hil/soak.py).
+#
+#   tester/idle-soak.sh --board BOARD [options] [-- extra pytest args]
+#
+#   --board B        board from hil_config(.local).toml; it must already run the firmware to soak (nothing is
+#                    flashed: a soak watches one image for as long as it runs)
+#   --profile P      the profile it runs (default: the board's from the config)
+#   --runs N         runs in this session (default 1)
+#   --run-min M      minutes per run (default 15); after each run: summary.md, and the copy with --copy-to
+#   --check-min C    longest gap between checks for a yield request, in minutes (default 5). A check also runs
+#                    every few seconds of each cycle's idle wait, so the rig is usually free within a minute.
+#   --cycle-s S      seconds per cycle: the work (~30 s), then the link sits idle (default 60)
+#   --root DIR       where sessions go (default $HIL_SOAK_ROOT, else /tmp/esp32-hil-soak: RAM on most hosts)
+#   --ram-cache      keep the harness cache (rig lock, rig-status.json, state.json, yield request) under
+#                    DIR/cache instead of ~/.cache, so nothing is written to the SD card. The lock then only
+#                    serialises runs that use the same cache: for a host whose boards nothing else drives (the
+#                    Pi 4 with its own board), never for a shared rig.
+#   --copy-to DEST   rsync each session directory to DEST (user@host:dir/) after every run; best effort
+#   --copy-key KEY   ssh key for that copy
+#   --wait SECS | --no-wait   how long to wait for the rig lock (default: don't wait; an idle soak only starts on an
+#                    idle rig)
+#
+# Exits 75 if the rig is busy or someone is waiting for it, otherwise with pytest's code: 0 when the session ran to
+# the end or gave the rig up on request, 1 if the board restarted or a cycle failed outright.
+# Ask a running soak to stop: python3 host/hil/soak.py yield   (it removes the request once it has stopped)
+set -uo pipefail
+cd "$(dirname "$0")/.." || exit 2
+REPO=$(pwd)
+PY=${HIL_PY:-${HIL_VENV:-$HOME/.venvs/hil}/bin/python}
+
+board='' profile='' runs=1 run_min=15 check_min=5 cycle_s=60 root=${HIL_SOAK_ROOT:-/tmp/esp32-hil-soak}
+ram_cache=0 copy_to='' copy_key='' wait_args=(--no-wait)
+while [ $# -gt 0 ]; do
+  case $1 in
+    --board) board=$2; shift 2 ;;
+    --profile) profile=$2; shift 2 ;;
+    --runs) runs=$2; shift 2 ;;
+    --run-min) run_min=$2; shift 2 ;;
+    --check-min) check_min=$2; shift 2 ;;
+    --cycle-s) cycle_s=$2; shift 2 ;;
+    --root) root=$2; shift 2 ;;
+    --ram-cache) ram_cache=1; shift ;;
+    --copy-to) copy_to=$2; shift 2 ;;
+    --copy-key) copy_key=$2; shift 2 ;;
+    --wait) wait_args=(--wait "$2"); shift 2 ;;
+    --no-wait) wait_args=(--no-wait); shift ;;
+    -h|--help) sed -n '2,29p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    --) shift; break ;;
+    *) echo "idle-soak: unexpected argument: $1 (see --help)" >&2; exit 2 ;;
+  esac
+done
+[ -n "$board" ] || { echo "idle-soak: --board is required" >&2; exit 2; }
+[ -x "$PY" ] || { echo "idle-soak: no python at $PY (set HIL_VENV or HIL_PY)" >&2; exit 2; }
+for n in "$runs" "$run_min" "$check_min" "$cycle_s"; do
+  [[ $n =~ ^[0-9]+$ && $n -gt 0 ]] || { echo "idle-soak: counts and times must be positive integers" >&2; exit 2; }
+done
+mkdir -p "$root" || exit 2
+root=$(cd "$root" && pwd)
+
+# Before rig-lock.sh is sourced: it picks the lock's directory from XDG_CACHE_HOME when it loads.
+if [ "$ram_cache" = 1 ]; then
+  real_cache=${XDG_CACHE_HOME:-$HOME/.cache}/esp32-hil
+  export XDG_CACHE_HOME=$root/cache
+  mkdir -p "$XDG_CACHE_HOME/esp32-hil"
+  # The pairing record (which address is which board): carried in once, never written back.
+  [ -f "$XDG_CACHE_HOME/esp32-hil/state.json" ] || cp "$real_cache/state.json" "$XDG_CACHE_HOME/esp32-hil/" 2>/dev/null
+fi
+fstype() { stat -f -c %T "$1" 2>/dev/null || echo '?'; }
+for d in "$root" "$REPO"; do
+  case $(fstype "$d") in
+    tmpfs|ramfs) ;;
+    *) echo "idle-soak: NOTE: $d is on $(fstype "$d"), not RAM: the soak writes there (results/, session files)" >&2 ;;
+  esac
+done
+
+# Someone is waiting for the rig (CI's pending marker, or a yield request nobody has acted on): don't start.
+if python3 host/hil/soak.py pending >/dev/null; then
+  echo "idle-soak: someone is waiting for the rig ($(python3 host/hil/soak.py pending)); not starting" >&2
+  exit 75
+fi
+
+export HIL_RUN_WHAT="idle soak: $board, ${runs}x${run_min} min" HIL_RUN_MODE=idle-soak HIL_RUN_PREEMPTIBLE=1
+export HIL_RUN_BOARD=$board HIL_RUN_YIELD_ETA_S=$((cycle_s + 60))
+# shellcheck source=tester/rig-lock.sh
+source "$REPO/tester/rig-lock.sh"
+rig_lock_acquire "${wait_args[@]}" || exit $?
+# The lock was free, but a waiter may have arrived while we took it.
+if python3 host/hil/soak.py pending >/dev/null; then
+  echo "idle-soak: someone started waiting for the rig as the soak took it; giving it up" >&2
+  exit 75
+fi
+
+session="$root/sessions/$(hostname -s)-$board-$(date -u +%Y%m%dT%H%M%SZ)"
+mkdir -p "$session" || exit 2
+disks_before=$(python3 host/hil/soak.py blockwrites)
+python3 - "$session/session.json" "$disks_before" "$(git rev-parse --short HEAD 2>/dev/null)" <<'PY'
+import datetime as dt, json, sys
+path, before, commit = sys.argv[1], json.loads(sys.argv[2]), sys.argv[3]
+start = dt.datetime.now(dt.timezone.utc).replace(microsecond=0).isoformat()
+json.dump({"started": start, "commit": commit, "disk_sectors_before": before}, open(path, "w"), indent=2)
+PY
+
+echo "== idle soak: $board, $runs run(s) of $run_min min, yield check at least every $check_min min"
+echo "== session: $session"
+prof_args=()
+[ -n "$profile" ] && prof_args=(--profile "$profile")
+HIL_SOAK_DIR=$session HIL_SOAK_RUNS=$runs HIL_SOAK_RUN_S=$((run_min * 60)) HIL_SOAK_CHECK_S=$((check_min * 60)) \
+  HIL_SOAK_CYCLE_S=$cycle_s HIL_SOAK_COPY_TO=$copy_to HIL_SOAK_COPY_KEY=$copy_key \
+  PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=host \
+  "$PY" -m pytest -q -p no:cacheprovider -W ignore::DeprecationWarning host/soak/test_idle_soak.py \
+  --board "$board" --no-flash "${prof_args[@]}" "$@"
+rc=$?
+
+# Whole-session card writes, from the host's counters (every writer, not only the soak), next to the per-cycle ones.
+python3 - "$session/session.json" "$(python3 host/hil/soak.py blockwrites)" <<'PY'
+import json, sys
+path, after = sys.argv[1], json.loads(sys.argv[2])
+meta = json.load(open(path))
+before = meta.get("disk_sectors_before", {})
+meta["disk_sectors_after"] = after
+meta["disk_written_kb"] = {d: (after.get(d, 0) - n) // 2 for d, n in before.items()}
+json.dump(meta, open(path, "w"), indent=2)
+PY
+python3 host/hil/soak.py answered  # the yield request it answered; a waiter's pending marker is the waiter's to remove
+[ -f "$session/summary.md" ] && cat "$session/summary.md"
+echo "== disk writes over the session (KiB, whole host): $(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["disk_written_kb"])' "$session/session.json")"
+exit $rc
