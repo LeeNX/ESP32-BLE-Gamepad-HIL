@@ -574,6 +574,25 @@ ident = cmd("ID?")
 check("serial: sinput profile", ident is not None and "profile=sinput" in ident, ident)
 # Only this host may connect while the lane runs (hil/identity.py; another host in range can't take the board).
 # Firmware without ALLOW answers ERR unknown.
+# A name stored by an earlier lane on this board ([board.<b>] ble_name, hil/identity.py) would be advertised instead
+# of args.name, so discovery could never find it: clear it, as identity.prepare() does when no name is wanted.
+adv = cmd("NAME?") or ""
+if adv.startswith("NAME ") and adv[5:] != args.name and " stored=1" in (cmd("IDENT?") or ""):
+    print(
+        f"      clearing the stored name {adv[5:]!r} (back to the built-in one; the board restarts)",
+        flush=True,
+    )
+    r = cmd("NAME -", timeout=4.0)
+    if r and r.endswith("restarting"):
+        time.sleep(1.5)
+        end = time.monotonic() + 15
+        while cmd("PING") != "PONG" and time.monotonic() < end:
+            pass
+    adv = cmd("NAME?") or ""
+if adv.startswith("NAME ") and not check(
+    f"serial: board advertises {args.name!r}", adv[5:] == args.name, adv
+):
+    stop("discovery would look for a name the board doesn't advertise: not pairing")
 # No adapter address to list: leave the board's list as it is rather than open it to every host with `ALLOW -`.
 hosts = host_addresses()
 if not hosts:
@@ -590,7 +609,15 @@ else:
     bans = cmd("BAN?") or ""
     for h in hosts:
         if bans.startswith("BAN ") and h in bans[4:].split(","):
-            print(f"      this host ({h}) was banned on the board: {cmd('UNBAN ' + h)}", flush=True)
+            r = cmd("UNBAN " + h) or ""
+            print(f"      this host ({h}) was banned on the board: {r}", flush=True)
+            # Still banned, the board would drop every connection from this host: stop rather than pair.
+            if not check(
+                f"serial: ban on this host ({h}) lifted",
+                r.startswith("OK ban=") and h not in r.split("=", 1)[1].split(","),
+                r,
+            ):
+                stop("this host is still banned on the board: not pairing")
     allow = cmd("ALLOW " + ",".join(hosts))
     # ERR unknown = firmware built before ALLOW: nothing to apply. Any other failure leaves the board open to other
     # hosts (or closed to this one), so the lane fails rather than run without the isolation it asked for.

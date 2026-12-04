@@ -36,7 +36,9 @@ What a bump means:
   host the board accepts (`rig.ble_allow`, default `true`). `tester/bp32_hil.py` clears the list (its host is an
   observer board), as do `desktop/conftest.py` and `desktop/pair-assist.py` (a desktop's address isn't readable
   portably), and `tester/remote-host-check.sh` clears a stored name before reading it. Firmware without these
-  commands is left as it is; `sinput_hil.py` stops before pairing when it can't limit the board to this host. A
+  commands is left as it is; `sinput_hil.py` clears a stored name that hides the one it was given, and stops
+  before pairing when it can't limit the board to this host (or lift a ban on it). Names are trimmed, as the
+  firmware trims them. A
   serial command containing a CR or LF (a configured name, say) is refused rather than sent as two. New
   `host/tests/test_identity.py`. On the Pi 4: a board allowed only another address
   refused the bonded Pi (`le-connection-abort-by-local`); allowed again, it connected in 0.3 s.

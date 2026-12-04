@@ -117,8 +117,13 @@ def rigcfg(pytestconfig):
     prefix = "HILdev" if b.get("profile") == "local" else cfg["rig"]["device_name"]
     # [board.<b>] ble_name: the name this host gives the board (hil/identity.py sets it on the board at setup), so
     # two boards of one kind in range of each other don't share one.
+    # Trimmed: the firmware trims the NAME argument, so " pad " would be stored and advertised as "pad".
+    if b.get("ble_name"):
+        b["ble_name"] = b["ble_name"].strip()
     b["device_name"] = (
-        pytestconfig.getoption("device_name") or b.get("ble_name") or f"{prefix} {board}"
+        (pytestconfig.getoption("device_name") or "").strip()
+        or b.get("ble_name")
+        or f"{prefix} {board}"
     )
     for key in ("port", "flash_port"):
         if "CHANGE-ME" in b[key]:
