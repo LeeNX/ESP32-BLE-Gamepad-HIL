@@ -377,6 +377,7 @@ def test_idle_soak(connected_dut, gamepad, bt_mac, rigcfg):
                 row[f"{kind}_p50"] = r["e2e"].get("p50")
                 row[f"{kind}_p99"] = r["e2e"].get("p99")
                 row[f"{kind}_drop"] = r["dropped"]
+                row["events"] = (row.get("events") or 0) + r["n"]
             dut.reset()
             b = _battery(dut, mac, cycle)
             row["battery_ok"] = "" if b is None else int(b)

@@ -115,11 +115,12 @@ fi
 session="$root/sessions/$(hostname -s)-$board-$(date -u +%Y%m%dT%H%M%SZ)"
 mkdir -p "$session" || { python3 host/hil/soak.py answered; exit 2; }
 disks_before=$(python3 host/hil/soak.py blockwrites)
-python3 - "$session/session.json" "$disks_before" "$(git rev-parse --short HEAD 2>/dev/null)" <<'PY'
+python3 - "$session/session.json" "$disks_before" "$(git rev-parse --short HEAD 2>/dev/null)" "$board" <<'PY'
 import datetime as dt, json, sys
-path, before, commit = sys.argv[1], json.loads(sys.argv[2]), sys.argv[3]
+path, before, commit, board = sys.argv[1], json.loads(sys.argv[2]), sys.argv[3], sys.argv[4]
 start = dt.datetime.now(dt.timezone.utc).replace(microsecond=0).isoformat()
-json.dump({"started": start, "commit": commit, "disk_sectors_before": before}, open(path, "w"), indent=2)
+# board from the start: a session that fails before its first cycle still reports under it.
+json.dump({"started": start, "commit": commit, "board": board, "disk_sectors_before": before}, open(path, "w"), indent=2)
 PY
 
 echo "== idle soak: $board, $runs run(s) of $run_min min, yield check at least every $check_min min"
@@ -164,5 +165,13 @@ if [ -n "$copy_to" ]; then
   timeout 90 rsync -a --timeout=30 -e "$ssh_cmd" "$session" "$copy_to" || echo "idle-soak: final copy to $copy_to failed" >&2
 fi
 [ -f "$session/summary.md" ] && cat "$session/summary.md"
+# Every session under this root, one row each and a line per board (soak.py report).
+# Written aside and moved into place: a failed run leaves the last good report.
+if python3 host/hil/soak.py report "$root" >"$root/report.md.tmp"; then
+  mv -f "$root/report.md.tmp" "$root/report.md" && echo "== all sessions: $root/report.md"
+else
+  rm -f "$root/report.md.tmp"
+  echo "idle-soak: soak.py report failed; $root/report.md not updated" >&2
+fi
 echo "== disk writes over the session (KiB, whole host): $(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["disk_written_kb"])' "$session/session.json")"
 exit $rc
