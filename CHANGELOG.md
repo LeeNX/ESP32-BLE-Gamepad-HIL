@@ -29,12 +29,14 @@ What a bump means:
 - **Idle soak: long runs of one board, for what minutes-long CI runs can't show** (docs/TODO.md "Idle soak").
   `tester/idle-soak.sh --board B` takes the rig lock, marked as a preemptible idle soak in `rig-status.sh`, and runs
   `host/soak/test_idle_soak.py` (outside `host/tests`, so the suite never collects it): runs of 15 min (`--run-min`)
-  made of ~60 s cycles. Each cycle samples `STATS?`, times paced button / axis / hat events to evdev, sets the
-  battery level and reads it back over GATT, round-trips the Output and Feature reports where the profile has them,
-  and every 5th cycle (`--reconnect-every`) reconnects with the kept bond; then the link idles. One CSV row per cycle,
-  and `summary.md` after every run: heap and `bluetoothd` memory trends, latency, reconnects, the board's connection
-  count against the reconnects the soak asked for, disconnect reasons, and how much the host wrote to its disks. The
-  board is never reflashed or reset; if it restarts, the session stops and fails. A soak gives the rig up when asked:
+  made of ~60 s cycles. Each cycle samples `STATS?`, times paced button / axis / hat events to evdev, sets the battery
+  level and reads it back over GATT, round-trips the Output and Feature reports where the profile has them, and every
+  5th cycle (`--reconnect-every`) reconnects with the kept bond; then the link idles. One CSV row per cycle, and
+  `summary.md` after every run: heap and `bluetoothd` memory trends, latency, reconnects, the board's connection count
+  against the reconnects the soak asked for (and, per reconnect, any that took more than one connection: a link that
+  dropped on the way, with the board's `disc=` reason), disconnect reasons, heap changes as steps rather than a
+  per-hour slope when there are only a few, and how much the host wrote to its disks. The board is never reflashed or
+  reset; if it restarts, the session stops and fails. A soak gives the rig up when asked:
   `python3 host/hil/soak.py yield` (what CI will do) is noticed within seconds. `--ram-cache` keeps the harness cache
   off an SD card. Nothing schedules soaks or asks them to yield yet.
 

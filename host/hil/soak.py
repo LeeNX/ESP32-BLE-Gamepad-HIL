@@ -75,6 +75,7 @@ FIELDS = (
     "reports_ok",  # Output/Feature report round trip (blank: the profile has none)
     "reconnect_s",  # kept-bond reconnect time (blank: not attempted this cycle)
     "reconnect_err",  # why it failed ("" = OK)
+    "reconnect_links",  # connections the board counted for that reconnect: 1, more if a link dropped on the way
     "link_drops",  # unplanned link losses seen this cycle (the evdev node vanished)
     "bluetoothd_rss_kb",
     "disk_write_kb",  # written to the host's persistent block devices during this cycle (all writers, not just us)
@@ -227,6 +228,19 @@ def slope_per_hour(rows, key):
     return sum((t - mt) * (v - mv) for t, v in pts) / den * 3600
 
 
+def steps(rows, key):
+    """[(cycle, change)] for every sample where `key` differs from the one before."""
+    out, prev = [], None
+    for r in rows:
+        v = _num(r.get(key))
+        if v is None:
+            continue
+        if prev is not None and v != prev:
+            out.append((r.get("cycle"), v - prev))
+        prev = v
+    return out
+
+
 def restarts(rows):
     """Rows where the board's uptime went backwards: it restarted mid-session (reset= says why)."""
     out, prev = [], None
@@ -298,8 +312,19 @@ def summary(session_dir):
         vals = [v for v in vals if v is not None]
         if not vals:
             continue
-        s = slope_per_hour(rows, key)
-        trend = "n/a" if s is None else f"{s:+.0f}/h" if abs(s) >= 1 else f"{s:+.2f}/h"
+        # The heap figures move in a few steps (a one-off allocation) or not at all: a per-hour slope over a single
+        # step reads like a leak. A few changes are listed as steps; anything busier gets the slope.
+        st = steps(rows, key) if key.startswith("heap") else None
+        if st is not None and len(st) <= 3:
+            trend = (
+                "flat"
+                if not st
+                else ", ".join(f"{d:+g} at cycle {c}" for c, d in st)
+                + ("; flat since" if st[-1][0] != rows[-1].get("cycle") else "")
+            )
+        else:
+            s = slope_per_hour(rows, key)
+            trend = "n/a" if s is None else f"{s:+.0f}/h" if abs(s) >= 1 else f"{s:+.2f}/h"
         lines.append(f"| {label} | {vals[0]:g} | {vals[-1]:g} | {min(vals):g} | {trend} |")
     if span < 3600:
         lines += [
@@ -326,7 +351,15 @@ def summary(session_dir):
         times = sorted(_num(r["reconnect_s"]) for r in ok if _num(r.get("reconnect_s")) is not None)
         tstr = f", median {times[len(times) // 2]:.1f} s, worst {times[-1]:.1f} s" if times else ""
         lines.append(f"- **Kept-bond reconnects:** {len(ok)}/{len(rec)} OK{tstr}")
+        # disc= is sampled at the start of a cycle, so the reason for a drop during this reconnect is in the next row.
+        next_disc = {rows[i]["cycle"]: rows[i + 1].get("disc") for i in range(len(rows) - 1)}
         for r in rec:
+            n = _num(r.get("reconnect_links"))
+            if n is not None and n > 1:
+                lines.append(
+                    f"  - cycle {r['cycle']}: took {int(n)} connections (a link dropped on the way; "
+                    f"the board's reason: {next_disc.get(r['cycle']) or '?'})"
+                )
             if r.get("reconnect_err"):  # failures and retried successes alike
                 lines.append(f"  - cycle {r['cycle']}: {r['reconnect_err']}")
     # The board's own count: every reconnect the soak asked for adds one, and so does a link that dropped and came

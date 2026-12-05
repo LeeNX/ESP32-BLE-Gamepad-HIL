@@ -36,6 +36,7 @@ import pytest
 from hil import bluetooth as bt
 from hil import hidraw, latency, soak
 from hil.evdev_utils import find_gamepad
+from hil.mcustats import parse_stats
 
 
 def _env(name, default):
@@ -65,6 +66,14 @@ def _pair_lock():
     with open(path, "w") as lf:
         fcntl.flock(lf, fcntl.LOCK_EX)
         yield
+
+
+def _links(dut):
+    """The board's connection count (STATS? links=), or None if the sample failed."""
+    try:
+        return parse_stats(dut.command("STATS?", timeout=2.0, retries=0)).get("links")
+    except Exception:  # noqa: BLE001 -- a missed sample leaves the column blank, nothing more
+        return None
 
 
 def _evdev_alive(dev):
@@ -343,6 +352,11 @@ def test_idle_soak(connected_dut, gamepad, bt_mac, rigcfg):
                 if RECONNECT_EVERY and cycle % RECONNECT_EVERY == 0:
                     took, err = _reconnect(mac, name, cap)
                     row["reconnect_s"], row["reconnect_err"] = took, err
+                    # How many connections the board counted for it: 1, or more when a link came up and dropped on
+                    # the way (seen: a supervision timeout mid-reconnect that BlueZ papered over with a second one).
+                    after = _links(dut)
+                    if after is not None and stats.get("links") is not None:
+                        row["reconnect_links"] = after - stats["links"]
                     if err and not err.startswith("OK"):
                         print(f"[soak] cycle {cycle}: reconnect FAILED: {err}")
                         if not bt.is_connected(mac):
