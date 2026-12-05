@@ -290,7 +290,7 @@ a few minutes of a CI run asking for it.
   "free heap falling N B/h" and "heap_min still falling after 6 h". Keep a
   per-board history so a library bump that starts leaking shows up as a
   step change between sessions, like the bench trend history above.
-- [ ] **Scheduling and rotation.** A systemd timer on the rig (every ~10 min)
+- [~] **Scheduling and rotation.** A systemd timer on the rig (every ~10 min)
   starts or resumes a soak when the rig is idle, nothing is pending and the
   cooldown has passed. Rotate one board per day (by day of year, mod the
   enabled boards) so each board gets long runs in turn. Open: pin a board for
