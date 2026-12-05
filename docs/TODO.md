@@ -298,7 +298,9 @@ a few minutes of a CI run asking for it.
   *Built (unreleased), first run on the Pi 4's own board:* `tester/idle-soak.sh`,
   `host/soak/test_idle_soak.py`, `host/hil/soak.py`. Runs of 15 min made of
   ~60 s cycles; one row per cycle in `<session>/soak.csv` (under
-  `/tmp/esp32-hil-soak`, with `--ram-cache` nothing goes on an SD card),
+  `/tmp/esp32-hil-soak`; `--ram-cache` also moves the harness cache there.
+  That cuts SD-card writes, but doesn't end them: the MCU logs in the
+  checkout's `results/` and BlueZ's bond files are still on disk),
   `summary.md` per run. The kept-bond reconnect runs every 5th cycle
   (`--reconnect-every`): each one makes BlueZ rewrite the bond's files on the
   host's disk, unchanged. Still to do: on a yield, the matrix-style BlueZ
@@ -313,7 +315,8 @@ a few minutes of a CI run asking for it.
   mid-session is itself a finding: stop and keep the evidence (serial log,
   `STATS?` history, kernel log).
   *Built:* nothing is flashed; the board's uptime going backwards stops the
-  session as a failure, with `reset=` in the CSV. The serial and kernel logs
+  session as a failure, with `reset=` in the CSV (or, for a restart found
+  by the check after the last cycle, in `session.json`'s `final_check`). The serial and kernel logs
   aren't kept yet.
 - [ ] **Scheduling and rotation.** A systemd timer on the rig (every ~10 min)
   starts or resumes a soak when the rig is idle, nothing is pending and the

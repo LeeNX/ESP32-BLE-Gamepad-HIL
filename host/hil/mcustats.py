@@ -193,8 +193,14 @@ class McuLog:
             new = not self.path.exists()
             if not new and self._header() != list(FIELDS):
                 # Made before FIELDS last grew (results/ outlives a firmware update on a local rig): rows must match
-                # the header of the file they go into. Moved aside as .old, which no summary globs for.
-                self.path.replace(self.path.with_name(self.path.name + ".old"))
+                # the header of the file they go into (an unreadable one too). Moved aside as .old, which no summary
+                # globs for; an earlier .old is kept (.old.1, .old.2, ...).
+                old = self.path.with_name(self.path.name + ".old")
+                n = 0
+                while old.exists():
+                    n += 1
+                    old = self.path.with_name(f"{self.path.name}.old.{n}")
+                self.path.replace(old)
                 new = True
             self.path.parent.mkdir(parents=True, exist_ok=True)
             with self.path.open("a", newline="") as f:
@@ -209,7 +215,7 @@ class McuLog:
         try:
             with self.path.open(newline="") as f:
                 return next(csv.reader(f), [])
-        except OSError:
+        except (OSError, UnicodeDecodeError, csv.Error):  # damaged: a mismatch, moved aside
             return []
 
     def tasks(self, dut):

@@ -68,12 +68,22 @@ def _pair_lock():
         yield
 
 
+def _stats(dut):
+    """One `STATS?` reading, {} if it failed. After a timeout its reply may still arrive and answer the next command
+    (or the next attempt, with an uptime from before a restart): a PONG-only PING reads past it, as mcustats does."""
+    try:
+        return parse_stats(dut.command("STATS?", timeout=2.0, retries=0))
+    except Exception:  # noqa: BLE001 -- a missed sample leaves the columns blank, nothing more
+        try:
+            dut.command("PING", timeout=2.0, prefixes=("PONG",), retries=0)
+        except Exception:  # noqa: BLE001 -- best effort
+            pass
+        return {}
+
+
 def _links(dut):
     """The board's connection count (STATS? links=), or None if the sample failed."""
-    try:
-        return parse_stats(dut.command("STATS?", timeout=2.0, retries=0)).get("links")
-    except Exception:  # noqa: BLE001 -- a missed sample leaves the column blank, nothing more
-        return None
+    return _stats(dut).get("links")
 
 
 def _evdev_alive(dev):
@@ -148,8 +158,12 @@ def _reconnect(mac, name, cap):
 
 
 def _recover(mac, name, cap):
-    """The link dropped by itself (nobody asked): bring it back the same way. Raises if it can't."""
+    """The link dropped by itself (nobody asked): bring it back the same way. Raises if it can't. A yield request
+    is checked on every attempt: with the board unreachable this can take minutes."""
     for _ in range(5):
+        req = soak.yield_requested()
+        if req is not None:
+            raise Preempted(req.get("run_id") or req.get("who") or "?")
         if not bt.is_connected(mac):
             err, _ = _connect(mac)
             if err:
@@ -187,6 +201,10 @@ def _report_roundtrip(dut, cfg, mac, cycle):
             h.set_feature(rid, payload)
             recv, data = dut.feature_report()
             ok &= bool(recv) and data[:n] == payload[:n]
+            # and device -> host: a distinct payload set on the board, read with GET_FEATURE
+            back = bytes((cycle * 5 + 0x80 + i) & 0xFF for i in range(cfg["feat"]))
+            dut.set_feature_report(back)
+            ok &= h.get_feature(rid, cfg["feat"])[:n] == back[:n]
     return ok
 
 
@@ -251,14 +269,14 @@ def _wait_checking(seconds, last_check, late):
         time.sleep(min(5.0, left))
 
 
-def _restarted(up, wall, prev):
-    """True if the board restarted since the previous sample `prev` = (up_ms, wall): its uptime went backwards, or
-    grew by less than the time that passed (a restart after a short-uptime sample can still read higher). 5 s of
-    slack covers the sample's own timing."""
+def _restarted(up, now, prev):
+    """True if the board restarted since the previous sample `prev` = (up_ms, monotonic s): its uptime went
+    backwards, or grew by less than the time that passed (a restart after a short-uptime sample can still read
+    higher). Monotonic, so a host clock step isn't read as a restart; 5 s of slack covers the sample's own timing."""
     if up is None or prev is None:
         return False
-    prev_up, prev_wall = prev
-    return up < prev_up or up < prev_up + (wall - prev_wall) * 1000 - 5000
+    prev_up, prev_t = prev
+    return up < prev_up or up < prev_up + (now - prev_t) * 1000 - 5000
 
 
 _STATS_COLUMNS = (
@@ -311,23 +329,25 @@ def test_idle_soak(connected_dut, gamepad, bt_mac, rigcfg):
     # ended: "done" only when every run finished; a restart or a yield says so, anything else is an error.
     cycle, prev, ended, failure, late = 0, None, None, None, []
     # A baseline before any work, so a restart before cycle 1's sample (or one _recover() papers over) is caught too.
-    try:
-        base = parse_stats(dut.command("STATS?", timeout=2.0, retries=1))
-    except Exception:  # noqa: BLE001 -- no baseline: cycle 1's sample becomes it, as before
-        base = {}
+    # Without one, cycle 1's sample becomes it.
+    base = _stats(dut)
     if base.get("up") is not None:
-        prev = (base["up"], time.time())
+        prev = (base["up"], time.monotonic())
+    # The link went mid-cycle: the drop is counted in that cycle's row, the recovery runs at the next cycle's start.
+    recover_next = False
     last_check = time.monotonic()
 
     def cycle_work(row, t0, run_end):
         """One cycle's work, filling `row`. Returns a failure message if the board restarted, else None."""
-        nonlocal prev, last_check
-        if not _evdev_alive(cap.dev):
-            row["link_drops"] = 1
-            print(f"[soak] cycle {cycle}: the link dropped by itself; reconnecting")
+        nonlocal prev, last_check, recover_next
+        row["link_drops"] = row["link_recover"] = 0
+        if recover_next or not _evdev_alive(cap.dev):
+            if not recover_next:
+                row["link_drops"] = 1
+                print(f"[soak] cycle {cycle}: the link dropped by itself; reconnecting")
             _recover(mac, name, cap)
-        else:
-            row["link_drops"] = 0
+            recover_next = False
+            row["link_recover"] = 1
         stats = dut.mcu.sample(dut, "soak", f"cycle{cycle}") if getattr(dut, "mcu", None) else {}
         row.update(
             up_ms=stats.get("up"),
@@ -335,11 +355,12 @@ def test_idle_soak(connected_dut, gamepad, bt_mac, rigcfg):
             temp_c=stats.get("temp"),
             **{k: stats.get(k) for k in _STATS_COLUMNS},
         )
-        up, wall = stats.get("up"), time.time()
-        if _restarted(up, wall, prev):
+        up, now = stats.get("up"), time.monotonic()
+        row["up_wall"] = f"{time.time():.3f}"
+        if _restarted(up, now, prev):
             return f"{name} restarted during the soak (reset={stats.get('reset')}, up {up} ms)"
         if up is not None:
-            prev = (up, wall)
+            prev = (up, now)
 
         try:
             dut.reset()
@@ -365,10 +386,11 @@ def test_idle_soak(connected_dut, gamepad, bt_mac, rigcfg):
         except OSError:
             if _evdev_alive(cap.dev):
                 raise
-            # The link went mid-cycle. The next cycle's start finds the dead node, recovers and counts the drop
-            # there, after its own STATS? sample, the way the summary's connection count expects.
+            # The link went mid-cycle: counted here, so a drop in the last cycle isn't lost; the next cycle's start
+            # brings it back before its STATS? sample, the way the summary's connection count expects.
             print(f"[soak] cycle {cycle}: the link dropped mid-cycle; recovering next cycle")
-            dropped = True
+            row["link_drops"] = 1
+            recover_next = dropped = True
 
         if not dropped and RECONNECT_EVERY and cycle % RECONNECT_EVERY == 0:
             took, err = _reconnect(mac, name, cap)
@@ -422,17 +444,16 @@ def test_idle_soak(connected_dut, gamepad, bt_mac, rigcfg):
             # A restart during the last idle wait would otherwise end as "done": one more sample decides.
             stats = {}
             for _ in range(3):
-                try:
-                    stats = parse_stats(dut.command("STATS?", timeout=2.0, retries=0))
-                except Exception:  # noqa: BLE001 -- a missed reply: try again, then it's "no reply"
-                    stats = {}
+                stats = _stats(dut)
                 if stats.get("up") is not None:
                     break
                 time.sleep(1)
+            # After the last CSV row: kept in session.json, so a restart found here has its reset= on record too.
+            meta["final_check"] = {k: stats.get(k) for k in ("up", "reset", "links", "disc")}
             if stats.get("up") is None:
                 ended = "error: no STATS? reply from the board at the end"
                 failure = f"{name}: couldn't read the board at the end of the soak"
-            elif _restarted(stats.get("up"), time.time(), prev):
+            elif _restarted(stats.get("up"), time.monotonic(), prev):
                 ended = "board restarted"
                 failure = f"{name} restarted during the last cycle (reset={stats.get('reset')})"
             else:
@@ -450,6 +471,7 @@ def test_idle_soak(connected_dut, gamepad, bt_mac, rigcfg):
             meta["late_yield_checks_s"] = late
         meta_path.write_text(json.dumps(meta, indent=2) + "\n")
         (session / "summary.md").write_text(soak.summary(session))
-        _copy_off(session)
+        if not ended or not ended.startswith("preempted"):
+            _copy_off(session)  # after a yield, idle-soak.sh copies once the rig is released
     if failure:
         pytest.fail(failure)

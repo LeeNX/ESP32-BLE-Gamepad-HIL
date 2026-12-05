@@ -50,6 +50,7 @@ FIELDS = (
     "run",  # 1.. within the session
     "cycle",  # 1.. within the session
     "up_ms",
+    "up_wall",  # host time.time() when up_ms was sampled (near the cycle's start): what restart checks compare
     "reset",
     "temp_c",
     "cpu0",
@@ -79,7 +80,8 @@ FIELDS = (
     "reconnect_s",  # kept-bond reconnect time (blank: not attempted this cycle)
     "reconnect_err",  # why it failed ("" = OK)
     "reconnect_links",  # connections the board counted for that reconnect: 1, more if a link dropped on the way
-    "link_drops",  # unplanned link losses seen this cycle (the evdev node vanished)
+    "link_drops",  # unplanned link losses seen this cycle (the evdev node vanished), at its start or mid-cycle
+    "link_recover",  # 1: this cycle brought a dropped link back before its STATS? sample
     "bluetoothd_rss_kb",
     "disk_write_kb",  # written to the host's persistent block devices during this cycle (all writers, not just us)
     "serial_fail",  # cumulative SerialDev.failed_attempts
@@ -147,7 +149,8 @@ def request_yield(run_id="", who="", mark_pending=False):
     (yield_done), so it can't take the rig straight back before the waiter gets it."""
     CACHE.mkdir(parents=True, exist_ok=True)
     body = {"run_id": run_id, "ts": _now(), "who": who or os.environ.get("USER", "?")}
-    for path in (YIELD_REQUEST, PENDING) if mark_pending else (YIELD_REQUEST,):
+    # pending first: a soak that answers the yield in between then still finds a waiter, and doesn't start again.
+    for path in (PENDING, YIELD_REQUEST) if mark_pending else (YIELD_REQUEST,):
         # A temp file of its own, so two writers at once can't replace each other's.
         fd, tmp = tempfile.mkstemp(dir=CACHE, prefix=path.name + ".", suffix=".tmp")
         with os.fdopen(fd, "w") as f:
@@ -299,10 +302,11 @@ def steps(rows, key):
 
 def restarts(rows):
     """Rows where the board restarted since the row before: its uptime went backwards, or grew by less than the
-    wall time between them (a restart soon after a short-uptime sample still reads higher), with 5 s of slack."""
+    wall time between them (a restart soon after a short-uptime sample still reads higher), with 5 s of slack.
+    Timed by up_wall, when the uptime was sampled: `wall` is the cycle's end, and cycle lengths differ."""
     out, prev = [], None
     for r in rows:
-        up, wall = _num(r.get("up_ms")), _num(r.get("wall"))
+        up, wall = _num(r.get("up_ms")), _num(r.get("up_wall") or r.get("wall"))
         if up is not None and wall is not None:
             if prev is not None and (up < prev[0] or up < prev[0] + (wall - prev[1]) * 1000 - 5000):
                 out.append(r)
@@ -396,13 +400,14 @@ def summary(session_dir):
 
     lines += ["", "| input | p50 (ms) | p99 worst (ms) | dropped |", "|---|---|---|---|"]
     for kind in ("button", "axis", "hat"):
+        if not any(r.get(f"{kind}_drop") not in (None, "") for r in rows):
+            continue  # not measured in this session
         p50 = _med([_num(r.get(f"{kind}_p50")) for r in rows])
         p99 = [_num(r.get(f"{kind}_p99")) for r in rows]
         p99 = max((v for v in p99 if v is not None), default=None)
         drops = sum(int(_num(r.get(f"{kind}_drop")) or 0) for r in rows)
-        if p50 is None:
-            continue
-        lines.append(f"| {kind} | {p50:.1f} | {p99:.1f} | {drops} |")
+        fmt = lambda v: "n/a" if v is None else f"{v:.1f}"  # noqa: E731 -- every event lost: no latency
+        lines.append(f"| {kind} | {fmt(p50)} | {fmt(p99)} | {drops} |")
 
     rec = [r for r in rows if r.get("reconnect_s") or r.get("reconnect_err")]
     # "OK after N retries (...)": it reconnected, the retries are only noted
@@ -412,26 +417,32 @@ def summary(session_dir):
         times = sorted(_num(r["reconnect_s"]) for r in ok if _num(r.get("reconnect_s")) is not None)
         tstr = f", median {_med(times):.1f} s, worst {times[-1]:.1f} s" if times else ""
         lines.append(f"- **Kept-bond reconnects:** {len(ok)}/{len(rec)} OK{tstr}")
-        # disc= is sampled at the start of a cycle, so the reason for a drop during this reconnect is in the next row.
+        # disc= is sampled at the start of a cycle, so the board's status after this reconnect is in the next row. It
+        # is the board's *last* disconnect or failed attempt, not necessarily the drop's own reason.
         next_disc = {rows[i]["cycle"]: rows[i + 1].get("disc") for i in range(len(rows) - 1)}
         for r in rec:
             n = _num(r.get("reconnect_links"))
             if n is not None and n > 1:
                 lines.append(
                     f"  - cycle {r['cycle']}: took {int(n)} connections (a link dropped on the way; "
-                    f"the board's reason: {next_disc.get(r['cycle']) or '?'})"
+                    f"the board's last disc= after it: {next_disc.get(r['cycle']) or '?'})"
                 )
             if r.get("reconnect_err"):  # failures and retried successes alike
                 lines.append(f"  - cycle {r['cycle']}: {r['reconnect_err']}")
     # The board's own count: every reconnect the soak asked for adds one, and so does a link that dropped and came
     # back. More than that means connections nobody asked for (BlueZ reconnecting by itself, another host).
-    links = [_num(r.get("links")) for r in rows if _num(r.get("links")) is not None]
-    if len(links) >= 2 and not restarts(rows):
-        asked = sum(1 for r in rows[:-1] if r.get("reconnect_s") or r.get("reconnect_err"))
-        asked += sum(int(_num(r.get("link_drops")) or 0) for r in rows[1:])
-        extra = int(links[-1] - links[0]) - asked
+    # Counted between the first and last rows that have a count: a reconnect asked for in row i shows in row i+1's
+    # sample; a recovery at a cycle's start shows in that cycle's own.
+    have = [i for i, r in enumerate(rows) if _num(r.get("links")) is not None]
+    if len(have) >= 2 and not restarts(rows):
+        i0, i1 = have[0], have[-1]
+        counted = int(_num(rows[i1]["links"]) - _num(rows[i0]["links"]))
+        asked = sum(1 for r in rows[i0:i1] if r.get("reconnect_s") or r.get("reconnect_err"))
+        rec_key = "link_recover" if "link_recover" in rows[0] else "link_drops"  # older CSVs
+        asked += sum(int(_num(r.get(rec_key)) or 0) for r in rows[i0 + 1 : i1 + 1])
+        extra = counted - asked
         lines.append(
-            f"- **Connections the board counted:** {int(links[-1] - links[0])} "
+            f"- **Connections the board counted:** {counted} "
             f"(asked for {asked}{f', **{extra} unexplained**' if extra > 0 else ''})"
         )
     # One sample per cycle, after that cycle's reconnect was asked for in the cycle before: so with a reconnect every
@@ -442,7 +453,7 @@ def summary(session_dir):
             reasons[r["disc"]] = reasons.get(r["disc"], 0) + 1
     if reasons:
         lines.append(
-            "- **Last disconnect reason, per sample:** "
+            "- **The board's last disconnect or failed-attempt status (disc=), per sample:** "
             + ", ".join(f"{k} x{v}" for k, v in sorted(reasons.items()))
         )
     drops = sum(int(_num(r.get("link_drops")) or 0) for r in rows)

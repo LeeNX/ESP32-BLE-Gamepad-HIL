@@ -15,7 +15,8 @@
 #                    the bond's files on the host's disk, so on an SD-card host fewer is kinder to the card
 #   --root DIR       where sessions go (default $HIL_SOAK_ROOT, else /tmp/esp32-hil-soak: RAM on most hosts)
 #   --ram-cache      keep the harness cache (rig lock, rig-status.json, state.json, yield request) under
-#                    DIR/cache instead of ~/.cache, so nothing is written to the SD card. The lock then only
+#                    DIR/cache instead of ~/.cache: fewer SD-card writes (results/ logs and BlueZ's bond files
+#                    still go to disk). The lock then only
 #                    serialises runs that use the same cache: for a host whose boards nothing else drives (the
 #                    Pi 4 with its own board), never for a shared rig.
 #                    A yield request then has to go to that cache too: the session prints the command.
@@ -90,6 +91,12 @@ fi
 
 export HIL_RUN_WHAT="idle soak: $board, ${runs}x${run_min} min" HIL_RUN_MODE=idle-soak HIL_RUN_PREEMPTIBLE=1
 export HIL_RUN_BOARD=$board HIL_RUN_YIELD_ETA_S=$((cycle_s + 60))
+# rig-lock.sh carries on unlocked without flock (a one-box dev run). A soak must not: it would overlap CI on the rig.
+inherited_lock=${HIL_RIG_LOCK_HELD:-}
+if [ -z "$inherited_lock" ] && ! command -v flock >/dev/null 2>&1; then
+  echo "idle-soak: flock not found: an idle soak only runs holding the rig lock" >&2
+  exit 2
+fi
 # shellcheck source=tester/rig-lock.sh
 source "$REPO/tester/rig-lock.sh"
 rig_lock_acquire "${wait_args[@]}" || exit $?
@@ -101,7 +108,7 @@ if python3 host/hil/soak.py pending >/dev/null; then
 fi
 
 session="$root/sessions/$(hostname -s)-$board-$(date -u +%Y%m%dT%H%M%SZ)"
-mkdir -p "$session" || exit 2
+mkdir -p "$session" || { python3 host/hil/soak.py answered; exit 2; }
 disks_before=$(python3 host/hil/soak.py blockwrites)
 python3 - "$session/session.json" "$disks_before" "$(git rev-parse --short HEAD 2>/dev/null)" <<'PY'
 import datetime as dt, json, sys
@@ -132,13 +139,23 @@ meta["disk_sectors_after"] = after
 meta["disk_written_kb"] = {d: (after.get(d, 0) - n) // 2 for d, n in before.items()}
 json.dump(meta, open(path, "w"), indent=2)
 PY
-# The test's last copy went before the whole-session disk figures above: once more, best effort.
+python3 host/hil/soak.py answered  # the yield request it answered; a waiter's pending marker is the waiter's to remove
+# After a yield the rig goes now, before the copy (up to 90 s) and the summary: the waiter needs it, they don't.
+if [ -z "$inherited_lock" ] && python3 -c 'import json, sys
+sys.exit(0 if str(json.load(open(sys.argv[1])).get("ended", "")).startswith("preempted") else 1)' \
+  "$session/session.json" 2>/dev/null; then
+  trap - EXIT
+  _rl_on_exit "$rc"
+  exec 9>&-
+  echo "== rig released (yield)"
+fi
+# The test's last copy went before the whole-session disk figures above (or never ran, after a yield): once more,
+# best effort.
 if [ -n "$copy_to" ]; then
   ssh_cmd="ssh -o BatchMode=yes -o ConnectTimeout=10"
   [ -n "$copy_key" ] && ssh_cmd="$ssh_cmd -o IdentitiesOnly=yes -i $copy_key"
   timeout 90 rsync -a --timeout=30 -e "$ssh_cmd" "$session" "$copy_to" || echo "idle-soak: final copy to $copy_to failed" >&2
 fi
-python3 host/hil/soak.py answered  # the yield request it answered; a waiter's pending marker is the waiter's to remove
 [ -f "$session/summary.md" ] && cat "$session/summary.md"
 echo "== disk writes over the session (KiB, whole host): $(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["disk_written_kb"])' "$session/session.json")"
 exit $rc
