@@ -18,6 +18,8 @@ What a bump means:
 
 ## [Unreleased]
 
+## [0.13.0] — 2026-12-05
+
 ### Added
 
 - **The link as the board sees it, in `STATS?`.** `hil_runner` adds `links=` (connections since boot), `link_ms=`
@@ -1315,7 +1317,8 @@ descriptor + latency suite, and the Tailscale-based CI. Plus:
   `HIL_RIG_ENABLED=true` is set — so a fork with no tester wired gets a clean
   skipped run, not a failure on the missing Tailscale secret.
 
-[Unreleased]: https://github.com/LeeNX/ESP32-BLE-Gamepad-HIL/compare/v0.12.0...HEAD
+[Unreleased]: https://github.com/LeeNX/ESP32-BLE-Gamepad-HIL/compare/v0.13.0...HEAD
+[0.13.0]: https://github.com/LeeNX/ESP32-BLE-Gamepad-HIL/releases/tag/v0.13.0
 [0.12.0]: https://github.com/LeeNX/ESP32-BLE-Gamepad-HIL/releases/tag/v0.12.0
 [0.11.0]: https://github.com/LeeNX/ESP32-BLE-Gamepad-HIL/releases/tag/v0.11.0
 [0.10.0]: https://github.com/LeeNX/ESP32-BLE-Gamepad-HIL/releases/tag/v0.10.0
