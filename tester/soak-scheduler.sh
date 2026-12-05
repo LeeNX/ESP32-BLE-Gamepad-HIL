@@ -1,0 +1,99 @@
+#!/usr/bin/env bash
+# soak-scheduler.sh -- start an idle soak when the rig has been idle long enough (docs/TODO.md "Scheduling and
+# rotation"). Run every few minutes by hil-idle-soak.timer (tester/bootstrap-soak-timer.sh) as the rig's test user,
+# from a checkout of its own (CI resets the main checkout to whatever commit it tests).
+#
+#   tester/soak-scheduler.sh [--dry-run]    # --dry-run: say what it would do, start nothing
+#
+# Settings, from the environment (the timer reads /etc/default/hil-idle-soak):
+#   SOAK_ENABLED=1                          0: start nothing
+#   SOAK_BOARDS="esp32dev esp32c3 esp32s3"  rotated: each session soaks the board after the last one's
+#   SOAK_PROFILE=maxfeat                    the bundle flashed at the start of a session (left alone when the board
+#                                           already runs it)
+#   SOAK_BUNDLES=~/hil-bundles              where CI leaves its bundles (<board>-<profile>-<hash>/)
+#   SOAK_RUN_MIN=15  SOAK_RUNS=1            one session: RUNS runs of RUN_MIN minutes
+#   SOAK_COOLDOWN_MIN=5                     minutes the rig must have been idle since its last run that wasn't a
+#                                           soak (CI, a local test)
+#   SOAK_UPDATE=1                           before starting, reset this checkout to origin/$SOAK_BRANCH (main)
+#   SOAK_CONFIG=                            hil_config.local.toml to link into this checkout if it has none (the
+#                                           CI checkout's: ~/ESP32-BLE-Gamepad-HIL/hil_config.local.toml)
+#   SOAK_RUNNER=tester/idle-soak.sh         what runs the session (a test stand-in)
+#
+# Exits 0 when it starts nothing (disabled, busy, someone waiting, cooling down): the usual case. Otherwise it
+# becomes tester/idle-soak.sh, and exits with its code (75: the rig was taken first).
+set -uo pipefail
+cd "$(dirname "$0")/.." || exit 2
+REPO=$(pwd)
+
+dry=0
+[ "${1:-}" = "--dry-run" ] && dry=1
+
+: "${SOAK_ENABLED:=1}" "${SOAK_BOARDS:=esp32dev esp32c3 esp32s3}" "${SOAK_PROFILE:=maxfeat}"
+: "${SOAK_BUNDLES:=$HOME/hil-bundles}" "${SOAK_RUN_MIN:=15}" "${SOAK_RUNS:=1}" "${SOAK_COOLDOWN_MIN:=5}"
+: "${SOAK_UPDATE:=1}" "${SOAK_BRANCH:=main}" "${SOAK_CONFIG:=}" "${SOAK_RUNNER:=$REPO/tester/idle-soak.sh}"
+SOAK_BUNDLES=${SOAK_BUNDLES/#\~/$HOME}
+CACHE=${XDG_CACHE_HOME:-$HOME/.cache}/esp32-hil
+ROTATION=$CACHE/soak-last-board
+
+say() { echo "soak-scheduler: $*"; }
+
+[ "$SOAK_ENABLED" = 1 ] || { say "disabled (SOAK_ENABLED=$SOAK_ENABLED)"; exit 0; }
+
+# Busy, someone waiting, or cooling down after CI: nothing to do this time.
+why=$(python3 host/hil/soak.py should-start --cooldown-min "$SOAK_COOLDOWN_MIN") || { say "not starting: $why"; exit 0; }
+
+# The next board in the rotation that has a bundle to soak.
+read -r -a boards <<<"$SOAK_BOARDS"
+[ ${#boards[@]} -gt 0 ] || { say "SOAK_BOARDS is empty"; exit 2; }
+last=$(cat "$ROTATION" 2>/dev/null || true)
+start=0
+for i in "${!boards[@]}"; do
+  [ "${boards[$i]}" = "$last" ] && start=$(((i + 1) % ${#boards[@]}))
+done
+board='' bundle=''
+for ((k = 0; k < ${#boards[@]}; k++)); do
+  b=${boards[$(((start + k) % ${#boards[@]}))]}
+  # Newest complete one: CI leaves one per board and profile, but a hand-copied or half-written one may sit beside it.
+  # shellcheck disable=SC2012  # bundle dir names are <board>-<profile>-<hash>: plain words
+  while read -r cand; do
+    if [ -n "$cand" ] && [ -f "$cand/manifest.json" ]; then
+      bundle=${cand%/}
+      break
+    fi
+  done < <(ls -1dt "$SOAK_BUNDLES/$b-$SOAK_PROFILE-"*/ 2>/dev/null)
+  if [ -n "$bundle" ]; then
+    board=$b
+    break
+  fi
+  say "no $SOAK_PROFILE bundle for $b in $SOAK_BUNDLES; skipping it"
+done
+[ -n "$board" ] || { say "no board has a $SOAK_PROFILE bundle in $SOAK_BUNDLES"; exit 0; }
+
+say "starting: $board, $SOAK_RUNS x $SOAK_RUN_MIN min, bundle $(basename "$bundle") ($why)"
+if [ "$dry" = 1 ]; then
+  say "dry run: not starting"
+  exit 0
+fi
+
+if [ "$SOAK_UPDATE" = 1 ]; then
+  # This checkout is the soak's own: anything local in it goes. A failed fetch soaks the code already here.
+  if git fetch -q origin "$SOAK_BRANCH" && git reset -q --hard FETCH_HEAD; then
+    say "checkout at $(git rev-parse --short HEAD) (origin/$SOAK_BRANCH)"
+  else
+    say "couldn't update the checkout; soaking $(git rev-parse --short HEAD) as it is"
+  fi
+fi
+# The update took time: check again, so a run that came and went meanwhile still gets its cooldown.
+why=$(python3 host/hil/soak.py should-start --cooldown-min "$SOAK_COOLDOWN_MIN") || { say "not starting: $why"; exit 0; }
+if [ -n "$SOAK_CONFIG" ] && [ ! -e hil_config.local.toml ]; then
+  ln -s "$SOAK_CONFIG" hil_config.local.toml || { say "can't link $SOAK_CONFIG"; exit 2; }
+fi
+
+mkdir -p "$CACHE" && echo "$board" >"$ROTATION"
+HIL_RUN_WHO="idle-soak timer@$(hostname -s)"
+export HIL_RUN_WHO
+# The unit has no start timeout (sessions are as long as the settings say): a session that hangs is stopped here, 30 min
+# past its planned length.
+limit_min=$((SOAK_RUNS * SOAK_RUN_MIN + 30))
+exec timeout --kill-after=2m "${limit_min}m" "$SOAK_RUNNER" --board "$board" --bundle "$bundle" --profile "$SOAK_PROFILE" \
+  --runs "$SOAK_RUNS" --run-min "$SOAK_RUN_MIN"

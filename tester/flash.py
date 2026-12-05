@@ -307,6 +307,7 @@ def multislot(args, manifest, base, rec):
             print(f"flash: slot record not saved: {e}", file=sys.stderr)
         rec.update(slot=slot, action=action, method=method, bytes_written=nbytes, wipe=wipe)
         verb = {
+            "kept": "already running, left alone",
             "reboot": "already running, restarted",
             "switch": "switched",
             "write": "written",
@@ -346,6 +347,8 @@ def multislot(args, manifest, base, rec):
                     slot = known.get("running") if known.get("running") in hits else hits[0]
                     same = known.get("running") == slot
                     wipe = args.wipe_settings or (blank_nvs_on_change and not same)
+                    if same and not wipe and args.keep_running:
+                        return done(slot, "kept", "console", 0, False)
                     ok, why = con.boot(slot, wipe)
                     if ok:
                         after = con.wait_running(slot)
@@ -507,6 +510,13 @@ def main():
         action="store_true",
         help="always write; by default a board already holding this bundle (esptool verify_flash: the chip "
         "digests each image region) is left alone -- no flash wear for an unchanged image",
+    )
+    ap.add_argument(
+        "--keep-running",
+        action=argparse.BooleanOptionalAction,
+        default=os.environ.get("HIL_FLASH_KEEP_RUNNING", "") not in ("0", "", "false", "no"),
+        help="multi-slot: a board already running this bundle's app is left running, not restarted (an idle soak, "
+        "so a board's uptime and heap trends carry across sessions); $HIL_FLASH_KEEP_RUNNING=1 sets it",
     )
     ap.add_argument(
         "--wipe-settings",
