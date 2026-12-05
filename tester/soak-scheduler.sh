@@ -53,11 +53,16 @@ done
 board='' bundle=''
 for ((k = 0; k < ${#boards[@]}; k++)); do
   b=${boards[$(((start + k) % ${#boards[@]}))]}
-  # Newest first: CI leaves one per board and profile, but a hand-copied older one may sit beside it.
+  # Newest complete one: CI leaves one per board and profile, but a hand-copied or half-written one may sit beside it.
   # shellcheck disable=SC2012  # bundle dir names are <board>-<profile>-<hash>: plain words
-  cand=$(ls -1dt "$SOAK_BUNDLES/$b-$SOAK_PROFILE-"*/ 2>/dev/null | head -1)
-  if [ -n "$cand" ] && [ -f "$cand/manifest.json" ]; then
-    board=$b bundle=${cand%/}
+  while read -r cand; do
+    if [ -n "$cand" ] && [ -f "$cand/manifest.json" ]; then
+      bundle=${cand%/}
+      break
+    fi
+  done < <(ls -1dt "$SOAK_BUNDLES/$b-$SOAK_PROFILE-"*/ 2>/dev/null)
+  if [ -n "$bundle" ]; then
+    board=$b
     break
   fi
   say "no $SOAK_PROFILE bundle for $b in $SOAK_BUNDLES; skipping it"
@@ -78,6 +83,8 @@ if [ "$SOAK_UPDATE" = 1 ]; then
     say "couldn't update the checkout; soaking $(git rev-parse --short HEAD) as it is"
   fi
 fi
+# The update took time: check again, so a run that came and went meanwhile still gets its cooldown.
+why=$(python3 host/hil/soak.py should-start --cooldown-min "$SOAK_COOLDOWN_MIN") || { say "not starting: $why"; exit 0; }
 if [ -n "$SOAK_CONFIG" ] && [ ! -e hil_config.local.toml ]; then
   ln -s "$SOAK_CONFIG" hil_config.local.toml || { say "can't link $SOAK_CONFIG"; exit 2; }
 fi
@@ -85,5 +92,8 @@ fi
 mkdir -p "$CACHE" && echo "$board" >"$ROTATION"
 HIL_RUN_WHO="idle-soak timer@$(hostname -s)"
 export HIL_RUN_WHO
-exec "$SOAK_RUNNER" --board "$board" --bundle "$bundle" --profile "$SOAK_PROFILE" \
+# The unit has no start timeout (sessions are as long as the settings say): a session that hangs is stopped here, 30 min
+# past its planned length.
+limit_min=$((SOAK_RUNS * SOAK_RUN_MIN + 30))
+exec timeout --kill-after=2m "${limit_min}m" "$SOAK_RUNNER" --board "$board" --bundle "$bundle" --profile "$SOAK_PROFILE" \
   --runs "$SOAK_RUNS" --run-min "$SOAK_RUN_MIN"

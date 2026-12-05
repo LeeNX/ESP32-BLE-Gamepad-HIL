@@ -241,11 +241,14 @@ def why_not_start(cooldown_s):
     no cooldown: the next can follow straight on."""
     if pending() is not None:
         return "someone is waiting for the rig"
+    # The lock first, then the status: a holder writes its "idle" status before it releases the lock, so a status read
+    # after a free lock is never older than the run that just ended.
+    held = _lock_held()
     try:
         st = json.loads((CACHE / "rig-status.json").read_text())
     except (OSError, ValueError):
         st = {}
-    if _lock_held():
+    if held:
         run = st.get("run") or {}
         return (
             f"the rig is busy ({run.get('who', '?')}: {run.get('what') or run.get('mode') or '?'})"

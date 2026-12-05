@@ -47,7 +47,9 @@ config=${config:-$home/ESP32-BLE-Gamepad-HIL/hil_config.local.toml}
 
 echo "== soak checkout: $checkout"
 if [ ! -d "$checkout/.git" ]; then
-  origin=$(git -C "$(dirname "$0")/.." remote get-url origin)
+  # As the owner of the checkout this runs from: root's git refuses another user's repository (safe.directory).
+  src=$(cd "$(dirname "$0")/.." && pwd)
+  origin=$(sudo -u "$(stat -c %U "$src")" git -C "$src" remote get-url origin)
   sudo -u "$user" git clone -q "$origin" "$checkout"
 fi
 sudo -u "$user" git -C "$checkout" log --oneline -1
@@ -74,7 +76,7 @@ SOAK_UPDATE=1
 SOAK_CONFIG=$config
 EOF
 fi
-grep -E '^SOAK_' /etc/default/hil-idle-soak
+grep -E '^SOAK_' /etc/default/hil-idle-soak || echo "(no SOAK_ settings: the scheduler's defaults apply)"
 
 echo "== hil-idle-soak.service / .timer"
 cat >/etc/systemd/system/hil-idle-soak.service <<EOF
@@ -88,9 +90,9 @@ Type=oneshot
 User=$user
 EnvironmentFile=-/etc/default/hil-idle-soak
 WorkingDirectory=$checkout
-ExecStart=$checkout/tester/soak-scheduler.sh
-# A session is SOAK_RUNS x SOAK_RUN_MIN; this only stops one that hangs.
-TimeoutStartSec=6h
+ExecStart="$checkout/tester/soak-scheduler.sh"
+# A session is as long as /etc/default/hil-idle-soak says: the scheduler bounds it (SOAK_RUNS x SOAK_RUN_MIN + 30 min).
+TimeoutStartSec=infinity
 SyslogIdentifier=hil-idle-soak
 EOF
 cat >/etc/systemd/system/hil-idle-soak.timer <<'EOF'
