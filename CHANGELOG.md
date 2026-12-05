@@ -87,6 +87,9 @@ What a bump means:
   unchanged, and `lint.yml` still checks the Markdown.
 - **HIL CI skips soak-only pushes too.** `hil.yml`'s `paths-ignore` adds `host/soak/**`, `tester/idle-soak.sh`,
   `tester/soak-scheduler.sh` and `tester/bootstrap-soak-timer.sh`: no CI run uses them.
+- **`docs/bench/` re-taken for v0.13.0** (run 47522541794, library `281a883c`): medians within ~0.2 ms of the
+  2026-11-16 snapshot except the esp32s3 (up to ~0.9 ms higher on three profiles), the esp32c3's p99 down, the
+  esp32s3's clean rate down from 403–412 to 372–386 Hz. The one-interval outlier moved to the esp32dev's axis p50.
 - **`docs/TODO.md` brought up to date.** The feature coverage list now reflects the SInput lanes (SInput, motion,
   rumble and player LED are covered; simulation controls only on the Bluepad32 lane). The NimBLE-Arduino item notes
   2.6.0 still has the `getPeerInfo()` slot bug. The Pi "dropped reports" are root-caused, and the arm64 ansible
