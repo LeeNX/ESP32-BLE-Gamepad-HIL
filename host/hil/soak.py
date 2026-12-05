@@ -594,8 +594,11 @@ def _session_facts(d):
         )
     rec = [r for r in rows if r.get("reconnect_s") or r.get("reconnect_err")]
     rec_ok = [r for r in rec if not r.get("reconnect_err") or r["reconnect_err"].startswith("OK")]
+    rs = restarts(rows)
+    # From the board's last restart inside this session on (the whole session when there was none).
+    boot_rows = rows[rows.index(rs[-1]) :] if rs else rows
 
-    def first_last(key):
+    def first_last(key, rows=rows):
         vals = [_num(r.get(key)) for r in rows]
         vals = [v for v in vals if v is not None]
         return (vals[0], vals[-1]) if vals else (None, None)
@@ -627,7 +630,9 @@ def _session_facts(d):
         "heap": first_last("heap"),
         "heap_min": first_last("heap_min"),
         "up": first_last("up_ms"),
-        "restarts": len(restarts(rows)),
+        "heap_boot": first_last("heap", boot_rows)[0],
+        "up_boot": first_last("up_ms", boot_rows)[0],
+        "restarts": len(rs),
         "firmware": meta.get("firmware") or "",
     }
 
@@ -645,6 +650,8 @@ def report(root=DEFAULT_ROOT, last=30, since=None):
     a line per board. `since` (an ISO date or time, e.g. the last release's) leaves out sessions that started before
     it: the totals then say how much soaking a release had behind it. A board's heap is compared only since its last restart: a restart between sessions (a reflash, a
     switch to another slot, CI) starts the board's heap over, so a change across one isn't a trend."""
+    if last < 1:
+        raise ValueError(f"--last: at least 1 session, not {last}")
     base = pathlib.Path(root) / "sessions"
     try:
         dirs = [p for p in base.iterdir() if p.is_dir()]
@@ -702,8 +709,9 @@ def report(root=DEFAULT_ROOT, last=30, since=None):
             ):
                 since = i
         boot = mine[since:]
-        heap0, heap1 = boot[0]["heap"][0], boot[-1]["heap"][1]
-        up0, up1 = boot[0]["up"][0], boot[-1]["up"][1]
+        # From the first sample after the restart: inside a session, that's partway through it.
+        heap0, heap1 = boot[0]["heap_boot"], boot[-1]["heap"][1]
+        up0, up1 = boot[0]["up_boot"], boot[-1]["up"][1]
         heap = (
             f"heap {fmt(heap0)} -> {fmt(heap1)} B"
             + (f" ({heap1 - heap0:+g})" if heap0 is not None and heap1 is not None else "")
@@ -762,7 +770,11 @@ def main(argv):
         yield_done()
         return 0
     if cmd == "report":
-        last = int(rest[rest.index("--last") + 1]) if "--last" in rest else 30
+        try:
+            last = int(rest[rest.index("--last") + 1]) if "--last" in rest else 30
+        except ValueError:
+            print("--last: a number of sessions", file=sys.stderr)
+            return 2
         since = rest[rest.index("--since") + 1] if "--since" in rest else None
         pos = [
             a
