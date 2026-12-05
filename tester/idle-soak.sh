@@ -3,8 +3,11 @@
 #
 #   tester/idle-soak.sh --board BOARD [options] [-- extra pytest args]
 #
-#   --board B        board from hil_config(.local).toml; it must already run the firmware to soak (nothing is
-#                    flashed: a soak watches one image for as long as it runs)
+#   --board B        board from hil_config(.local).toml
+#   --bundle DIR     put this firmware bundle on the board first (tester/flash.py; --profile must match it). A board
+#                    already running it is left alone, not restarted, so its uptime carries over from the last
+#                    session. Without --bundle nothing is flashed: the board must already run the firmware to soak.
+#                    Either way the session watches one image for as long as it runs.
 #   --profile P      the profile it runs (default: the board's from the config)
 #   --runs N         runs in this session (default 1)
 #   --run-min M      minutes per run (default 15); after each run: summary.md, and the copy with --copy-to
@@ -33,11 +36,12 @@ cd "$(dirname "$0")/.." || exit 2
 REPO=$(pwd)
 PY=${HIL_PY:-${HIL_VENV:-$HOME/.venvs/hil}/bin/python}
 
-board='' profile='' runs=1 run_min=15 check_min=5 cycle_s=60 root=${HIL_SOAK_ROOT:-/tmp/esp32-hil-soak}
+board='' bundle='' profile='' runs=1 run_min=15 check_min=5 cycle_s=60 root=${HIL_SOAK_ROOT:-/tmp/esp32-hil-soak}
 reconnect_every=${HIL_SOAK_RECONNECT_EVERY:-5} ram_cache=0 copy_to='' copy_key='' wait_args=(--no-wait)
 while [ $# -gt 0 ]; do
   case $1 in
     --board) board=$2; shift 2 ;;
+    --bundle) bundle=$2; shift 2 ;;
     --profile) profile=$2; shift 2 ;;
     --runs) runs=$2; shift 2 ;;
     --run-min) run_min=$2; shift 2 ;;
@@ -58,6 +62,7 @@ done
 [ -n "$board" ] || { echo "idle-soak: --board is required" >&2; exit 2; }
 [[ $reconnect_every =~ ^[0-9]+$ ]] || { echo "idle-soak: --reconnect-every must be 0 or more" >&2; exit 2; }
 reconnect_every=$((10#$reconnect_every))
+[ -z "$bundle" ] || [ -f "$bundle/manifest.json" ] || { echo "idle-soak: no bundle at $bundle" >&2; exit 2; }
 [ -x "$PY" ] || { echo "idle-soak: no python at $PY (set HIL_VENV or HIL_PY)" >&2; exit 2; }
 for n in "$runs" "$run_min" "$check_min" "$cycle_s"; do
   [[ $n =~ ^[0-9]+$ && $((10#$n)) -gt 0 ]] || { echo "idle-soak: counts and times must be positive integers" >&2; exit 2; }
@@ -122,11 +127,13 @@ echo "== session: $session"
 printf '== to stop it early: XDG_CACHE_HOME=%q python3 %q yield\n' "${XDG_CACHE_HOME:-$HOME/.cache}" "$REPO/host/hil/soak.py"
 prof_args=()
 [ -n "$profile" ] && prof_args=(--profile "$profile")
+flash_args=(--no-flash)
+[ -n "$bundle" ] && flash_args=(--bundle "$bundle")
 HIL_SOAK_DIR=$session HIL_SOAK_RUNS=$runs HIL_SOAK_RUN_S=$((run_min * 60)) HIL_SOAK_CHECK_S=$((check_min * 60)) \
   HIL_SOAK_CYCLE_S=$cycle_s HIL_SOAK_RECONNECT_EVERY=$reconnect_every HIL_SOAK_COPY_TO=$copy_to HIL_SOAK_COPY_KEY=$copy_key \
-  PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=host \
+  PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=host HIL_FLASH_KEEP_RUNNING=1 \
   "$PY" -m pytest -q -p no:cacheprovider -W ignore::DeprecationWarning host/soak/test_idle_soak.py \
-  --board "$board" --no-flash "${prof_args[@]}" "$@"
+  --board "$board" "${flash_args[@]}" "${prof_args[@]}" "$@"
 rc=$?
 
 # Whole-session card writes, from the host's counters (every writer, not only the soak), next to the per-cycle ones.

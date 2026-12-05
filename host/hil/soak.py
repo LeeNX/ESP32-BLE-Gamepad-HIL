@@ -10,6 +10,8 @@ yield-request file, the CSV, the host-side readings, and the summary.
                                                         # up (exit 1 if no soak holds it here); --pending
                                                         # also marks a waiter (what CI does: it removes both later)
     python3 host/hil/soak.py pending                    # exit 0 if a yield request or pending marker exists
+    python3 host/hil/soak.py should-start [--cooldown-min N]   # exit 0 if a soak may start now, else 1 and why
+                                                        # (tester/soak-scheduler.sh)
     python3 host/hil/soak.py answered                   # the soak has stopped: remove the yield request it answered
     python3 host/hil/soak.py clear                      # remove the yield request and the pending marker
     python3 host/hil/soak.py blockwrites                # sectors written per block device, as JSON
@@ -223,6 +225,42 @@ def _lock_held():
         return False
     finally:
         os.close(fd)
+
+
+def _parse_ts(ts):
+    try:
+        t = dt.datetime.fromisoformat(str(ts))
+    except ValueError:
+        return None
+    return t if t.tzinfo else t.replace(tzinfo=dt.timezone.utc)
+
+
+def why_not_start(cooldown_s):
+    """None if an idle soak may start now, else why not: someone holds the rig or waits for it, or the rig's last
+    run that wasn't a soak (CI, a local test) finished less than `cooldown_s` ago. A soak that ended by itself needs
+    no cooldown: the next can follow straight on."""
+    if pending() is not None:
+        return "someone is waiting for the rig"
+    try:
+        st = json.loads((CACHE / "rig-status.json").read_text())
+    except (OSError, ValueError):
+        st = {}
+    if _lock_held():
+        run = st.get("run") or {}
+        return (
+            f"the rig is busy ({run.get('who', '?')}: {run.get('what') or run.get('mode') or '?'})"
+        )
+    last = st.get("last") or {}
+    if last and last.get("mode") != "idle-soak":
+        fin = _parse_ts(last.get("finished"))
+        if fin is not None:
+            age = (dt.datetime.now(dt.timezone.utc) - fin).total_seconds()
+            if age < cooldown_s:
+                return (
+                    f"cooling down: {last.get('who', '?')} ({last.get('what') or '?'}) finished "
+                    f"{int(age // 60)} min ago, a soak waits {int(cooldown_s // 60)}"
+                )
+    return None
 
 
 def yield_done():
@@ -548,6 +586,11 @@ def main(argv):
     if cmd == "answered":
         yield_done()
         return 0
+    if cmd == "should-start":
+        mins = float(rest[rest.index("--cooldown-min") + 1]) if "--cooldown-min" in rest else 5
+        why = why_not_start(mins * 60)
+        print(why or "idle: a soak may start")
+        return 1 if why else 0
     if cmd == "pending":
         p = pending()
         if p is None:

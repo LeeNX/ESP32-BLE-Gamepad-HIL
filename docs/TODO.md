@@ -299,6 +299,15 @@ a few minutes of a CI run asking for it.
   drive the soak over RFC2217 and leave mimir's adapter alone. It must still
   take the same lock (the server's default `--lock server` does), since the
   boards are the shared resource.
+  *Partly built:* `hil-idle-soak.timer` (`tester/bootstrap-soak-timer.sh`)
+  runs `tester/soak-scheduler.sh` every 5 min. Cooldown: 5 min after the
+  rig's last CI or local run (`SOAK_COOLDOWN_MIN`); none after a soak that
+  ended by itself. Rotation is per session, not per day, over the boards
+  with a bundle of `SOAK_PROFILE` (maxfeat) in `~/hil-bundles`; each session
+  puts that bundle on the board first, leaving a board that already runs it
+  alone (`flash.py --keep-running`). x64 lanes only (mimir's adapter): no
+  observer or arm64 lanes yet. Next: longer sessions (`SOAK_RUN_MIN=60`)
+  after a longer cooldown (`SOAK_COOLDOWN_MIN=15`).
 - [ ] **Preemptible lock holder.** Today `rig.lock` (`tester/rig-lock.sh`, and
   the raw `flock -w 2700` in `.github/actions/rig-session/action.yml`) has one kind of
   holder. Add a second: `host/hil/riglock.py write busy` gains

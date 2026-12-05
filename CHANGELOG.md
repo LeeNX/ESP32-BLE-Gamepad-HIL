@@ -39,6 +39,16 @@ What a bump means:
   reset; if it restarts, the session stops and fails. A soak gives the rig up when asked:
   `python3 host/hil/soak.py yield` (what CI will do) is noticed within seconds. `--ram-cache` keeps the harness cache
   off an SD card. Nothing schedules soaks yet.
+- **Idle soaks start by themselves on an idle rig.** `tester/bootstrap-soak-timer.sh` (run once with sudo) installs
+  `hil-idle-soak.timer`: every 5 min, `tester/soak-scheduler.sh` starts a session when nobody holds the rig or waits
+  for it and its last CI or local run finished at least `SOAK_COOLDOWN_MIN` (5) minutes ago. A session soaks the next
+  board in `SOAK_BOARDS` for `SOAK_RUNS` x `SOAK_RUN_MIN` (1 x 15) minutes, from a checkout of `main` of its own,
+  and gives the rig up to any run that asks. Settings in `/etc/default/hil-idle-soak`. `soak.py should-start` makes
+  the decision.
+- **`idle-soak.sh --bundle DIR`** puts a firmware bundle on the board first, so a soak doesn't depend on what CI left
+  there (the observer matrix leaves Bluepad32 firmware behind). `tester/flash.py --keep-running`
+  (`$HIL_FLASH_KEEP_RUNNING=1`, which the soak sets) leaves a board already running the bundle's app alone instead of
+  restarting it, so its uptime and heap carry across sessions.
 - **A run that wants the rig asks an idle soak to give it up.** CI's rig session and any local run that waits for the
   lock (`tester/rig-lock.sh`, so `test.sh` / `test-all.sh` too) write a pending marker of their own before waiting
   (`pending.<id>`; no soak starts while any exists) and, when `rig-status.json` says the holder is a preemptible idle
