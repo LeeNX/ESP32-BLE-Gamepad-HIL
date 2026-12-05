@@ -109,7 +109,7 @@ runs:
         # soak anyway. Plain shell, not soak.py: the checkout may be another revision until the reset below.
         mark() {
           printf '{"run_id": "%s", "ts": "%s", "who": "CI"}\n' "$RIG_SESSION" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
-            > "$CACHE/$1.tmp" && mv -f "$CACHE/$1.tmp" "$CACHE/$1"
+            > "$CACHE/$1.$$.tmp" && mv -f "$CACHE/$1.$$.tmp" "$CACHE/$1"
         }
         unmark() {
           for f in "$CACHE/pending" "$CACHE/yield-request"; do
@@ -120,8 +120,11 @@ runs:
         trap unmark EXIT
         trap 'unmark; exit 143' HUP INT TERM
         mark pending
-        if grep -q '"state": "busy"' "$CACHE/rig-status.json" 2>/dev/null \
-          && grep -q '"preemptible": true' "$CACHE/rig-status.json" 2>/dev/null; then
+        # The current holder ("run") only: the previous one, kept under "last", may have been a soak.
+        if python3 -c 'import json, sys
+        d = json.load(open(sys.argv[1]))
+        sys.exit(0 if d.get("state") == "busy" and (d.get("run") or {}).get("preemptible") else 1)' \
+          "$CACHE/rig-status.json" 2>/dev/null; then
           mark yield-request
           echo "::notice::HIL rig held by an idle soak; asked it to yield (expect it free within a minute or two)"
         fi
