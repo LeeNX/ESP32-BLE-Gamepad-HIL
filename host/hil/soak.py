@@ -38,6 +38,20 @@ CACHE = (
 # while it exists. Both are JSON {"run_id", "ts", "who"}.
 YIELD_REQUEST = CACHE / "yield-request"
 PENDING = CACHE / "pending"
+# Each waiter that may share the rig with others writes its own pending.<id> (tester/rig-lock.sh, CI's rig session),
+# so one that gets the lock and removes its marker can't take another waiter's with it.
+
+
+def _pending_markers():
+    """`pending` and every `pending.<id>`, not the writers' temp files or stale cleanup's."""
+    out = [PENDING]
+    try:
+        out += sorted(p for p in CACHE.glob("pending.*") if not p.name.endswith((".tmp", ".stale")))
+    except OSError:
+        pass
+    return out
+
+
 # Older than CI's lock wait (hil.yml `flock -w 2700`): whoever wrote it is gone without cleaning up (runner lost,
 # SIGKILL), so it is ignored and removed, or one killed job would stop soaks for good.
 STALE_S = 2700
@@ -140,7 +154,13 @@ def yield_requested():
 def pending():
     """A yield request or a pending marker, whichever is live (dict), else None."""
     r = _read_marker(YIELD_REQUEST)
-    return r if r is not None else _read_marker(PENDING)
+    if r is not None:
+        return r
+    for path in _pending_markers():
+        r = _read_marker(path)
+        if r is not None:
+            return r
+    return None
 
 
 def request_yield(run_id="", who="", mark_pending=False):
@@ -198,7 +218,7 @@ def yield_done():
 
 
 def clear():
-    for path in (YIELD_REQUEST, PENDING):
+    for path in (YIELD_REQUEST, *_pending_markers()):
         try:
             path.unlink()
         except FileNotFoundError:

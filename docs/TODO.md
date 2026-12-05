@@ -285,7 +285,8 @@ a few minutes of a CI run asking for it.
   wait timeout (`flock -w 2700`) is stale: the soak ignores and removes it, so
   a job killed too hard for its trap to run (runner lost, `SIGKILL`) can't
   stop idle soaks for good.
-  *Partly built:* the pending marker, removal of one's own markers, and stale
+  *Partly built:* the pending marker (one per waiter, `pending.<id>`, so
+  waiters can't remove each other's), removal of one's own markers, and stale
   files. The cooldown before a soak resumes belongs to the scheduler (not built).
 - [x] **Idle-soak runner (`tester/idle-soak.sh --board <board>`).** Short cycles (1–5 min) so
   yielding is fast: input bursts across buttons / axes / hats, a

@@ -64,7 +64,7 @@ rig_lock_acquire() {
     trap '_rl_unmark; exit 129' HUP
     trap '_rl_unmark; exit 130' INT
     trap '_rl_unmark; exit 143' TERM
-    _rl_mark pending
+    _rl_mark "pending.rig-lock-$$"
     _rl_ask_yield
     if ! flock -w "$wait" 9; then
       _rl_unmark
@@ -86,16 +86,15 @@ rig_lock_acquire() {
 # The pending marker and yield request (host/hil/soak.py reads them): {"run_id", "ts", "who"}, written atomically.
 # run_id is this shell's pid, so _rl_unmark removes only our own, never another waiter's. The temp file is ours too,
 # so two waiters writing at once can't swap or lose each other's.
-_rl_mark() {  # <pending|yield-request>
+_rl_mark() {  # <pending.<id>|yield-request>
   printf '{"run_id": "rig-lock-%s", "ts": "%s", "who": "%s"}\n' "$$" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
     "${HIL_RUN_WHO:-${USER:-?}@$(hostname -s)}" >"$_RL_CACHE/$1.$$.tmp" && mv -f "$_RL_CACHE/$1.$$.tmp" "$_RL_CACHE/$1"
 }
 
+# Our own pending.<id> goes whatever it holds; the shared yield request only if it is still ours.
 _rl_unmark() {
-  local f
-  for f in "$_RL_CACHE/pending" "$_RL_CACHE/yield-request"; do
-    grep -q "\"run_id\": \"rig-lock-$$\"" "$f" 2>/dev/null && rm -f "$f"
-  done
+  rm -f "$_RL_CACHE/pending.rig-lock-$$"
+  grep -q "\"run_id\": \"rig-lock-$$\"" "$_RL_CACHE/yield-request" 2>/dev/null && rm -f "$_RL_CACHE/yield-request"
   return 0
 }
 
