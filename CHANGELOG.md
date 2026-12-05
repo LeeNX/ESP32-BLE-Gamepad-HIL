@@ -55,6 +55,16 @@ What a bump means:
   soak, a yield request of their own (`yield-request.<id>`): the soak stops within a minute and the waiter gets the
   lock. Each removes only its own files, once it holds the lock or gives up. A file older than its writer's wait (CI's
   45 min, or a longer local `--wait`) is ignored as stale. `--no-wait` (how a soak takes the lock) never asks.
+- **`soak.py report`: every session under a soak root in one page.** Totals (sessions, boards, time soaked, cycles,
+  input events sent and dropped), a line per board (sessions and how they ended, drops, link drops, reconnects, and its
+  heap since its last restart: inside a session, at a session's end, or between two, found by the uptime not keeping
+  up with the wall time) and a row per session, newest first. `--since DATE` counts only the sessions that started
+  after it: given the last release's date, it says how much soaking a release had behind it. `--last N` limits the
+  table. `tester/idle-soak.sh` writes it to `<root>/report.md` after each session (replaced only when it succeeds).
+  Each soak cycle's CSV row gains `events` (input events sent), `up_wall` (when the uptime was sampled) and
+  `link_recover`; a row cut short is skipped.
+- **`SOAK_ROOT` / `HIL_SOAK_ROOT`: sessions kept somewhere other than `/tmp`.** `soak-scheduler.sh` passes `SOAK_ROOT`
+  to `idle-soak.sh --root`; `soak.py report` reads `HIL_SOAK_ROOT`. `/tmp` is emptied at every reboot.
 - **`tester/pi-storage/`: keep a Raspberry Pi host's writes off its microSD card.** BlueZ state in RAM (written back
   at shutdown, only what changed), UPower history on tmpfs, zram-only swap, and apt not keeping `.deb`s: the files the
   reference Pis run, installed by `tester/bootstrap-pi-storage.sh` (below). `docs/rig-setup.md` "Raspberry Pi hosts:
@@ -75,6 +85,8 @@ What a bump means:
 - **HIL CI skips doc-only pushes.** `hil.yml`'s push trigger ignores `**/*.md`, `docs/**` and `tester/pi-storage/**`,
   so a push that only changes those no longer takes the rig. Schedule, dispatch and `repository_dispatch` runs are
   unchanged, and `lint.yml` still checks the Markdown.
+- **HIL CI skips soak-only pushes too.** `hil.yml`'s `paths-ignore` adds `host/soak/**`, `tester/idle-soak.sh`,
+  `tester/soak-scheduler.sh` and `tester/bootstrap-soak-timer.sh`: no CI run uses them.
 - **`docs/TODO.md` brought up to date.** The feature coverage list now reflects the SInput lanes (SInput, motion,
   rumble and player LED are covered; simulation controls only on the Bluepad32 lane). The NimBLE-Arduino item notes
   2.6.0 still has the `getPeerInfo()` slot bug. The Pi "dropped reports" are root-caused, and the arm64 ansible
