@@ -342,9 +342,16 @@ class SoakLog:
 
 
 def read_rows(path):
+    """The CSV's rows, minus any without a wall time: a row cut short (read while it's appended, or a session killed
+    mid-write) would otherwise break every sum over the file."""
     try:
         with open(path, newline="") as f:
-            return list(csv.DictReader(f))
+            # DictReader fills a short row's missing columns with None.
+            return [
+                r
+                for r in csv.DictReader(f)
+                if None not in r.values() and _num(r.get("wall")) is not None
+            ]
     except OSError:
         return []
 
@@ -770,12 +777,20 @@ def main(argv):
         yield_done()
         return 0
     if cmd == "report":
+        opts = {}
+        for opt in ("--last", "--since"):
+            if opt in rest:
+                i = rest.index(opt) + 1
+                if i >= len(rest):
+                    print(f"{opt}: needs a value", file=sys.stderr)
+                    return 2
+                opts[opt] = rest[i]
         try:
-            last = int(rest[rest.index("--last") + 1]) if "--last" in rest else 30
+            last = int(opts.get("--last", 30))
         except ValueError:
             print("--last: a number of sessions", file=sys.stderr)
             return 2
-        since = rest[rest.index("--since") + 1] if "--since" in rest else None
+        since = opts.get("--since")
         pos = [
             a
             for i, a in enumerate(rest)
