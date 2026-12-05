@@ -96,6 +96,7 @@ rig_lock_acquire "${wait_args[@]}" || exit $?
 # The lock was free, but a waiter may have arrived while we took it.
 if python3 host/hil/soak.py pending >/dev/null; then
   echo "idle-soak: someone started waiting for the rig as the soak took it; giving it up" >&2
+  python3 host/hil/soak.py answered  # a yield request was for this soak; a waiter's pending marker stays its own
   exit 75
 fi
 
@@ -111,7 +112,7 @@ PY
 
 echo "== idle soak: $board, $runs run(s) of $run_min min, yield check at least every $check_min min"
 echo "== session: $session"
-echo "== to stop it early: XDG_CACHE_HOME=${XDG_CACHE_HOME:-$HOME/.cache} python3 $REPO/host/hil/soak.py yield"
+printf '== to stop it early: XDG_CACHE_HOME=%q python3 %q yield\n' "${XDG_CACHE_HOME:-$HOME/.cache}" "$REPO/host/hil/soak.py"
 prof_args=()
 [ -n "$profile" ] && prof_args=(--profile "$profile")
 HIL_SOAK_DIR=$session HIL_SOAK_RUNS=$runs HIL_SOAK_RUN_S=$((run_min * 60)) HIL_SOAK_CHECK_S=$((check_min * 60)) \

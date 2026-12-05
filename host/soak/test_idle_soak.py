@@ -201,6 +201,8 @@ def _battery(dut, mac, cycle):
     time.sleep(1.0)
     try:
         return gatt.read_battery_level(mac) == level
+    except ImportError:  # dbus_fast is imported only when a read runs
+        return None
     except Exception:  # noqa: BLE001 -- a failed read is a failed check, not a crashed soak
         return False
 
@@ -308,6 +310,13 @@ def test_idle_soak(connected_dut, gamepad, bt_mac, rigcfg):
     bt.untrust(mac)
     # ended: "done" only when every run finished; a restart or a yield says so, anything else is an error.
     cycle, prev, ended, failure, late = 0, None, None, None, []
+    # A baseline before any work, so a restart before cycle 1's sample (or one _recover() papers over) is caught too.
+    try:
+        base = parse_stats(dut.command("STATS?", timeout=2.0, retries=1))
+    except Exception:  # noqa: BLE001 -- no baseline: cycle 1's sample becomes it, as before
+        base = {}
+    if base.get("up") is not None:
+        prev = (base["up"], time.time())
     last_check = time.monotonic()
 
     def cycle_work(row, t0, run_end):
@@ -332,27 +341,36 @@ def test_idle_soak(connected_dut, gamepad, bt_mac, rigcfg):
         if up is not None:
             prev = (up, wall)
 
-        dut.reset()
-        cap.drain()
-        kinds = (
-            ["button"]
-            + (["axis"] if cfg.get("axes") else [])
-            + (["hat"] if cfg.get("hats") else [])
-        )
-        for kind in kinds:
-            r = latency.input_latency(
-                dut, cap, kind, cfg, n=SAMPLES if kind != "hat" else max(4, SAMPLES // 2)
+        try:
+            dut.reset()
+            cap.drain()
+            kinds = (
+                ["button"]
+                + (["axis"] if cfg.get("axes") else [])
+                + (["hat"] if cfg.get("hats") else [])
             )
-            row[f"{kind}_p50"] = r["e2e"].get("p50")
-            row[f"{kind}_p99"] = r["e2e"].get("p99")
-            row[f"{kind}_drop"] = r["dropped"]
-        dut.reset()
-        b = _battery(dut, mac, cycle)
-        row["battery_ok"] = "" if b is None else int(b)
-        rr = _report_roundtrip(dut, cfg, mac, cycle)
-        row["reports_ok"] = "" if rr is None else int(rr)
+            for kind in kinds:
+                r = latency.input_latency(
+                    dut, cap, kind, cfg, n=SAMPLES if kind != "hat" else max(4, SAMPLES // 2)
+                )
+                row[f"{kind}_p50"] = r["e2e"].get("p50")
+                row[f"{kind}_p99"] = r["e2e"].get("p99")
+                row[f"{kind}_drop"] = r["dropped"]
+            dut.reset()
+            b = _battery(dut, mac, cycle)
+            row["battery_ok"] = "" if b is None else int(b)
+            rr = _report_roundtrip(dut, cfg, mac, cycle)
+            row["reports_ok"] = "" if rr is None else int(rr)
+            dropped = False
+        except OSError:
+            if _evdev_alive(cap.dev):
+                raise
+            # The link went mid-cycle. The next cycle's start finds the dead node, recovers and counts the drop
+            # there, after its own STATS? sample, the way the summary's connection count expects.
+            print(f"[soak] cycle {cycle}: the link dropped mid-cycle; recovering next cycle")
+            dropped = True
 
-        if RECONNECT_EVERY and cycle % RECONNECT_EVERY == 0:
+        if not dropped and RECONNECT_EVERY and cycle % RECONNECT_EVERY == 0:
             took, err = _reconnect(mac, name, cap)
             row["reconnect_s"], row["reconnect_err"] = took, err
             # How many connections the board counted for it: 1, or more when a link came up and dropped on the way

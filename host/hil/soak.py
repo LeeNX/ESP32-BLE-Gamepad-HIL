@@ -22,6 +22,7 @@ on several hosts (or, later, several on one host) can be told apart and put side
 
 import csv
 import datetime as dt
+import fcntl
 import json
 import os
 import pathlib
@@ -99,15 +100,34 @@ def _read_marker(path):
     except FileNotFoundError:
         return None
     if time.time() - st.st_mtime > STALE_S:
-        try:
-            path.unlink()
-        except OSError:
-            pass
+        _remove_stale(path, st)
         return None
     try:
         return json.loads(path.read_text() or "{}")
     except (OSError, ValueError):
         return {}
+
+
+def _remove_stale(path, st):
+    """Remove `path` only if it is still the stale file `st` describes. Writers replace markers atomically, so a fresh
+    one can land between the stat() and an unlink(), which would then delete it. Moved aside first, checked, and put
+    back (unless a newer one has arrived meanwhile) if it isn't the stale one."""
+    aside = path.with_name(f"{path.name}.{os.getpid()}.stale")
+    try:
+        os.rename(path, aside)
+    except OSError:
+        return
+    try:
+        if os.stat(aside).st_ino != st.st_ino:
+            try:
+                os.link(aside, path)  # fails if a newer one is already there: that one wins
+            except OSError:
+                pass
+    finally:
+        try:
+            os.unlink(aside)
+        except OSError:
+            pass
 
 
 def yield_requested():
@@ -137,12 +157,34 @@ def request_yield(run_id="", who="", mark_pending=False):
 
 def soak_holding():
     """True if this cache's rig-status.json says a preemptible idle soak holds the rig: the soak that reads this
-    cache's yield request. A --ram-cache soak (tester/idle-soak.sh) has its own cache; XDG_CACHE_HOME selects it."""
+    cache's yield request. A --ram-cache soak (tester/idle-soak.sh) has its own cache; XDG_CACHE_HOME selects it.
+    The status file outlives a holder killed with SIGKILL, so the lock itself must be held too."""
     try:
         st = json.loads((CACHE / "rig-status.json").read_text())
     except (OSError, ValueError):
         return False
-    return st.get("state") == "busy" and bool((st.get("run") or {}).get("preemptible"))
+    if not (st.get("state") == "busy" and bool((st.get("run") or {}).get("preemptible"))):
+        return False
+    return _lock_held()
+
+
+def _lock_held():
+    """True if someone holds rig.lock (tester/rig-lock.sh's flock): a non-blocking try that would get it says not."""
+    try:
+        fd = os.open(CACHE / "rig.lock", os.O_RDONLY)
+    except OSError:
+        return False
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        return True
+    except OSError:
+        return True  # can't tell: trust the status file
+    else:
+        fcntl.flock(fd, fcntl.LOCK_UN)
+        return False
+    finally:
+        os.close(fd)
 
 
 def yield_done():
@@ -277,7 +319,10 @@ def _dur(seconds):
 
 def _med(vals):
     vals = sorted(v for v in vals if v is not None)
-    return vals[len(vals) // 2] if vals else None
+    if not vals:
+        return None
+    mid = len(vals) // 2
+    return vals[mid] if len(vals) % 2 else (vals[mid - 1] + vals[mid]) / 2
 
 
 def summary(session_dir):
@@ -365,7 +410,7 @@ def summary(session_dir):
     lines.append("")
     if rec:
         times = sorted(_num(r["reconnect_s"]) for r in ok if _num(r.get("reconnect_s")) is not None)
-        tstr = f", median {times[len(times) // 2]:.1f} s, worst {times[-1]:.1f} s" if times else ""
+        tstr = f", median {_med(times):.1f} s, worst {times[-1]:.1f} s" if times else ""
         lines.append(f"- **Kept-bond reconnects:** {len(ok)}/{len(rec)} OK{tstr}")
         # disc= is sampled at the start of a cycle, so the reason for a drop during this reconnect is in the next row.
         next_disc = {rows[i]["cycle"]: rows[i + 1].get("disc") for i in range(len(rows) - 1)}
