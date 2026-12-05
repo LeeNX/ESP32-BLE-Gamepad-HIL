@@ -57,8 +57,16 @@ What a bump means:
   45 min, or a longer local `--wait`) is ignored as stale. `--no-wait` (how a soak takes the lock) never asks.
 - **`tester/pi-storage/`: keep a Raspberry Pi host's writes off its microSD card.** BlueZ state in RAM (written back
   at shutdown, only what changed), UPower history on tmpfs, zram-only swap, and apt not keeping `.deb`s: the files the
-  reference Pis run, installable without the ansible role. `docs/rig-build.md` "Raspberry Pi hosts: keep the writes
-  off the microSD card" says what writes and how much, and how to install, check and undo them.
+  reference Pis run, installed by `tester/bootstrap-pi-storage.sh` (below). `docs/rig-setup.md` "Raspberry Pi hosts:
+  keep the writes off the microSD card" says what writes and how much, and how to install, check and undo them.
+- **Setup scripts for everything a host needs, no configuration management.** `tester/bootstrap-host.sh` gains
+  `--bt-adapter` (`HIL_BT_ADAPTER` in `/etc/environment`, where CI's non-interactive ssh sessions see it),
+  `--disable-usb-bt <vendor:product>` (a udev rule switching off a second controller) and `--no-tailscale`, and now
+  also adds the user to `bluetooth` and `systemd-journal` and sets `kernel.dmesg_restrict=0` (Ubuntu's 1 stopped
+  preflight). New `tester/bootstrap-pi-storage.sh` installs `tester/pi-storage/` (`--now`, `--status`, `--remove`).
+  New `tester/bootstrap-remote-ssh.sh` sets up the ssh link to a second BLE host: `tunnel-key` / `allow-tunnel` for
+  manual sessions, `ci-hop` / `allow-ci-hop` for CI's arm64 target, each writing its restricted `authorized_keys`
+  line. `docs/rig-setup.md` says what each host needs and which script does it.
 
 ### Changed
 
@@ -71,6 +79,17 @@ What a bump means:
   rumble and player LED are covered; simulation controls only on the Bluepad32 lane). The NimBLE-Arduino item notes
   2.6.0 still has the `getPeerInfo()` slot bug. The Pi "dropped reports" are root-caused, and the arm64 ansible
   setup is done. Open items are listed first, easiest first, done items last.
+- **README split into docs.** The README (1,076 lines) keeps the overview, the diagram (now with the second BLE
+  hosts), layout, profiles, a short setup and a docs index; the rest moved unchanged to `docs/rig-setup.md`,
+  `docs/serial-protocol.md`, `docs/sinput.md`, `docs/observer-matrix.md`, `docs/benchmarking.md`, `docs/boards.md`
+  and `docs/ci.md`, and "Rig hardware TODO" to `docs/TODO.md` "Rig hardware". Comments and docs that pointed at
+  README sections point at the new pages. `docs/remote-ble-host.md` is brought up to date: the reference hosts,
+  the setup scripts, board identity, adapter pinning, the Pi's late input and `0x3e` retries.
+
+### Fixed
+
+- **`tester/bootstrap-host.sh` on a minimal image:** `update-locale` comes from `locales`, which it now installs next
+  to `locales-all`; without it the script stopped there.
 
 ## [0.12.0] — 2026-12-04
 

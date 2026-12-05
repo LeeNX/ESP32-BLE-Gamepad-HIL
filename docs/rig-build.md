@@ -43,7 +43,7 @@ problem. **USB is.**
 Whatever you pick: keep the ESP32 boards' USB controller free of unrelated
 load (especially storage), use a powered hub for the boards, and prefer
 flashing through a UART bridge over a board's native USB port where you have
-the choice (README "ESP32-S3 dual-USB-C setup").
+the choice ([`docs/boards.md`](boards.md#esp32-s3-dual-usb-c-setup)).
 
 Before buying hardware, read [rig-host-selection.md](rig-host-selection.md). It covers hubs,
 the Bluetooth dongle, power use per host, and how to track down a USB reset.
@@ -89,7 +89,7 @@ moved from a second-tier hub port to a first-tier one in the "Case study" in
 The three boards, each in its own small clear tub — keeps bare header pins
 from shorting against a neighbor or the case, and makes it obvious at a
 glance which enclosure holds which board when you need to unplug one. The red
-UART bridge board is the ESP32-C3's (see README "ESP32-C3 serial bridge") —
+UART bridge board is the ESP32-C3's (see [`docs/boards.md`](boards.md#esp32-c3-serial-bridge)) —
 it needs a second USB port beyond the board's own native USB.
 
 *(More photos welcome — drop additional files in `docs/rig-build/` and add
@@ -106,7 +106,7 @@ rather than merely working:
 | microSD card, 8GB minimum | this rig's card is 14.8GB with 4.1G (31%) actually used — 8GB is workable but tight once you add OS + repo + a few bundles/results; go bigger if you'll keep much history around |
 | Official/adequate Raspberry Pi PSU | undervoltage is the classic source of Pi flakiness under USB load — don't reuse a random phone charger |
 | Powered USB hub | **MCU boards plug into the hub, not the Pi's own ports** — flashing draws real current, and the Pi's onboard ports share a tight power budget with the board itself (see "USB" in the specs table below) |
-| FTDI/USB-serial bridge(s) → **directly** into the Pi | unlike the MCU boards, plug the UART bridge(s) (e.g. the ESP32-C3's, see README "ESP32-C3 serial bridge") straight into the Pi rather than through the hub — it's a low-current signal path, and one fewer hop for it to glitch |
+| FTDI/USB-serial bridge(s) → **directly** into the Pi | unlike the MCU boards, plug the UART bridge(s) (e.g. the ESP32-C3's, see [`docs/boards.md`](boards.md#esp32-c3-serial-bridge)) straight into the Pi rather than through the hub — it's a low-current signal path, and one fewer hop for it to glitch |
 | Short, well-shielded USB cables | a long or cheap cable is the usual cause of a "board that only works if you jiggle it" — voltage drop and signal integrity both suffer over length |
 | A few transparent containers (the "so it looks cool" tax) | keeps bare header pins from shorting against a neighbor or the case (see the photo above) — food-storage tubs work fine; expect your household's resident Significant Other to have opinions about which ones went missing from the kitchen |
 
@@ -153,83 +153,8 @@ straight into the Pi and the MCU boards on the powered hub, above.
 
 ## Raspberry Pi hosts: keep the writes off the microSD card
 
-A HIL run makes the host's own services write to disk far more than a normal
-Pi does, and on a microSD card that costs twice: card wear, and an `fsync`
-that now and then takes most of a second. The second one shows up in the
-tests. bluetoothd does its writes on its main loop, so while one waits, BLE
-input waits too. That was the Pi's "lost input report" in CI, root-caused in
-[`docs/bluez-cache-fsync.md`](bluez-cache-fsync.md).
-
-What writes, measured on a Pi 4 during an idle soak (2026-12-04):
-
-| Writer | What | How much |
-|---|---|---|
-| bluetoothd | `cache/<peer>` rewritten unchanged when a scanned device expires; a bonded board's `info` + `attributes` rewritten, mostly unchanged, on every reconnect | ~250 KiB per reconnect, plus input stalls of up to ~1 s |
-| upowerd | four battery-history files per device, rewritten on every battery level change (the tests set it over and over) | with bluetoothd's: ~580 KiB a minute |
-| swap | Raspberry Pi OS's default `zram+file` swap backs zram with a file on the card | ~550 MB of card, and writes under memory pressure |
-| apt | keeps every downloaded `.deb` | card space |
-
-The fixes, all in [`tester/pi-storage/`](../tester/pi-storage/). These are
-the files the reference Pis run; on a PC with SATA/NVMe storage you don't need
-them.
-
-| File | Installs to | Does |
-|---|---|---|
-| `hil-bt-state-ram` + `hil-bt-state-ram.service` | `/usr/local/sbin/`, `/etc/systemd/system/` | Before bluetoothd starts: copies `/var/lib/bluetooth` into a 16 MiB tmpfs mounted over it (the card's copy stays reachable under `/run/hil-bt-state/disk`). At shutdown, after bluetoothd stops: writes back only the files whose contents changed (`rsync --checksum --delete`). `cache/` is never copied and starts empty after every boot. `hil-bt-state-ram sync` writes back on demand. |
-| `var-lib-upower.mount` | `/etc/systemd/system/` | A 4 MiB tmpfs over `/var/lib/upower`. UPower still works (the battery tests read it over D-Bus); its history starts empty after every boot. |
-| `10-zram-only.conf` | `/etc/rpi/swap.conf.d/` | Swap on zram only. Raspberry Pi OS (`rpi-swap`) only; takes effect at the next boot. |
-| `99-no-keep-downloaded.conf` | `/etc/apt/apt.conf.d/` | apt deletes `.deb`s after installing them. |
-
-Install (as root, with no test running; restarting bluetooth drops every BLE
-link):
-
-```sh
-cd ~/ESP32-BLE-Gamepad-HIL/tester/pi-storage
-sudo apt install rsync
-sudo install -m 0755 hil-bt-state-ram /usr/local/sbin/
-sudo install -m 0644 hil-bt-state-ram.service var-lib-upower.mount /etc/systemd/system/
-sudo install -m 0644 99-no-keep-downloaded.conf /etc/apt/apt.conf.d/
-[ -d /etc/rpi/swap.conf.d ] && sudo install -m 0644 10-zram-only.conf /etc/rpi/swap.conf.d/
-sudo systemctl daemon-reload
-sudo systemctl enable hil-bt-state-ram.service var-lib-upower.mount
-sudo reboot   # or now: systemctl stop bluetooth upower; systemctl start hil-bt-state-ram var-lib-upower.mount; systemctl start bluetooth upower
-```
-
-Check after the reboot:
-
-```sh
-findmnt /var/lib/bluetooth /var/lib/upower   # both tmpfs
-systemctl status hil-bt-state-ram            # "... in RAM (N KiB)"
-swapon --show                                # only /dev/zram0
-```
-
-The cost: a power cut (no clean shutdown) loses BlueZ changes since boot. A
-bond made since then is gone and the board is paired again on the next run,
-which the harness does by itself. Pull the plug only after `sudo
-hil-bt-state-ram sync`, or after a clean `shutdown`.
-
-To undo, stop bluetooth first: the state unit only unmounts once bluetoothd
-has stopped (with it running, it writes back and stays mounted).
-
-```sh
-sudo systemctl stop bluetooth upower
-sudo systemctl disable --now hil-bt-state-ram.service var-lib-upower.mount   # writes back, unmounts
-sudo systemctl start bluetooth upower
-# then remove the files listed above and run systemctl daemon-reload
-```
-
-The harness's own writes are separate. An idle soak on a Pi
-(`tester/idle-soak.sh`) keeps its sessions under `/tmp/esp32-hil-soak`, and
-with `--ram-cache` the harness cache too (rig lock, `rig-status.json`,
-`state.json`, yield requests). That only works where nothing else drives
-the same boards, because the lock then only covers runs that use the same
-cache. The MCU logs in the checkout's `results/` still go to the card.
-
-An earlier, narrower fix put only `cache/` on tmpfs (0 of 20 sessions stalled,
-3 of 20 before). BlueZ state in RAM covers that and the bond rewrites, so use
-one or the other, not both. The real fix is in BlueZ: a patch that skips the
-unchanged rewrite was sent upstream on 2026-12-04 (see
-[`docs/bluez-cache-fsync.md`](bluez-cache-fsync.md)).
+Moved to [`docs/rig-setup.md`](rig-setup.md#raspberry-pi-hosts-keep-the-writes-off-the-microsd-card),
+with the script that installs it (`tester/bootstrap-pi-storage.sh`).
 
 ## Raspberry Pi 3B+ numbers (the original reference rig)
 
@@ -264,7 +189,7 @@ needed, see `host/hil/sysinfo.py`) from a real 3-board run.
 - **CPU headroom is generous.** Even a Pi 3B+'s 4 cores are barely troubled
   running 3 boards' phase-2 in parallel. Don't over-spec for CPU here.
 - **Budget USB ports per board, not per rig.** Most boards need one; the
-  ESP32-C3 needs two (native + bridge — README "ESP32-C3 serial bridge"). The
+  ESP32-C3 needs two (native + bridge — [`docs/boards.md`](boards.md#esp32-c3-serial-bridge)). The
   Pi's own ports run out fast once a couple of boards are wired — plan on a
   powered hub, not just the onboard ports (also keeps flashing/serial traffic
   from browning out on the Pi's own USB power budget).

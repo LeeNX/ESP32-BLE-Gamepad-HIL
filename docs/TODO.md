@@ -96,8 +96,8 @@ and the SInput lanes cover the SInput-only features. What's left:
     Not the controller: the reports reached the HCI on time and then sat in
     bluetoothd while its main loop was blocked by `fsync` of unchanged GATT
     cache files on the microSD (#108, `docs/bluez-cache-fsync.md`). Fixed on
-    the Pis by keeping BlueZ state off the card (ansible `hil` role: first
-    `cache/` on tmpfs, now all of `/var/lib/bluetooth` in RAM), with
+    the Pis by keeping BlueZ state off the card (first `cache/` on tmpfs, now
+    all of `/var/lib/bluetooth` in RAM: `tester/bootstrap-pi-storage.sh`), with
     `rig.evdev_settle_scale = 2` (#106) as a fallback. Still open: the
     BlueZ patch sent upstream on 2026-12-04 landing (#107 tracks it), and,
     with the cause known, a run of green arm64 pushes for the gate above.
@@ -131,7 +131,7 @@ and the SInput lanes cover the SInput-only features. What's left:
   conn-info`: link RSSI, TX power) needs `CAP_NET_ADMIN`, and the bot user gets
   `Permission Denied`. If the advertising numbers don't explain enough: a
   root-owned helper that only reads conn-info for an adapter and address, with
-  one sudoers line for it, from the ansible `hil` role, sampled with
+  one sudoers line for it (`tester/bootstrap-host.sh` would install both), sampled with
   `STATS?`. The Bluepad32 lane needs no permission: the observer can read the
   link RSSI itself (BTstack `gap_read_rssi`) into its `stats?`.
 - [ ] **Hardware qualification runner (side project).** Telling the bad
@@ -243,16 +243,44 @@ and the SInput lanes cover the SInput-only features. What's left:
   `IDENT?`, `SETTINGS?`, `FACTORYRESET`; the harness sets them at setup
   (`hil/identity.py`, `[board.<b>] ble_name`, `rig.ble_allow`). Two boards of one kind
   sharing "HILpad esp32dev" let the Pi 4 pair mimir's board mid-CI on
-  2026-12-03; see the README's serial protocol table and the CHANGELOG.
-- [x] **The arm64 remote host in the ansible role.** Done (checked
-  2026-12-05): the role sets up the bot user and its keys, what
-  `tester/bootstrap-host.sh` and `tester/bootstrap-sinput.sh` do, the
-  bluetooth restart sudo rule, `HIL_BT_ADAPTER`, the `systemd-journal`
-  group, the forward-only tunnel key on mimir, and both ends of the CI hop
-  (mimir's `id_hil-arm64` key, `Host hil-arm64` and known host; the Pi's
-  `from=… permitlisten=…` line). By hand still: listing the next Pi
-  kernel's `hid-sinput` `.deb` before it boots (the role reports a missing
-  one), and the per-run RFC2217 server and tunnel (the CI job starts them).
+  2026-12-03; see `docs/serial-protocol.md` and the CHANGELOG.
+- [x] **Setting up a second BLE host without hand steps.** Done
+  (2026-12-05): `tester/bootstrap-host.sh` (`--bt-adapter`,
+  `--disable-usb-bt`, the `bluetooth` / `systemd-journal` groups, a readable
+  kernel log), `tester/bootstrap-pi-storage.sh` and
+  `tester/bootstrap-remote-ssh.sh` (the tunnel and CI hop keys and their
+  restricted `authorized_keys` lines), described in `docs/rig-setup.md`. By
+  hand still: staging the next kernel's `hid-sinput` `.deb` before it boots,
+  and the per-run RFC2217 server and tunnel (the CI job starts them).
+
+## Rig hardware
+
+Physical additions from the 2026-09-11 rig-crash investigation (the USB bus
+wedge on the Pi 3B+). The firmware half (the activity / connection LEDs,
+`TEMP?`) is already in; these need parts and a soldering iron.
+
+- [ ] **Clean power-off button** (Pi tester): `dtoverlay=gpio-shutdown` in the
+  Pi's `config.txt` + a momentary switch on GPIO3/GND. No code: it's built
+  into Raspberry Pi OS and does a proper clean shutdown.
+- [ ] **Wire the per-MCU status LEDs.** Firmware support is in for both
+  activity (`LED ON|OFF` + the automatic pulse-on-command) and connection
+  (steady on while BLE-connected), see `docs/serial-protocol.md`. Still needs
+  an LED + resistor per board per LED: parts list, resistor sizing, a
+  pluggable move-between-boards approach and per-board GPIO conflicts to avoid
+  are in `docs/rig-hardware.md`. Once wired, set
+  `[board.<name>].led_pin` / `.conn_led_pin` in `hil_config.local.toml`, or
+  export `$HIL_LED_PIN_<BOARD>` / `$HIL_CONN_LED_PIN_<BOARD>` before building
+  (wins, no config edit; handy from a CI runner). Both `builder/build.sh` (the
+  bundle path CI and the tester use) and `conftest.py`'s direct-from-source
+  build pick it up.
+- [ ] **Ambient box temperature / humidity sensor** (e.g. a BME280 / SHT31 on
+  I2C to a Pi tester, or a USB one on a PC): cheap, and drops straight into
+  `tester/rig-lock.sh`'s `health-timeline-*.csv` sampler as one more column.
+- [ ] **Hard reset / power-cycle button** (Pi tester): the Pi has no native
+  reset line, so this means a relay or smart plug cutting 5 V. Pair it with
+  `gpio-shutdown` (press = clean shutdown first) rather than a raw kill
+  switch: cutting power to a live system is the same risk as the crash that
+  prompted this list.
 
 ## Idle soak: long-run testing on an idle rig
 
@@ -382,14 +410,15 @@ a few minutes of a CI run asking for it.
   `/tmp/esp32-hil-soak`; `--ram-cache` also moves the harness cache there.
   That cuts SD-card writes, but doesn't end them: the MCU logs in the
   checkout's `results/` and BlueZ's bond files are still on disk; see
-  `docs/rig-build.md` "Raspberry Pi hosts: keep the writes off the microSD
+  `docs/rig-setup.md` "Raspberry Pi hosts: keep the writes off the microSD
   card" for the host side),
   `summary.md` per run. The kept-bond reconnect runs every 5th cycle
   (`--reconnect-every`): each one makes BlueZ rewrite the bond's files,
-  unchanged (in RAM on the Pis since 2026-12-04, see `docs/rig-build.md`).
+  unchanged (in RAM on the Pis since 2026-12-04, see `docs/rig-setup.md`).
   Still to do: on a yield, the matrix-style BlueZ
   reset (today the soak disconnects and keeps the bond), and `--copy-to`
-  needs a restricted key from the ansible role.
+  needs a restricted key on the copy target (rsync only, like
+  `tester/bootstrap-remote-ssh.sh` does for the tunnel).
 - [x] **Same firmware image for the whole session.** A leak test only means
   something if the device keeps running without a reflash or reset. Use the
   ordinary CI firmware (the most honest leak test), not a heap-tracing build.

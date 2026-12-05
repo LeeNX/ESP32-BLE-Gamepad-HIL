@@ -125,7 +125,7 @@ bluetoothd rewrites:
 
 - **BlueZ state in RAM on the Pis** (since 2026-12-04): all of `/var/lib/bluetooth` on a tmpfs, written back to the
   card at shutdown, only what changed. It also takes the bond rewrites on every reconnect off the card. Files and
-  install steps: [`docs/rig-build.md`](rig-build.md) "Raspberry Pi hosts: keep the writes off the microSD card".
+  install steps: [`docs/rig-setup.md`](rig-setup.md) "Raspberry Pi hosts: keep the writes off the microSD card".
 - **`cache/` on tmpfs** (the first fix, the 0/20 row above): a oneshot unit before `bluetooth.service` mounted a tmpfs
   over every `/var/lib/bluetooth/<adapter>/cache`, bonds left on disk. Replaced by the state in RAM, which covers it.
 - **`rig.evdev_settle_scale = 2`** on the Pi 3B+ (#106): longer collect windows for late input. A fallback now.

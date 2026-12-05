@@ -113,7 +113,7 @@ def rigcfg(pytestconfig):
         b["profile"] = pytestconfig.getoption("profile")
     # flash_port defaults to the command port -- only boards whose flash channel
     # and command channel are physically different interfaces set it (esp32-c3
-    # with an external UART bridge; see README "ESP32-C3 serial bridge").
+    # with an external UART bridge; see docs/boards.md "ESP32-C3 serial bridge").
     b["flash_port"] = pytestconfig.getoption("flash_port") or b.get("flash_port") or b["port"]
     # The name the firmware advertises with no --name / $HIL_DEVICE_NAME override:
     # "<rig.device_name> <board>", except the `local` dev profile which uses
@@ -203,7 +203,7 @@ def firmware(rigcfg, pytestconfig):
     ]
     # platformio.ini resolves the library-under-test via symlink://${sysenv.HIL_LIB_DIR}
     env = {**os.environ, "HIL_LIB_DIR": rigcfg["rig"].get("lib_dir", "")}
-    # Status LED GPIOs (docs/rig-hardware.md, README "Rig hardware TODO"):
+    # Status LED GPIOs (docs/rig-hardware.md, docs/TODO.md "Rig hardware"):
     # $HIL_LED_PIN_<BOARD> / $HIL_CONN_LED_PIN_<BOARD> win over hil_config.toml
     # [board.*].led_pin/.conn_led_pin -- same precedence as builder/build.sh,
     # for parity between the bundle-build path (used on the tester) and this

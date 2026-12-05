@@ -1,0 +1,103 @@
+# Serial protocol (`firmware/src/hil_runner.cpp`)
+
+Part of the [ESP32-BLE-Gamepad HIL rig](../README.md) docs.
+
+115200 8N1, one `\n`-terminated command per line, one reply line each. The boot
+banner and any debug lines are skipped by the host.
+
+| Command | Reply |
+|---|---|
+| `PING` | `PONG` |
+| `ID?` | `ID hil_runner profile=… board=… built=…` |
+| `NAME?` | `NAME <advertised BLE name>` — `getDeviceName()`; `HILpad <board>`, or `HILdev <board>` / a `-D HIL_DEVICE_NAME` override for the `local` profile |
+| `NAME <text>` / `NAME -` | `OK name=<name> restarting` (or `… unchanged`) — store (or clear) the advertised name in NVS, ≤ 18 printable chars, and restart to apply it; `ERR range` / `ERR args` / `ERR nvs`. Set by the harness from `[board.<b>] ble_name` (`hil/identity.py`) |
+| `ALLOW <addr>[,<addr>…]` / `ALLOW -` | `OK allow=<addrs\|->` — only these hosts may connect (or any host): NimBLE's filter accept list + an advertising connect filter, stored in NVS (the `OK` confirms the stored list), ≤ 4 addresses (each as public and random). Applied at once with no host connected; with one connected, a host the list leaves out is disconnected and the list goes into the controller once nothing is connected; `ERR args` / `ERR range`. Set by the harness to the host under test |
+| `BAN CURRENT` / `BAN <addr>` / `UNBAN <addr>` / `BAN -` | `OK ban=<addrs\|->` — keep a host off: the connected one (by identity address, so a host with changing private addresses is caught once it has paired) or an address, ≤ 4, stored in NVS; `BAN -` clears them. A banned host is disconnected as soon as it connects and its bond dropped (enforced by the firmware: the accept list can only allow). The harness lifts a ban on its own host. `ERR notconnected` / `ERR args` / `ERR range` |
+| `BAN?` | `BAN <addrs\|->` |
+| `IDENT?` | `IDENT stored=<0\|1> allow=<addrs\|-> ban=<addrs\|->` — whether a name is stored (else the built-in one is advertised), the accept list and the banned hosts |
+| `SETTINGS?` | `SETTINGS board=<b> profile=<p> slot=<n> bonds=<n> allow=<addrs\|-> ban=<addrs\|-> stored=<0\|1> name=<advertised name>` — every setting in one line; the name is last, as it may contain spaces |
+| `FACTORYRESET` | `OK factoryreset restarting` — erase NVS (stored name, accept list, bans, every bond) and restart on the built-in defaults, on the same OTA slot; `ERR nvs` |
+| `ADDR?` | `ADDR <aa:bb:cc:dd:ee:ff>` — this board's own BLE address (`NimBLEDevice::getAddress()`), e.g. to point a Bluepad32 observer's `allow <addr>` at it |
+| `SLOTS?` | `SLOTS running=<n> boot=<n> count=<n> <i>=<sha256>/<state>/<project>/<version> …` (or `<i>=empty`) — the OTA app slots; only meaningful on a board flashed with a multi-slot bundle (`docs/multislot-ota.md`). `running=-1` means a factory app (the observer's single-app layout) |
+| `BOOT <n> [WIPE]` | `OK`, then the board restarts into OTA slot `<n>` (`WIPE`: NVS — bonds — erased first); `<n>` is a single digit. `ERR no_such_slot` / `slot_empty` / `image_invalid` / `nvs_erase_failed` / `args` — any `ERR` leaves the next-boot slot unchanged. What `tester/flash.py` uses to switch a multi-slot board, `docs/multislot-ota.md` |
+| `CONFIG?` | `CONFIG buttons=… hats=… axes=… special=… axesMin=… axesMax=… vid=… pid=… ver=… reportId=… feat=… out=… profile=… libsha=…` — `libsha` is the ESP32-BLE-Gamepad commit this build embeds (`-D HIL_LIB_SHA`, set by `builder/build.sh`; `"unknown"` for a from-source dev build). `conftest.py`'s `dut` fixture checks it against the flashed bundle's `manifest.json` `lib_sha` to catch a stale/wrong flash — same board/profile/layout can still be the wrong build |
+| `DIS?` | `DIS model=… serial=… fw=… hw=… sw=… mfr=…` — the DIS strings the firmware configured |
+| `PNP?` | `PNP vidsrc=1 vid=… pid=… ver=…` |
+| `RSIZE?` | `RSIZE report=<n> descriptor=<n>` |
+| `RMAP?` | `RMAP <len> <hex>` — the generated HID report descriptor bytes |
+| `PEERINFO?` | `PEER interval=<1.25ms units> latency=<n> timeout=<10ms units> mtu=<n>` / `ERR notconnected` |
+| `BEGIN` | `OK` — handshake only; `bleGamepad.begin()` already ran in `setup()` |
+| `CONN?` | `CONN 0` / `CONN 1` |
+| `BONDS?` | `BONDS <n> [<mac> …]` — peers this board has a stored bond for |
+| `CLEARBONDS` | `OK cleared=<n> remaining=<n> rc=<n>` — `ble_store_clear()`; drop stale bonds (also "forget" the device host-side) |
+| `PRESS <n>` / `RELEASE <n>` | `OK` / `ERR range` |
+| `TPRESS <n>` / `TRELEASE <n>` | `T <micros>` — like PRESS/RELEASE, replies `micros()` captured just before `sendReport()` |
+| `BURST <btn> <count> <gap_us>` | `BURST OK <count> <elapsed_us>` — `count` ≤ 2000 |
+| `SPECIAL PRESS\|RELEASE <0..7>` | `OK` / `ERR disabled` |
+| `AXIS <x\|y\|z\|rx\|ry\|rz\|s1\|s2> <int16>` | `OK` / `ERR disabled` |
+| `HAT <1..4> <0..8>` | `OK` / `ERR disabled` |
+| `BATTERY <0..100>` | `OK` |
+| `POWERSTATE <info> <discharging> <charging> <level>` | `OK` — 2-bit fields for `setPowerStateAll()` |
+| `FEATURE?` | `FEATURE recv=0\|1 <hex>` — `isFeatureReceived()` + `getFeatureBuffer()` |
+| `FEATURE SET <hex>` | `OK` — `setFeatureBuffer()` |
+| `OUTPUT?` | `OUTPUT recv=0\|1 <hex>` — `isOutputReceived()` + `getOutputBuffer()` |
+| `RESET` | `OK` — zero buttons, axes, hats (and IMU + touch on `sinput`) |
+| `SIM <rudder\|throttle\|accelerator\|brake\|steering> <int16>` | `OK` / `ERR disabled` / `ERR control` / `ERR range` — a Simulation Controls value (`maxfeat`: accelerator, brake); `CONFIG?` lists the enabled ones as `sim=` |
+| `MOTION <gx> <gy> <gz> <ax> <ay> <az>` | `OK` / `ERR range` / `ERR disabled` — `sinput` only: raw int16 gyro + accel counts into the SInput report's IMU block |
+| `TOUCH <0\|1> <x> <y> <pressure>` | `OK` / `ERR range` / `ERR disabled` — `sinput` only: touchpad finger; pressure 0 = lifted |
+| `RUMBLE?` / `RGB?` / `PLED?` | `RUMBLE recv=0\|1 left=<n> right=<n>` / `RGB recv=0\|1 r= g= b=` / `PLED recv=0\|1 <n>` / `ERR disabled` — `sinput` only: what the host last sent (haptic type 2 amplitudes, RGB, player LED index). `recv=1` means new since the last query |
+| `TEMP?` | `TEMP <celsius>` — on-die temp sensor, all 3 boards (`firmware/include/hil_stats.h`). C3/S3: the IDF driver over 20–100 °C (Arduino's `temperatureRead()` uses 10–50 °C, and these chips idle above 50, so it read pinned at the top). Classic esp32: an undocumented ROM function, uncalibrated, reads high, in 0.56 °C (1 °F) steps. A trend indicator, not a precise value |
+| `STATS?` | `STATS up=<ms> reset=<reason> temp=<°C> cpu0=<%> [cpu1=<%>] bt=<%> heap=<b> heap_min=<b> heap_big=<b> conn=<0\|1> stack_loop=<b> stack_ble=<b> reports=<n> rssi=<dBm> links=<n> link_ms=<ms> disc=<reason> took_us=<us>` — MCU health for the trend log (`host/hil/mcustats.py`). CPU figures are % of one core since the previous `STATS?`: `cpuN` = 100 − that core's idle task (the loop task polls serial without sleeping, so its core reads ~100%); `bt` = the Bluetooth tasks (`nimble_host` + `btController`). `heap_min` = lowest free heap since boot; `stack_*` = least free stack ever, bytes; `reports` = input reports sent since boot; `reset` = why the chip last restarted (`brownout`, `panic`, `task_wdt`, …). `rssi` = the connected host's signal as the board receives it; `links` = connections since boot; `link_ms` = how long the current one has been up (`na` with none); `disc` = why the last one ended, as the board saw it: an HCI reason (`0x13` the host closed it, `0x08` supervision timeout, `0x3e` never established, …) or `hsN` for a NimBLE host error. `up` is 64-bit (no wrap at 49.7 days). Unmeasurable values read `na`. Takes ~5 ms on the MCU |
+| `TASKS?` | `TASKS span_ms=<n> <task>:<cpu %>:<least free stack> …` — a one-line "top": every FreeRTOS task's share of one core since the previous `TASKS?`, and its stack low-water mark in bytes |
+| `LED ON\|OFF` | `OK` / `ERR unsupported` — explicit override of the activity LED; `ERR unsupported` until `HIL_LED_PIN` is wired + set for that board (see "Rig hardware TODO") |
+| `LED <r> <g> <b>` | `OK` / `ERR range` / `ERR unsupported` — set an RGB activity LED (`led_pin = "RGB<gpio>"`) to a colour, 0..255 each; `ERR unsupported` on a single-colour LED. Held until the next non-LED command |
+| `LED?` | `LED rgb <gpio>` / `LED mono <gpio>` / `LED none` — which kind of activity LED this build drives |
+
+Every command also pulses the same LED for ~30ms as a received-activity
+indicator (non-blocking — see `ledPulse()`/`ledService()` in
+`hil_runner.cpp`), so a healthy board visibly flickers while a test run talks
+to it and goes dark if the link dies mid-run. A second, independent LED
+(`HIL_CONN_LED_PIN`, no serial command — it just mirrors `CONN?`) stays
+steady on while BLE-connected. Wiring guide for both: `docs/rig-hardware.md`.
+With `led_pin = "RGB<gpio>"` (e.g. the ESP32-S3 DevKitC-1's onboard RGB LED,
+`RGB48`) the one activity LED shows both: a state colour (blue advertising,
+green connected) with white/red flashes for commands/errors — see
+`docs/rig-hardware.md` "RGB status LED".
+
+`begin()` runs in `setup()` (like `TestAll.ino`): calling it lazily from
+`loop()` on the BEGIN command wedged the NimBLE server task on the classic
+ESP32. So the firmware always advertises once booted; each board carries a
+distinct name (`HILpad esp32dev` / `esp32c3` / `esp32s3`) so the harness bonds
+the right one. The name is set at build time (`HIL_DEVICE_NAME` in
+`hil_profile.h`) and reported live over serial (`NAME?`). Keep it **≤ 18
+chars**: it shares the 31-byte legacy advertising packet with the flags,
+appearance and HID service UUID, and NimBLE drops the service UUID (then the
+name) once it overruns. The `local` profile defaults to `HILdev <board>`;
+override it per box with `$HIL_DEVICE_NAME` or `builder/build.sh --name "…"` —
+so a developer's board never collides with the rig, or with another dev, in a
+shared BLE space.
+
+Two boards of the same kind on one site (a spare on another host in range)
+still share the built-in name, so a host pairing by name can take the wrong
+one. A board can store its own name and the hosts it accepts, in NVS:
+`NAME <text>` / `ALLOW <addr>` above. The harness (`host/hil/identity.py`) sets
+both at setup, before pairing: the name from `[board.<b>] ble_name` in
+`hil_config.local.toml` (none = the built-in name, and a stored one is
+cleared), and this host's adapter as the only host the board accepts
+(`rig.ble_allow = false` turns that off). A host's name isn't visible at
+connect time, only its address, so the accept list is by address. The
+Bluepad32 lane, where an observer board is the host, clears it.
+
+Hand-test: `python3 -m serial.tools.miniterm <port> 115200`, type `PING`,
+`CONFIG?`, `CONN?`, `PRESS 5`, `AXIS x 16000`, `HAT 4 3`.
+
+## How pairing works
+
+BlueZ needs a registered agent to confirm even a no-MITM "Just Works" pairing,
+and an agent only lives as long as the `bluetoothctl` that registered it. BlueZ
+5.82 additionally drops discovered-but-unconnected devices the moment scanning
+stops, and its `NoInputNoOutput` agent still prompts `[agent] Accept pairing
+(yes/no)`. So `host/hil/bluetooth.py` keeps one long-lived `bluetoothctl`
+session (`BtCtl`) open for the whole run: it holds the agent, keeps discovery
+running, auto-answers any `(yes/no)` prompt with `yes`, and drops any bond it
+has no state record for (unknown provenance → re-pair).

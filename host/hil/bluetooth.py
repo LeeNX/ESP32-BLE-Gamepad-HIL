@@ -23,11 +23,11 @@ ever see bluetoothd's *default* controller.
 (`hci1`) or, better, its BD address (`18:69:45:F3:4C:D3`) -- the address
 survives re-enumeration, the index doesn't. Unset: the only controller if
 there's just one, else `hci0` (with a warning). `python -m hil.bluetooth
-adapter` prints what that resolves to. See README "Bluetooth adapter".
+adapter` prints what that resolves to. See docs/rig-setup.md "Bluetooth adapter".
 
 Manual equivalent: `bluetoothctl` -> `select <addr>` / `scan on` / `pair` /
-`trust` / `connect` (answer the pairing prompt `yes`); see README "Setup /
-Tester".
+`trust` / `connect` (answer the pairing prompt `yes`); see docs/rig-setup.md
+"Tester".
 """
 
 import functools
