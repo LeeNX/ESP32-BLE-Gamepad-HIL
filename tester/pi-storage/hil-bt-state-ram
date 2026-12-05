@@ -1,0 +1,105 @@
+#!/bin/sh
+# docs/rig-build.md "Raspberry Pi hosts: keep the writes off the microSD card".
+#
+#   hil-bt-state-ram start   before bluetoothd: /var/lib/bluetooth into a tmpfs mounted over it
+#   hil-bt-state-ram stop    after bluetoothd: write it back to the card, then unmount
+#   hil-bt-state-ram sync    write it back now, leave it mounted
+#
+# bluetoothd rewrites a bonded device's <adapter>/<peer>/info and attributes
+# (temp file + fsync + rename) on every reconnect, mostly with nothing changed
+# (~250 KiB of microSD writes per reconnect on a Pi 4, 2026-12-04), and
+# cache/<peer> on its main loop. In RAM those cost nothing; the card is
+# written once, at shutdown, and only with files whose contents changed
+# (rsync --checksum). A power cut loses what changed since boot: new bonds
+# are paired again on the next run.
+#
+# The card's directory stays reachable at $DISK (a bind mount) while the tmpfs
+# hides it. cache/ is never copied either way: it starts empty after every boot.
+set -eu
+
+STATE=/var/lib/bluetooth
+RUN=/run/hil-bt-state
+DISK=$RUN/disk
+
+# Files outside cache/: what the copy in must reproduce.
+count() {
+	find "$1" -path '*/cache' -prune -o -type f -print | wc -l
+}
+
+# The card's side must really be the card: written back to a tmpfs, --delete
+# would agree with an empty state and the next start would copy nothing in.
+disk_is_card() {
+	[ "$(stat -f -c %T "$DISK")" != tmpfs ]
+}
+
+copy() {  # copy <from> <to> [rsync options]
+	from=$1 to=$2
+	shift 2
+	rsync -a --checksum --exclude='/*/cache/*' "$@" "$from/" "$to/"
+}
+
+start() {
+	if mountpoint -q "$STATE"; then
+		echo "hil-bt-state-ram: $STATE is already a mount point, nothing to do"
+		return 0
+	fi
+	mkdir -p "$DISK"
+	chmod 0700 "$RUN"
+	mount --bind "$STATE" "$DISK"
+	# Private, or the tmpfs mounted on $STATE next is mounted on $DISK too: /
+	# is a shared mount, so a bind of a directory in it joins its peer group.
+	mount --make-private "$DISK"
+	if ! disk_is_card; then
+		umount "$DISK"
+		echo "hil-bt-state-ram: $DISK isn't the card's directory; $STATE left on disk" >&2
+		return 1
+	fi
+	mount -t tmpfs -o size=16M,mode=0700,nosuid,nodev,noexec hil-bt-state "$STATE"
+	if ! copy "$DISK" "$STATE" || [ "$(count "$STATE")" -ne "$(count "$DISK")" ]; then
+		# Back to the card rather than a bluetoothd with no bonds.
+		umount "$STATE"
+		umount "$DISK"
+		echo "hil-bt-state-ram: copying into RAM failed; $STATE left on disk" >&2
+		return 1
+	fi
+	echo "hil-bt-state-ram: $STATE in RAM ($(du -sk "$STATE" | cut -f1) KiB)"
+}
+
+sync_back() {
+	if ! mountpoint -q "$DISK"; then
+		echo "hil-bt-state-ram: not active, nothing to write back"
+		return 1
+	fi
+	if ! disk_is_card; then
+		echo "hil-bt-state-ram: $DISK isn't the card's directory; not writing back" >&2
+		return 1
+	fi
+	# --delete: a bond removed in RAM goes from the card too. Excluded paths
+	# (cache/) are left alone on the card.
+	copy "$STATE" "$DISK" --delete
+	sync
+	echo "hil-bt-state-ram: written back to the card"
+}
+
+stop() {
+	sync_back || return 0
+	if pidof bluetoothd >/dev/null 2>&1; then
+		# Only when stopped by hand: at shutdown bluetooth.service is stopped
+		# first (this unit is ordered before it).
+		echo "hil-bt-state-ram: bluetoothd still running; written back, left mounted"
+		return 0
+	fi
+	umount "$STATE"
+	umount "$DISK"
+	echo "hil-bt-state-ram: $STATE back on the card"
+}
+
+case ${1:-} in
+start) start ;;
+stop) stop ;;
+sync) sync_back ;;
+*)
+	echo "usage: $0 start|stop|sync" >&2
+	exit 2
+	;;
+esac
