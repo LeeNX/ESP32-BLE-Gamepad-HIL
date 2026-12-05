@@ -91,7 +91,9 @@ fi
 
 mkdir -p "$CACHE" && echo "$board" >"$ROTATION"
 HIL_RUN_WHO="idle-soak timer@$(hostname -s)"
-export HIL_RUN_WHO
+# Under systemd stdout is the journal, not a terminal: unbuffered, each cycle's line lands when it happens, not all
+# at the end of the session.
+export HIL_RUN_WHO PYTHONUNBUFFERED=1
 # The unit has no start timeout (sessions are as long as the settings say): a session that hangs is stopped here, 30 min
 # past its planned length.
 limit_min=$((SOAK_RUNS * SOAK_RUN_MIN + 30))

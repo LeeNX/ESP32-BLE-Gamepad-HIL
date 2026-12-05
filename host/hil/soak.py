@@ -249,7 +249,9 @@ def why_not_start(cooldown_s):
     except (OSError, ValueError):
         st = {}
     if held:
-        run = st.get("run") or {}
+        run = st.get("run") if st.get("state") == "busy" else None
+        if not run:  # the holder takes the lock a moment before it writes its status
+            return "the rig is busy (holder not recorded yet)"
         return (
             f"the rig is busy ({run.get('who', '?')}: {run.get('what') or run.get('mode') or '?'})"
         )
