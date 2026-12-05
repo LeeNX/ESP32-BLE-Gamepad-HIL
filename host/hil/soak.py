@@ -637,9 +637,16 @@ def _session_facts(d):
         "heap": first_last("heap"),
         "heap_min": first_last("heap_min"),
         "up": first_last("up_ms"),
+        # The first and last rows with an uptime: restarts() across two sessions compares these.
+        "up_rows": (lambda u: (u[0], u[-1]) if u else (None, None))(
+            [r for r in rows if _num(r.get("up_ms")) is not None]
+        ),
         "heap_boot": first_last("heap", boot_rows)[0],
         "up_boot": first_last("up_ms", boot_rows)[0],
         "restarts": len(rs),
+        # Ended "board restarted" with no CSV row showing it: found by the final check, after the last sample.
+        "restart_at_end": _end_kind(meta.get("ended") or "") == "board restarted"
+        and not (rs and rs[-1] is rows[-1]),
         "firmware": meta.get("firmware") or "",
     }
 
@@ -682,7 +689,7 @@ def report(root=DEFAULT_ROOT, last=30, since=None):
 
     counted = [f for f in facts if f["events"] is not None]
     events = sum(f["events"] for f in counted)
-    dropped = sum(f["drops"] for f in counted)
+    dropped = sum(f["drops"] for f in facts)
     lines.append(
         f"**Total:** {len(facts)} session(s) on {len({f['board'] for f in facts})} board(s), "
         f"{_dur(sum(f['span_s'] for f in facts))} soaked, {sum(f['cycles'] for f in facts)} cycles; "
@@ -694,7 +701,7 @@ def report(root=DEFAULT_ROOT, last=30, since=None):
                 else ""
             )
             if counted
-            else "input events not counted (sessions from before the `events` column)"
+            else f"{dropped} input events dropped (events sent not counted: sessions from before the `events` column)"
         )
     )
     lines.append("")
@@ -707,33 +714,40 @@ def report(root=DEFAULT_ROOT, last=30, since=None):
             kinds[_end_kind(f["ended"])] = kinds.get(_end_kind(f["ended"]), 0) + 1
         ok = sum(f["rec"][0] for f in mine)
         tot = sum(f["rec"][1] for f in mine)
-        # Since the board's last restart: within a session (restarts) or between two (uptime went backwards).
+        # Since the board's last restart: within a session (restarts), at a session's end (restart_at_end, after
+        # its last sample) or between two (the uptime didn't keep up with the wall time, as in restarts()).
         since = 0
         for i in range(1, len(mine)):
-            prev_up, cur_up = mine[i - 1]["up"][1], mine[i]["up"][0]
-            if mine[i]["restarts"] or (
-                prev_up is not None and cur_up is not None and cur_up < prev_up
+            prev_row, cur_row = mine[i - 1]["up_rows"][1], mine[i]["up_rows"][0]
+            if (
+                mine[i]["restarts"]
+                or mine[i - 1]["restart_at_end"]
+                or (prev_row is not None and cur_row is not None and restarts([prev_row, cur_row]))
             ):
                 since = i
         boot = mine[since:]
-        # From the first sample after the restart: inside a session, that's partway through it.
-        heap0, heap1 = boot[0]["heap_boot"], boot[-1]["heap"][1]
-        up0, up1 = boot[0]["up_boot"], boot[-1]["up"][1]
-        heap = (
-            f"heap {fmt(heap0)} -> {fmt(heap1)} B"
-            + (f" ({heap1 - heap0:+g})" if heap0 is not None and heap1 is not None else "")
-            + f", lowest {fmt(boot[-1]['heap_min'][1])} B"
-        )
-        uptime = (
-            f" over board uptime {_dur(up0 / 1000)} -> {_dur(up1 / 1000)}"
-            if up0 is not None and up1 is not None
-            else ""
-        )
+        if mine[-1]["restart_at_end"]:
+            # The restart came after the latest session's last sample: nothing to compare since it yet.
+            since_restart = "restarted at the end of its latest session, no samples since"
+        else:
+            # From the first sample after the restart: inside a session, that's partway through it.
+            heap0, heap1 = boot[0]["heap_boot"], boot[-1]["heap"][1]
+            up0, up1 = boot[0]["up_boot"], boot[-1]["up"][1]
+            since_restart = (
+                f"since its last restart ({len(boot)} session(s)): heap {fmt(heap0)} -> {fmt(heap1)} B"
+                + (f" ({heap1 - heap0:+g})" if heap0 is not None and heap1 is not None else "")
+                + f", lowest {fmt(boot[-1]['heap_min'][1])} B"
+                + (
+                    f" over board uptime {_dur(up0 / 1000)} -> {_dur(up1 / 1000)}"
+                    if up0 is not None and up1 is not None
+                    else ""
+                )
+            )
         lines.append(
             f"- **{board}:** {len(mine)} session(s), {_dur(sum(f['span_s'] for f in mine))} soaked ("
             + ", ".join(f"{v} {k}" for k, v in sorted(kinds.items()))
             + f"); {sum(f['drops'] for f in mine)} dropped events, {sum(f['link_drops'] for f in mine)} link drops, "
-            f"reconnects {ok}/{tot}. Since its last restart ({len(boot)} session(s)): {heap}{uptime}"
+            f"reconnects {ok}/{tot}. {since_restart[0].upper()}{since_restart[1:]}"
         )
     lines += [
         "",
