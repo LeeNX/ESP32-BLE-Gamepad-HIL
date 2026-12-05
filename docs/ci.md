@@ -85,7 +85,8 @@ then quiet again; `HIL_THERMAL_SECS` per phase, default 60, 20 with
 **Two run modes.** Push, `repository_dispatch` (the library's correctness gate),
 and a plain `workflow_dispatch` run `tester/test-all.sh --by-board` — the parallel
 functional matrix, ~15 min. The sequential `--bench` latency/throughput sweep
-(~40 min, solo) runs only on the **weekly `schedule`** (Mondays 02:17 UTC /
+(solo, ~6 min per board × profile: ~55 min for the schedule's three profiles,
+~1h35m for a release's five) runs only on the **weekly `schedule`** (Mondays 02:17 UTC /
 04:17 SAST; GitHub starts scheduled runs late under load, so expect it to land
 some hours after that) and on a `workflow_dispatch` with `bench: true` — its gates are
 loose, so gating every push on it wasn't worth the rig time. Regenerate
@@ -102,8 +103,8 @@ loose, so gating every push on it wasn't worth the rig time. Regenerate
 | `boards` | space-separated subset to build + test (blank = all three) |
 | `profiles` | space-separated profile subset (blank = `minimal maxfeat sinput`; the weekly schedule adds `specials`) |
 | `test_filter` | a pytest `-k` expression, e.g. `feature_report` or `battery or descriptor` (blank = whole suite) |
-| `bench` | run the sequential `--bench` sweep instead of the parallel functional matrix (~40 min) |
-| `matrix` | the observer matrix after the suite: `quick` (one rotation, `sinput`, ~5 min; the default), `full` (every rotation × `minimal maxfeat sinput`, ~35 min; the weekly schedule), `none` |
+| `bench` | run the sequential `--bench` sweep instead of the parallel functional matrix (~6 min per board × profile) |
+| `matrix` | the observer matrix after the suite: `quick` (one rotation, `sinput`, ~5 min; the default), `full` (every rotation × `minimal maxfeat sinput`, ~20 min; the weekly schedule), `none` |
 
 Narrowing `boards` / `profiles` narrows the build matrix, and only the built
 bundles are pushed, so the flash + test set shrinks with it. So

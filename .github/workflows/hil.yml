@@ -13,13 +13,14 @@
 #          (tester/test-all.sh). Check "HIL x64", artifact hil-results.
 #            default  -- parallel functional matrix (--by-board), ~1 lane per board, ~15 min: push,
 #                        repository_dispatch, a plain dispatch.
-#            --bench  -- the sequential latency/throughput sweep, solo, ~40 min: the Monday schedule and a
+#            --bench  -- the sequential latency/throughput sweep, solo, ~6 min per board x profile (~55 min for
+#                        the schedule's 3 profiles, ~1h35m for a release's 5): the Monday schedule and a
 #                        dispatch with `bench: true`; its loose gates aren't worth blocking every push on.
 #   bp32   the observer matrix (tester/test-matrix.sh: each board in turn a Bluepad32 observer, the others
 #          gamepads, BlueZ + Bluepad32 lanes). Its verdicts and Bluepad32's gaps go in the job summary; a failed
 #          lane fails the job. Artifact hil-results-bp32.
 #            quick    -- one rotation, `sinput` only, ~5 min: push / repository_dispatch.
-#            full     -- every rotation x minimal maxfeat sinput, ~35 min: the schedule.
+#            full     -- every rotation x minimal maxfeat sinput, ~20 min: the schedule.
 #   arm64  the remote BLE host (docs/remote-ble-host.md): a Raspberry Pi 3B+ (arm64, Raspberry Pi OS, Broadcom
 #          onboard Bluetooth) as the central, against the rig's boards over RFC2217. tester/ci-arm64.sh flashes on
 #          the rig, serves the consoles, and ssh's from the rig to the Pi with reverse forwards. Per board: the suite
@@ -101,7 +102,7 @@ on:
         description: 'x64: pytest -k expression for a focused run, e.g. "feature_report" or "battery or descriptor" (blank = whole suite)'
         default: ""
       bench:
-        description: 'x64: run the sequential --bench latency/throughput sweep (~40 min) instead of the parallel functional matrix'
+        description: 'x64: run the sequential --bench latency/throughput sweep (~6 min per board x profile) instead of the parallel functional matrix'
         type: boolean
         default: false
       matrix:

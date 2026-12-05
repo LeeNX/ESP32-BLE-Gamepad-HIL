@@ -29,8 +29,11 @@ GitHub Release, and two attached tarballs:
      -f bench=true -f matrix=full
    ```
 
-   (the Monday `schedule` covers `minimal maxfeat specials` + bench + the full
-   matrix, but not `default`/`maxbtn`). The job summary carries the matrix
+   It takes the rig for **about 2h30**: build ~15 min, x64 with bench
+   ~1h35m (~6 min per board × profile), the full observer matrix ~20 min,
+   arm64 ~15 min (v0.13.0's run 47522541794: 2h25m). Any idle soak gives the
+   rig up when x64 starts. (The Monday `schedule` covers `minimal maxfeat specials` + bench + the full
+   matrix, but not `default`/`maxbtn`.) The job summary carries the matrix
    verdicts and Bluepad32's gaps. Confirm it's green, then regenerate
    `docs/bench/bench-table.md` + SVGs from its `results/` if the numbers moved
    (see [`docs/bench/README.md`](docs/bench/README.md)) and commit them —
