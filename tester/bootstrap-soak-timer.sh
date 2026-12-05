@@ -22,6 +22,7 @@
 set -euo pipefail
 
 user='' checkout='' config=''
+[[ $EUID -eq 0 ]] || { echo "run as root (sudo)" >&2; exit 1; }
 case "${1:-}" in
   --remove)
     systemctl disable --now hil-idle-soak.timer 2>/dev/null || true
@@ -38,7 +39,6 @@ while [ $# -gt 0 ]; do
     *) sed -n '2,22p' "$0"; exit 2 ;;
   esac
 done
-[[ $EUID -eq 0 ]] || { echo "run as root (sudo)" >&2; exit 1; }
 [ -n "$user" ] || { echo "--user is required (the rig's test user)" >&2; exit 2; }
 home=$(getent passwd "$user" | cut -d: -f6)
 [ -n "$home" ] || { echo "no such user: $user" >&2; exit 2; }
