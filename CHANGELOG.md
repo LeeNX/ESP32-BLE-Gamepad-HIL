@@ -38,7 +38,7 @@ What a bump means:
   per-hour slope when there are only a few, and how much the host wrote to its disks. The board is never reflashed or
   reset; if it restarts, the session stops and fails. A soak gives the rig up when asked:
   `python3 host/hil/soak.py yield` (what CI will do) is noticed within seconds. `--ram-cache` keeps the harness cache
-  off an SD card. Nothing schedules soaks yet.
+  off an SD card. The timer below schedules them.
 - **Idle soaks start by themselves on an idle rig.** `tester/bootstrap-soak-timer.sh` (run once with sudo) installs
   `hil-idle-soak.timer`: every 5 min, `tester/soak-scheduler.sh` starts a session when nobody holds the rig or waits
   for it and its last CI or local run finished at least `SOAK_COOLDOWN_MIN` (5) minutes ago. A session soaks the next
