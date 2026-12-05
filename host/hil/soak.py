@@ -1,0 +1,531 @@
+"""Idle soak: long runs on an idle rig, for what minutes-long CI runs can't show (docs/TODO.md "Idle soak").
+
+tester/idle-soak.sh takes the rig lock and runs host/soak/test_idle_soak.py, which repeats short cycles (paced input,
+battery, a kept-bond reconnect) against one board for a number of runs, appends one row per cycle to
+<session>/soak.csv, and checks for a yield request between cycles. This module is the part both of them share: the
+yield-request file, the CSV, the host-side readings, and the summary.
+
+    python3 host/hil/soak.py summary <session dir>     # Markdown: heap trend, latency, reconnects, card writes
+    python3 host/hil/soak.py yield [--run-id ID] [--pending] [--force]   # ask a running soak to give the rig
+                                                        # up (exit 1 if no soak holds it here); --pending
+                                                        # also marks a waiter (what CI does: it removes both later)
+    python3 host/hil/soak.py pending                    # exit 0 if a yield request or pending marker exists
+    python3 host/hil/soak.py answered                   # the soak has stopped: remove the yield request it answered
+    python3 host/hil/soak.py clear                      # remove the yield request and the pending marker
+    python3 host/hil/soak.py blockwrites                # sectors written per block device, as JSON
+
+Stdlib only and no `hil.*` imports, like riglock.py: the wrapper runs it by path before any venv is involved.
+
+A **lane** is one host adapter driving one board: "<host>/<adapter>/<board>". Every file and row carries it, so lanes
+on several hosts (or, later, several on one host) can be told apart and put side by side.
+"""
+
+import csv
+import datetime as dt
+import fcntl
+import json
+import os
+import pathlib
+import sys
+import tempfile
+import time
+
+CACHE = (
+    pathlib.Path(os.environ.get("XDG_CACHE_HOME") or (pathlib.Path.home() / ".cache")) / "esp32-hil"
+)
+# Written by whoever wants the rig (CI, a local test run, `soak.py yield`); a soak checks for it between cycles,
+# stops cleanly and releases the lock. "pending" says someone is waiting for the lock: no soak starts or resumes
+# while it exists. Both are JSON {"run_id", "ts", "who"}.
+YIELD_REQUEST = CACHE / "yield-request"
+PENDING = CACHE / "pending"
+# Older than CI's lock wait (hil.yml `flock -w 2700`): whoever wrote it is gone without cleaning up (runner lost,
+# SIGKILL), so it is ignored and removed, or one killed job would stop soaks for good.
+STALE_S = 2700
+
+# Columns of <session>/soak.csv, one row per cycle. Board figures come from `STATS?` (hil/mcustats.py has the
+# meanings); the latency columns are milliseconds from the serial write to the evdev event (hil/latency.py, "e2e").
+FIELDS = (
+    "wall",  # host time.time() at the end of the cycle
+    "lane",
+    "run",  # 1.. within the session
+    "cycle",  # 1.. within the session
+    "up_ms",
+    "up_wall",  # host time.time() when up_ms was sampled (near the cycle's start): what restart checks compare
+    "reset",
+    "temp_c",
+    "cpu0",
+    "cpu1",
+    "bt",
+    "heap",
+    "heap_min",
+    "heap_big",
+    "stack_loop",
+    "stack_ble",
+    "reports",
+    "rssi",
+    "links",  # connections since boot, as the board counts them
+    "link_ms",  # age of the current connection when sampled (before this cycle's reconnect)
+    "disc",  # the board's reason for the last disconnect
+    "button_p50",
+    "button_p99",
+    "button_drop",
+    "axis_p50",
+    "axis_p99",
+    "axis_drop",
+    "hat_p50",
+    "hat_p99",
+    "hat_drop",
+    "battery_ok",  # GATT read-back of the level just set (blank: not checked)
+    "reports_ok",  # Output/Feature report round trip (blank: the profile has none)
+    "reconnect_s",  # kept-bond reconnect time (blank: not attempted this cycle)
+    "reconnect_err",  # why it failed ("" = OK)
+    "reconnect_links",  # connections the board counted for that reconnect: 1, more if a link dropped on the way
+    "link_drops",  # unplanned link losses seen this cycle (the evdev node vanished), at its start or mid-cycle
+    "link_recover",  # 1: this cycle brought a dropped link back before its STATS? sample
+    "bluetoothd_rss_kb",
+    "disk_write_kb",  # written to the host's persistent block devices during this cycle (all writers, not just us)
+    "serial_fail",  # cumulative SerialDev.failed_attempts
+    "serial_junk",  # cumulative SerialDev.junk_bytes
+    "cycle_s",
+)
+
+
+def _now():
+    return dt.datetime.now(dt.timezone.utc).replace(microsecond=0).isoformat()
+
+
+# --- yield request / pending marker -----------------------------------------------------------------------------
+def _read_marker(path):
+    """The marker's JSON (or {} for an empty/garbled one), None if absent or stale. A stale one is removed."""
+    try:
+        st = path.stat()
+    except FileNotFoundError:
+        return None
+    if time.time() - st.st_mtime > STALE_S:
+        _remove_stale(path, st)
+        return None
+    try:
+        return json.loads(path.read_text() or "{}")
+    except (OSError, ValueError):
+        return {}
+
+
+def _remove_stale(path, st):
+    """Remove `path` only if it is still the stale file `st` describes. Writers replace markers atomically, so a fresh
+    one can land between the stat() and an unlink(), which would then delete it. Moved aside first, checked, and put
+    back (unless a newer one has arrived meanwhile) if it isn't the stale one."""
+    aside = path.with_name(f"{path.name}.{os.getpid()}.stale")
+    try:
+        os.rename(path, aside)
+    except OSError:
+        return
+    try:
+        if os.stat(aside).st_ino != st.st_ino:
+            try:
+                os.link(aside, path)  # fails if a newer one is already there: that one wins
+            except OSError:
+                pass
+    finally:
+        try:
+            os.unlink(aside)
+        except OSError:
+            pass
+
+
+def yield_requested():
+    """The yield request, if there is a live one (dict, maybe empty), else None."""
+    return _read_marker(YIELD_REQUEST)
+
+
+def pending():
+    """A yield request or a pending marker, whichever is live (dict), else None."""
+    r = _read_marker(YIELD_REQUEST)
+    return r if r is not None else _read_marker(PENDING)
+
+
+def request_yield(run_id="", who="", mark_pending=False):
+    """Ask a soak to stop. mark_pending also says "I'm waiting for the lock" (no soak starts or resumes until the
+    waiter removes it): CI does both and removes both once it holds the lock. The soak removes only the yield request
+    (yield_done), so it can't take the rig straight back before the waiter gets it."""
+    CACHE.mkdir(parents=True, exist_ok=True)
+    body = {"run_id": run_id, "ts": _now(), "who": who or os.environ.get("USER", "?")}
+    # pending first: a soak that answers the yield in between then still finds a waiter, and doesn't start again.
+    for path in (PENDING, YIELD_REQUEST) if mark_pending else (YIELD_REQUEST,):
+        # A temp file of its own, so two writers at once can't replace each other's.
+        fd, tmp = tempfile.mkstemp(dir=CACHE, prefix=path.name + ".", suffix=".tmp")
+        with os.fdopen(fd, "w") as f:
+            f.write(json.dumps(body) + "\n")
+        os.replace(tmp, path)
+
+
+def soak_holding():
+    """True if this cache's rig-status.json says a preemptible idle soak holds the rig: the soak that reads this
+    cache's yield request. A --ram-cache soak (tester/idle-soak.sh) has its own cache; XDG_CACHE_HOME selects it.
+    The status file outlives a holder killed with SIGKILL, so the lock itself must be held too."""
+    try:
+        st = json.loads((CACHE / "rig-status.json").read_text())
+    except (OSError, ValueError):
+        return False
+    if not (st.get("state") == "busy" and bool((st.get("run") or {}).get("preemptible"))):
+        return False
+    return _lock_held()
+
+
+def _lock_held():
+    """True if someone holds rig.lock (tester/rig-lock.sh's flock): a non-blocking try that would get it says not."""
+    try:
+        fd = os.open(CACHE / "rig.lock", os.O_RDONLY)
+    except OSError:
+        return False
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        return True
+    except OSError:
+        return True  # can't tell: trust the status file
+    else:
+        fcntl.flock(fd, fcntl.LOCK_UN)
+        return False
+    finally:
+        os.close(fd)
+
+
+def yield_done():
+    try:
+        YIELD_REQUEST.unlink()
+    except FileNotFoundError:
+        pass
+
+
+def clear():
+    for path in (YIELD_REQUEST, PENDING):
+        try:
+            path.unlink()
+        except FileNotFoundError:
+            pass
+
+
+# --- host-side readings -------------------------------------------------------------------------------------------
+def bluetoothd_rss_kb():
+    """bluetoothd's resident memory in KiB, or None. /proc/<pid>/status is readable for any user."""
+    for p in pathlib.Path("/proc").glob("[0-9]*"):
+        try:
+            if (p / "comm").read_text().strip() != "bluetoothd":
+                continue
+            for line in (p / "status").read_text().splitlines():
+                if line.startswith("VmRSS:"):
+                    return int(line.split()[1])
+        except (OSError, ValueError, IndexError):
+            continue
+    return None
+
+
+def block_writes():
+    """{device: sectors written} for the persistent block devices (SD card, SSD, USB disk), from /sys/block/*/stat.
+    RAM-backed and virtual ones (zram, loop, ram, dm-*) are left out: writing to those is what a soak should do.
+    Sectors are 512 bytes whatever the device's own sector size."""
+    out = {}
+    for dev in sorted(pathlib.Path("/sys/block").glob("*")):
+        if dev.name.startswith(("zram", "loop", "ram", "dm-", "md", "sr")):
+            continue
+        try:
+            fields = (dev / "stat").read_text().split()
+            out[dev.name] = int(fields[6])  # field 7: sectors written
+        except (OSError, ValueError, IndexError):
+            continue
+    return out
+
+
+def writes_kb(before, after):
+    """KiB written between two block_writes() readings, over all devices."""
+    return sum(max(0, after.get(d, 0) - n) for d, n in before.items()) // 2
+
+
+# --- the CSV --------------------------------------------------------------------------------------------------------
+class SoakLog:
+    def __init__(self, path):
+        self.path = pathlib.Path(path)
+
+    def write(self, row):
+        new = not self.path.exists()
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        with self.path.open("a", newline="") as f:
+            w = csv.DictWriter(f, fieldnames=FIELDS)
+            if new:
+                w.writeheader()
+            w.writerow({k: ("" if row.get(k) is None else row.get(k)) for k in FIELDS})
+
+
+def read_rows(path):
+    try:
+        with open(path, newline="") as f:
+            return list(csv.DictReader(f))
+    except OSError:
+        return []
+
+
+# --- summary --------------------------------------------------------------------------------------------------------
+def _num(v):
+    try:
+        return float(v)
+    except (TypeError, ValueError):
+        return None
+
+
+def slope_per_hour(rows, key):
+    """Least-squares slope of `key` against wall time, in units per hour; None with fewer than 3 points."""
+    pts = [(float(r["wall"]), _num(r.get(key))) for r in rows]
+    pts = [(t, v) for t, v in pts if v is not None]
+    if len(pts) < 3:
+        return None
+    n = len(pts)
+    mt = sum(t for t, _ in pts) / n
+    mv = sum(v for _, v in pts) / n
+    den = sum((t - mt) ** 2 for t, _ in pts)
+    if den == 0:
+        return None
+    return sum((t - mt) * (v - mv) for t, v in pts) / den * 3600
+
+
+def steps(rows, key):
+    """[(cycle, change)] for every sample where `key` differs from the one before."""
+    out, prev = [], None
+    for r in rows:
+        v = _num(r.get(key))
+        if v is None:
+            continue
+        if prev is not None and v != prev:
+            out.append((r.get("cycle"), v - prev))
+        prev = v
+    return out
+
+
+def restarts(rows):
+    """Rows where the board restarted since the row before: its uptime went backwards, or grew by less than the
+    wall time between them (a restart soon after a short-uptime sample still reads higher), with 5 s of slack.
+    Timed by up_wall, when the uptime was sampled: `wall` is the cycle's end, and cycle lengths differ."""
+    out, prev = [], None
+    for r in rows:
+        up, wall = _num(r.get("up_ms")), _num(r.get("up_wall") or r.get("wall"))
+        if up is not None and wall is not None:
+            if prev is not None and (up < prev[0] or up < prev[0] + (wall - prev[1]) * 1000 - 5000):
+                out.append(r)
+            prev = (up, wall)
+    return out
+
+
+def _dur(seconds):
+    seconds = int(max(0, seconds))
+    h, rem = divmod(seconds, 3600)
+    m, s = divmod(rem, 60)
+    return f"{h}h{m:02d}m" if h else f"{m}m{s:02d}s"
+
+
+def _med(vals):
+    vals = sorted(v for v in vals if v is not None)
+    if not vals:
+        return None
+    mid = len(vals) // 2
+    return vals[mid] if len(vals) % 2 else (vals[mid - 1] + vals[mid]) / 2
+
+
+def summary(session_dir):
+    """Markdown for one session directory (soak.csv + session.json)."""
+    d = pathlib.Path(session_dir)
+    rows = read_rows(d / "soak.csv")
+    try:
+        meta = json.loads((d / "session.json").read_text())
+    except (OSError, ValueError):
+        meta = {}
+    lane = meta.get("lane") or (rows[0]["lane"] if rows else d.name)
+    lines = [f"### Idle soak: {lane}", ""]
+    if not rows:
+        lines.append(f"No cycles recorded. End: {meta.get('ended', 'unknown')}.")
+        return "\n".join(lines) + "\n"
+    # wall is each cycle's end: the first cycle's length goes on top, or one cycle would read as 0 s.
+    t0, t1 = float(rows[0]["wall"]), float(rows[-1]["wall"])
+    span = t1 - t0 + (_num(rows[0].get("cycle_s")) or 0)
+    runs = max(int(r["run"]) for r in rows)
+    lines += [
+        f"- **Session:** {meta.get('started', '?')}, {_dur(span)} over {len(rows)} cycles in {runs} run(s); "
+        f"ended: {meta.get('ended', 'still running?')}",
+        f"- **Firmware:** {meta.get('firmware', '?')}; profile {meta.get('profile', '?')}; "
+        f"host commit {meta.get('commit', '?')}",
+    ]
+    up0 = _num(rows[0].get("up_ms"))
+    if up0 is not None:
+        lines.append(
+            f"- **Board uptime at the start:** {_dur(up0 / 1000)} (trends below cover the board's uptime "
+            "only if it did not restart)"
+        )
+    rs = restarts(rows)
+    if rs:
+        lines.append(
+            f"- **Board restarted {len(rs)} time(s)**: "
+            + ", ".join(f"cycle {r['cycle']} (reset={r.get('reset') or '?'})" for r in rs)
+        )
+
+    lines += ["", "| | start | end | min | trend |", "|---|---|---|---|---|"]
+    for key, label in (
+        ("heap", "free heap (B)"),
+        ("heap_min", "lowest free heap (B)"),
+        ("heap_big", "largest free block (B)"),
+        ("bluetoothd_rss_kb", "bluetoothd RSS (KiB)"),
+        ("temp_c", "board temp (C)"),
+    ):
+        vals = [_num(r.get(key)) for r in rows]
+        vals = [v for v in vals if v is not None]
+        if not vals:
+            continue
+        # The heap figures move in a few steps (a one-off allocation) or not at all: a per-hour slope over a single
+        # step reads like a leak. A few changes are listed as steps; anything busier gets the slope.
+        st = steps(rows, key) if key.startswith("heap") else None
+        if st is not None and len(st) <= 3:
+            trend = (
+                "flat"
+                if not st
+                else ", ".join(f"{d:+g} at cycle {c}" for c, d in st)
+                + ("; flat since" if st[-1][0] != rows[-1].get("cycle") else "")
+            )
+        else:
+            s = slope_per_hour(rows, key)
+            trend = "n/a" if s is None else f"{s:+.0f}/h" if abs(s) >= 1 else f"{s:+.2f}/h"
+        lines.append(f"| {label} | {vals[0]:g} | {vals[-1]:g} | {min(vals):g} | {trend} |")
+    if span < 3600:
+        lines += [
+            "",
+            f"_Trends over {_dur(span)} are noise more than signal: read them across sessions, or from a "
+            "session of an hour or more._",
+        ]
+
+    lines += ["", "| input | p50 (ms) | p99 worst (ms) | dropped |", "|---|---|---|---|"]
+    for kind in ("button", "axis", "hat"):
+        if not any(r.get(f"{kind}_drop") not in (None, "") for r in rows):
+            continue  # not measured in this session
+        p50 = _med([_num(r.get(f"{kind}_p50")) for r in rows])
+        p99 = [_num(r.get(f"{kind}_p99")) for r in rows]
+        p99 = max((v for v in p99 if v is not None), default=None)
+        drops = sum(int(_num(r.get(f"{kind}_drop")) or 0) for r in rows)
+        fmt = lambda v: "n/a" if v is None else f"{v:.1f}"  # noqa: E731 -- every event lost: no latency
+        lines.append(f"| {kind} | {fmt(p50)} | {fmt(p99)} | {drops} |")
+
+    rec = [r for r in rows if r.get("reconnect_s") or r.get("reconnect_err")]
+    # "OK after N retries (...)": it reconnected, the retries are only noted
+    ok = [r for r in rec if not r.get("reconnect_err") or r["reconnect_err"].startswith("OK")]
+    lines.append("")
+    if rec:
+        times = sorted(_num(r["reconnect_s"]) for r in ok if _num(r.get("reconnect_s")) is not None)
+        tstr = f", median {_med(times):.1f} s, worst {times[-1]:.1f} s" if times else ""
+        lines.append(f"- **Kept-bond reconnects:** {len(ok)}/{len(rec)} OK{tstr}")
+        # disc= is sampled at the start of a cycle, so the board's status after this reconnect is in the next row. It
+        # is the board's *last* disconnect or failed attempt, not necessarily the drop's own reason.
+        next_disc = {rows[i]["cycle"]: rows[i + 1].get("disc") for i in range(len(rows) - 1)}
+        for r in rec:
+            n = _num(r.get("reconnect_links"))
+            if n is not None and n > 1:
+                lines.append(
+                    f"  - cycle {r['cycle']}: took {int(n)} connections (a link dropped on the way; "
+                    f"the board's last disc= after it: {next_disc.get(r['cycle']) or '?'})"
+                )
+            if r.get("reconnect_err"):  # failures and retried successes alike
+                lines.append(f"  - cycle {r['cycle']}: {r['reconnect_err']}")
+    # The board's own count: every reconnect the soak asked for adds one, and so does a link that dropped and came
+    # back. More than that means connections nobody asked for (BlueZ reconnecting by itself, another host).
+    # Counted between the first and last rows that have a count: a reconnect asked for in row i shows in row i+1's
+    # sample; a recovery at a cycle's start shows in that cycle's own.
+    have = [i for i, r in enumerate(rows) if _num(r.get("links")) is not None]
+    if len(have) >= 2 and not restarts(rows):
+        i0, i1 = have[0], have[-1]
+        counted = int(_num(rows[i1]["links"]) - _num(rows[i0]["links"]))
+        asked = sum(1 for r in rows[i0:i1] if r.get("reconnect_s") or r.get("reconnect_err"))
+        rec_key = "link_recover" if "link_recover" in rows[0] else "link_drops"  # older CSVs
+        asked += sum(int(_num(r.get(rec_key)) or 0) for r in rows[i0 + 1 : i1 + 1])
+        extra = counted - asked
+        lines.append(
+            f"- **Connections the board counted:** {counted} "
+            f"(asked for {asked}{f', **{extra} unexplained**' if extra > 0 else ''})"
+        )
+    # One sample per cycle, after that cycle's reconnect was asked for in the cycle before: so with a reconnect every
+    # cycle, each sample's reason is one disconnect. 0x13 is the host closing the link (the soak's own disconnect).
+    reasons = {}
+    for r in rows:
+        if r.get("disc"):
+            reasons[r["disc"]] = reasons.get(r["disc"], 0) + 1
+    if reasons:
+        lines.append(
+            "- **The board's last disconnect or failed-attempt status (disc=), per sample:** "
+            + ", ".join(f"{k} x{v}" for k, v in sorted(reasons.items()))
+        )
+    drops = sum(int(_num(r.get("link_drops")) or 0) for r in rows)
+    if drops:
+        lines.append(f"- **Unplanned link drops:** {drops}")
+    bat = [r for r in rows if r.get("battery_ok") != ""]
+    if bat:
+        lines.append(
+            f"- **Battery read-back:** {sum(r['battery_ok'] == '1' for r in bat)}/{len(bat)} OK"
+        )
+    rep = [r for r in rows if r.get("reports_ok") != ""]
+    if rep:
+        lines.append(
+            f"- **Output/Feature reports:** {sum(r['reports_ok'] == '1' for r in rep)}/{len(rep)} OK"
+        )
+    last = rows[-1]
+    if (_num(last.get("serial_fail")) or 0) or (_num(last.get("serial_junk")) or 0):
+        lines.append(
+            f"- **Serial path:** {last.get('serial_fail')} failed command attempts, "
+            f"{last.get('serial_junk')} junk bytes"
+        )
+    if meta.get("late_yield_checks_s"):
+        lines.append(
+            f"- **Yield checks later than the bound:** {len(meta['late_yield_checks_s'])} "
+            f"(longest {max(meta['late_yield_checks_s'])} s)"
+        )
+    kb = sum(int(_num(r.get("disk_write_kb")) or 0) for r in rows)
+    lines.append(
+        f"- **Written to persistent storage during the session:** {kb} KiB "
+        f"(whole host, all writers: {', '.join(meta.get('disks', [])) or 'no disks seen'})"
+    )
+    return "\n".join(lines) + "\n"
+
+
+def main(argv):
+    if not argv:
+        print(__doc__, file=sys.stderr)
+        return 2
+    cmd, rest = argv[0], argv[1:]
+    if cmd == "summary" and rest:
+        sys.stdout.write(summary(rest[0]))
+        return 0
+    if cmd == "yield":
+        run_id = rest[rest.index("--run-id") + 1] if "--run-id" in rest else ""
+        if not soak_holding() and "--force" not in rest:
+            print(
+                f"no idle soak holds the rig per {CACHE / 'rig-status.json'}: nothing would read the request. "
+                "A --ram-cache soak prints its own yield command (XDG_CACHE_HOME=...); --force writes it anyway.",
+                file=sys.stderr,
+            )
+            return 1
+        request_yield(run_id, mark_pending="--pending" in rest)
+        print(f"yield requested ({YIELD_REQUEST})")
+        return 0
+    if cmd == "answered":
+        yield_done()
+        return 0
+    if cmd == "pending":
+        p = pending()
+        if p is None:
+            return 1
+        print(json.dumps(p))
+        return 0
+    if cmd == "clear":
+        clear()
+        return 0
+    if cmd == "blockwrites":
+        print(json.dumps(block_writes()))
+        return 0
+    print(__doc__, file=sys.stderr)
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

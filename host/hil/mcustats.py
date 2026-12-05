@@ -37,6 +37,9 @@ FIELDS = (
     "reports",
     "took_us",
     "rssi",  # the host's signal as the board receives it, dBm (hil_runner STATS? rssi=); last so old columns keep place
+    "links",  # connections since boot (hil_runner STATS? links=)
+    "link_ms",  # how long the current connection has been up, ms; empty with none
+    "disc",  # the last disconnect's reason as the board saw it: 0x13, 0x08, 0x3e (HCI), hsN (NimBLE host), empty
 )
 
 _INT_KEYS = {
@@ -52,6 +55,8 @@ _INT_KEYS = {
     "reports",
     "took_us",
     "rssi",
+    "links",
+    "link_ms",
 }
 _FLOAT_KEYS = {"temp", "cpu0", "cpu1", "bt"}
 
@@ -137,6 +142,9 @@ def row_from_stats(stats, board, profile, phase, test=""):
         "reports": stats.get("reports", stats.get("states")),
         "took_us": stats.get("took_us"),
         "rssi": stats.get("rssi"),
+        "links": stats.get("links"),
+        "link_ms": stats.get("link_ms"),
+        "disc": stats.get("disc"),
     }
 
 
@@ -183,6 +191,17 @@ class McuLog:
     def write(self, row):
         try:
             new = not self.path.exists()
+            if not new and self._header() != list(FIELDS):
+                # Made before FIELDS last grew (results/ outlives a firmware update on a local rig): rows must match
+                # the header of the file they go into (an unreadable one too). Moved aside as .old, which no summary
+                # globs for; an earlier .old is kept (.old.1, .old.2, ...).
+                old = self.path.with_name(self.path.name + ".old")
+                n = 0
+                while old.exists():
+                    n += 1
+                    old = self.path.with_name(f"{self.path.name}.old.{n}")
+                self.path.replace(old)
+                new = True
             self.path.parent.mkdir(parents=True, exist_ok=True)
             with self.path.open("a", newline="") as f:
                 w = csv.DictWriter(f, fieldnames=FIELDS)
@@ -191,6 +210,13 @@ class McuLog:
                 w.writerow({k: ("" if row.get(k) is None else row.get(k)) for k in FIELDS})
         except OSError:
             pass
+
+    def _header(self):
+        try:
+            with self.path.open(newline="") as f:
+                return next(csv.reader(f), [])
+        except (OSError, UnicodeDecodeError, csv.Error):  # damaged: a mismatch, moved aside
+            return []
 
     def tasks(self, dut):
         """`TASKS?` -> appended to the sibling .tasks.txt (one line per call, prefixed with the time)."""

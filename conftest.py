@@ -26,7 +26,13 @@ from hil.mcustats import McuLog  # noqa: E402
 from hil.rssilog import RssiLog  # noqa: E402
 from hil.serialdev import SerialDev, SerialError  # noqa: E402
 
-STATE = pathlib.Path.home() / ".cache" / "esp32-hil" / "state.json"
+# $XDG_CACHE_HOME like the rig lock and the slot cache (tester/rig-lock.sh, tester/flash.py), so a run that moves the
+# cache (tester/idle-soak.sh --ram-cache, to keep an SD card out of it) moves this with it.
+STATE = (
+    pathlib.Path(os.environ.get("XDG_CACHE_HOME") or (pathlib.Path.home() / ".cache"))
+    / "esp32-hil"
+    / "state.json"
+)
 
 # pytest.exit() returncode for a firmware/bundle libsha MISMATCH (dut fixture,
 # --bench only). A value distinct from pytest's own exit codes (0-5) and
