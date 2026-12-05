@@ -1,4 +1,4 @@
-# docs/rig-build.md "Raspberry Pi hosts: keep the writes off the microSD card".
+# docs/rig-setup.md "Raspberry Pi hosts: keep the writes off the microSD card"; installed by tester/bootstrap-pi-storage.sh.
 [Unit]
 Description=HIL: UPower history (/var/lib/upower) on tmpfs
 Before=upower.service
