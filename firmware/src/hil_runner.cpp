@@ -11,8 +11,8 @@
  *
  * Protocol: 115200 8N1, '\n'-terminated ASCII. Every command produces exactly
  * one reply line: OK, ERR <reason>, or a value line (PONG / CONN 0|1 / DIS ...
- * / PNP ... / RSIZE ... / PEER ... / BURST ... / T ... / STATS ...). See README.md
- * "Serial protocol".
+ * / PNP ... / RSIZE ... / PEER ... / BURST ... / T ... / STATS ...). See
+ * docs/serial-protocol.md.
  *
  * Requires ESP32-BLE-Gamepad with getHidReportSize() /
  * getHidReportDescriptorSize() (used by RSIZE?).
@@ -334,8 +334,8 @@ static void printTasks()
 // compile out to no-ops when their pin macro is undefined. Wiring guide:
 // docs/rig-hardware.md. Pin comes in via -D HIL_LED_PIN / -D
 // HIL_CONN_LED_PIN, set per board from hil_config.toml or a
-// $HIL_LED_PIN_<BOARD> / $HIL_CONN_LED_PIN_<BOARD> env var (README "Rig
-// hardware TODO") -- never hardcoded here or in platformio.ini.
+// $HIL_LED_PIN_<BOARD> / $HIL_CONN_LED_PIN_<BOARD> env var (docs/TODO.md
+// "Rig hardware") -- never hardcoded here or in platformio.ini.
 //
 // Activity LED (HIL_LED_PIN): one brief, non-blocking pulse per command
 // handled, plus an explicit LED ON/OFF override for a wiring check with no

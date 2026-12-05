@@ -10,7 +10,7 @@
 # (2026-09-11, 2026-10-04) the kernel logs bursts of `dwc_otg_hcd_urb_dequeue ... Timed out`, eth0 loses carrier and
 # the boards' USB serial devices return EIO or vanish -- the host stays up but the rig is useless, and nothing
 # recovers it short of a reboot. A reboot resets the controller; it does not power-cycle a wedged hub or boards
-# (a smart plug on the hub/Pi supply does -- see README "Wish list").
+# (a smart plug on the hub/Pi supply does -- see docs/TODO.md "Rig hardware").
 #
 # What it installs (all root-owned, self-contained -- it does not run anything from the test user's checkout):
 #   /usr/local/sbin/hil-usb-watchdog         the check, run every minute by hil-usb-watchdog.timer

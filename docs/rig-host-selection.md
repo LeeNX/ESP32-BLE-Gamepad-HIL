@@ -84,7 +84,7 @@ boards.
 
 ### Powered hubs
 
-- **The boards go on a powered hub**, not the host's ports (README "Still manual").
+- **The boards go on a powered hub**, not the host's ports ([`docs/rig-setup.md`](rig-setup.md#tester-the-rig-the-boards--a-ble-adapter)).
   An ESP32 radio drawing current while flashing or bringing up BLE can brown
   out a bus-powered port. The symptom is a reset loop that never advertises.
 - **Size the hub's PSU for the boards**: about 0.5 A per board as a working
@@ -145,8 +145,7 @@ boards.
 - **Prefer flashing through a UART bridge** (CP2102, CH340, FT232R) over a
   board's native USB. Native USB-JTAG re-enumerates on every reset, which is
   one more chance for the bus to trip. Seen on this rig: the S3's native USB
-  cable was removed and it's flashed through its CH340 (README "ESP32-S3
-  dual-USB-C setup").
+  cable was removed and it's flashed through its CH340 ([`docs/boards.md`](boards.md#esp32-s3-dual-usb-c-setup)).
 - **The bridge chip's brand matters less than the cable and the board around
   it.** CP2102, CH340, CH343 and FT232R have all worked here. Seen on this
   rig: the only adapter that logged `-71` (EPROTO) errors was a CP2102 on a
@@ -158,7 +157,7 @@ boards.
   trusting a new board, run the bench's thermal and latency tests on it a
   few times.
 - **Budget ports per board, not per rig**: a C3 with a separate UART bridge
-  needs two (README "ESP32-C3 serial bridge").
+  needs two ([`docs/boards.md`](boards.md#esp32-c3-serial-bridge)).
 - Address boards by `/dev/serial/by-id/`, never `ttyUSBn`: those numbers
   move between reboots (seen on this rig). The exception is bridges without a
   unique USB serial number, such as two plain CH340s, whose by-id names
@@ -195,8 +194,7 @@ every lane at once. That makes it the single most important part to choose.
 - **Firmware**: Realtek dongles need `rtl8761bu_fw.bin` from `linux-firmware`.
   Check `dmesg | grep -i 'bluetooth: hci'` for a firmware load line after
   plugging in.
-- **Disable the radio you don't use** (udev `authorized=0`; README "Bluetooth
-  adapter") and **pin the one you do** with `HIL_BT_ADAPTER=<BD address>`.
+- **Disable the radio you don't use** (udev `authorized=0`; [`docs/rig-setup.md`](rig-setup.md#bluetooth-adapter)) and **pin the one you do** with `HIL_BT_ADAPTER=<BD address>`.
   Seen on this rig: after a reboot the UB500 came up as `hci1`, because the
   Intel briefly took `hci0`.
 - **Placement**: USB 3.0 ports and cables radiate noise at 2.4 GHz (typical;
@@ -207,7 +205,7 @@ every lane at once. That makes it the single most important part to choose.
   `btusb.enable_autosuspend=0` on the kernel command line (typical; not
   needed here so far).
 - The "Rig health" block in each CI run summary counts `hciN: hardware
-  error` lines (README "CI"). A non-zero `+N this run` points at the radio,
+  error` lines ([`docs/ci.md`](ci.md)). A non-zero `+N this run` points at the radio,
   not the code.
 
 ## Power

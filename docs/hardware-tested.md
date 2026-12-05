@@ -37,7 +37,7 @@ the chip and its revision.
 | ESP32 DevKit with onboard CH340 (ESP32-D0WD-V3 v3.0) | `1a86:7523` | Good | The rig's esp32dev since 2026-11-18. 0 lost replies in the stress test that retired the CP2102 board. No USB serial number: see the notes under [Serial bridges](#serial-bridges). |
 | A second DevKit with onboard CH340 (ESP32-D0WD-V3 v3.1) | `1a86:7523` | Good (stress test only) | 0 lost replies on a motherboard port, 2026-11-18. Spare. |
 | External CH340 bridge, previous esp32dev | `1a86:…` (`ch341` driver) | Retired | Removed with its board 2026-11-17, not for a fault. |
-| CH343 bridge on the ESP32-S3 DevKitC-1 "UART" port | `1a86:55d3` | Good | Console and flashing. The S3's native USB cable is left out (README "ESP32-S3 dual-USB-C setup"). |
+| CH343 bridge on the ESP32-S3 DevKitC-1 "UART" port | `1a86:55d3` | Good | Console and flashing. The S3's native USB cable is left out ([`docs/boards.md`](boards.md#esp32-s3-dual-usb-c-setup)). |
 | FT232R bridge (esp32c3 console) | `0403:6001` | Good | TX/RX/GND only, no reset line. The C3 is reset through its own USB. |
 | ESP32-C3 native USB-Serial/JTAG (flashing, reset) | `303a:1001` | Good | Re-enumerates on every reset, which is expected. |
 | A spare USB-C cable on a CP2102 board | — | Avoid (suspect) | The only adapter that logged `-71` (EPROTO) errors; the cable or its hub port was the suspect, not the chip. |

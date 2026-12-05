@@ -24,7 +24,7 @@ BUNDLE=$(cd "$BUNDLE" && pwd)
 read -r BOARD PROFILE < <(python3 -c "import json;m=json.load(open('$BUNDLE/manifest.json'));print(m['board'],m['profile'])")
 PORT=$(python3 host/hil/config.py "board.$BOARD.port")
 # flash_port defaults to port; esp32-c3 with an external UART bridge flashes on
-# its native USB and talks on the bridge (README "ESP32-C3 serial bridge").
+# its native USB and talks on the bridge (docs/boards.md "ESP32-C3 serial bridge").
 FLASH_PORT=$(python3 host/hil/config.py "board.$BOARD.flash_port")
 [[ -n "$FLASH_PORT" ]] || FLASH_PORT=$PORT
 

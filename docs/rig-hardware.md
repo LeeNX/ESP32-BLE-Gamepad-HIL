@@ -3,7 +3,7 @@
 Two opt-in status LEDs per board, both dormant by default on every board and
 every fork/clone of this repo — nothing physically or electrically changes
 until you wire one up and set its GPIO. See `firmware/src/hil_runner.cpp`
-(search `HIL_LED_PIN`) and README "Serial protocol" / "Rig hardware TODO".
+(search `HIL_LED_PIN`) and [`docs/serial-protocol.md`](serial-protocol.md) and [`docs/TODO.md`](TODO.md) "Rig hardware".
 
 | LED | Firmware macro | Behaviour |
 |---|---|---|
@@ -202,8 +202,8 @@ avoiding pins something else already claims. Known conflicts:
   GPIO0/5/12/15 (boot-strapping — an LED load on these can affect boot mode
   detection). GPIO2 is also a strapping pin, but see "reuse the onboard LED"
   above — the exception, not a recommendation to wire a *new* LED there.
-- **esp32c3**: GPIO20/GPIO21 (UART0 — `hil_runner`'s `Serial`, see README
-  "ESP32-C3 serial bridge"); GPIO8/GPIO9 (boot-strapping).
+- **esp32c3**: GPIO20/GPIO21 (UART0 — `hil_runner`'s `Serial`, see
+  [`docs/boards.md`](boards.md#esp32-c3-serial-bridge)); GPIO8/GPIO9 (boot-strapping).
 - **esp32s3**: GPIO43/GPIO44 (UART0 on most DevKitC-1 boards — check yours);
   whatever the native USB-OTG peripheral uses (`flash_port`).
 

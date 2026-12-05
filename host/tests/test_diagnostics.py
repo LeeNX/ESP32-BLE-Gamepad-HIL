@@ -1,5 +1,5 @@
 """On-die temperature (`TEMP?`), MCU health (`STATS?`, `TASKS?`) and the activity/status LED (`LED ON|OFF`).
-See README "Serial protocol" and "Rig hardware TODO".
+See docs/serial-protocol.md and docs/TODO.md "Rig hardware".
 
 `TEMP?` works on all 3 boards: the IDF sensor driver on the esp32-c3/-s3 (20-100 C range), an undocumented
 ROM function on the classic esp32. The classic esp32's reading is uncalibrated, runs well above ambient and

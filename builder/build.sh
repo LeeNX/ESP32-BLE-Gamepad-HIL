@@ -44,7 +44,7 @@ while [[ $# -gt 0 ]]; do
 done
 
 # Cap at 18 chars -- past that NimBLE drops the HID service UUID from the advert,
-# then the name (README "How pairing works").
+# then the name (docs/serial-protocol.md "How pairing works").
 if [[ -n "$DEVICE_NAME" ]]; then
   if (( ${#DEVICE_NAME} > 18 )); then
     echo "== warning: --name '$DEVICE_NAME' is ${#DEVICE_NAME} chars; truncating to 18" >&2

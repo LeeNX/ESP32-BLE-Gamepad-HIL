@@ -53,8 +53,8 @@ name: HIL
 on:
   push:
     branches: [main, "hil-*"]
-    # Skipped only when every changed file matches. tester/pi-storage/ is installed on a Pi by hand
-    # (docs/rig-build.md); no HIL run uses it. docs/bench/ is read by release.yml, not here.
+    # Skipped only when every changed file matches. tester/pi-storage/ is installed on a Pi by
+    # tester/bootstrap-pi-storage.sh (docs/rig-setup.md); no HIL run uses it. docs/bench/ is read by release.yml, not here.
     paths-ignore:
       - "**/*.md"
       - "docs/**"

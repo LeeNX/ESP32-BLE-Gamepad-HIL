@@ -145,7 +145,7 @@ all_bundles() {
 # this run, in results/retries-<board>-<profile>.txt (read by summarize.py's
 # "retries" column). A board that's slower than its neighbors is often just a
 # board that had to retry -- a flaky pairing or a dropped byte on the C3/S3
-# UART bridge (README "Rig note") -- and that's invisible in the final junit
+# UART bridge (docs/benchmarking.md "Rig note") -- and that's invisible in the final junit
 # (a retry's failed first attempt isn't in it) unless something records it
 # separately. Accumulates across phase1 and phase2 within one run; callers
 # don't need to know the other phase's count.
@@ -564,7 +564,7 @@ while IFS= read -r b; do
   # each retry (test_bundle_recoverable -- safe here: this loop is solo, no
   # concurrent lane shares the adapter, unlike --by-board's phase 2 above):
   # the C3/S3 external UART bridges drop a byte under load now and then
-  # (README "Benchmarking / Rig note").
+  # (docs/benchmarking.md "Rig note").
   test_bundle_recoverable "$b" "$@" || trc=$?
 done < <(all_bundles)
 summarize_all
