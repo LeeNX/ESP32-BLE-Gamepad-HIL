@@ -17,6 +17,8 @@
 #   SOAK_UPDATE=1                           before starting, reset this checkout to origin/$SOAK_BRANCH (main)
 #   SOAK_CONFIG=                            hil_config.local.toml to link into this checkout if it has none (the
 #                                           CI checkout's: ~/ESP32-BLE-Gamepad-HIL/hil_config.local.toml)
+#   SOAK_ROOT=                              where sessions go (idle-soak.sh --root; blank: its default, /tmp, which a
+#                                           reboot empties). A host with an SSD can keep them, e.g. ~/soak-sessions
 #   SOAK_RUNNER=tester/idle-soak.sh         what runs the session (a test stand-in)
 #
 # Exits 0 when it starts nothing (disabled, busy, someone waiting, cooling down): the usual case. Otherwise it
@@ -31,6 +33,10 @@ dry=0
 : "${SOAK_ENABLED:=1}" "${SOAK_BOARDS:=esp32dev esp32c3 esp32s3}" "${SOAK_PROFILE:=maxfeat}"
 : "${SOAK_BUNDLES:=$HOME/hil-bundles}" "${SOAK_RUN_MIN:=15}" "${SOAK_RUNS:=1}" "${SOAK_COOLDOWN_MIN:=5}"
 : "${SOAK_UPDATE:=1}" "${SOAK_BRANCH:=main}" "${SOAK_CONFIG:=}" "${SOAK_RUNNER:=$REPO/tester/idle-soak.sh}"
+: "${SOAK_ROOT:=}"
+SOAK_ROOT=${SOAK_ROOT/#\~/$HOME}
+root_args=()
+[ -n "$SOAK_ROOT" ] && root_args=(--root "$SOAK_ROOT")
 SOAK_BUNDLES=${SOAK_BUNDLES/#\~/$HOME}
 CACHE=${XDG_CACHE_HOME:-$HOME/.cache}/esp32-hil
 ROTATION=$CACHE/soak-last-board
@@ -98,4 +104,4 @@ export HIL_RUN_WHO PYTHONUNBUFFERED=1
 # past its planned length.
 limit_min=$((SOAK_RUNS * SOAK_RUN_MIN + 30))
 exec timeout --kill-after=2m "${limit_min}m" "$SOAK_RUNNER" --board "$board" --bundle "$bundle" --profile "$SOAK_PROFILE" \
-  --runs "$SOAK_RUNS" --run-min "$SOAK_RUN_MIN"
+  --runs "$SOAK_RUNS" --run-min "$SOAK_RUN_MIN" "${root_args[@]}"

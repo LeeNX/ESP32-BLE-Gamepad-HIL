@@ -164,5 +164,7 @@ if [ -n "$copy_to" ]; then
   timeout 90 rsync -a --timeout=30 -e "$ssh_cmd" "$session" "$copy_to" || echo "idle-soak: final copy to $copy_to failed" >&2
 fi
 [ -f "$session/summary.md" ] && cat "$session/summary.md"
+# Every session under this root, one row each and a line per board (soak.py report).
+python3 host/hil/soak.py report "$root" >"$root/report.md" 2>/dev/null && echo "== all sessions: $root/report.md"
 echo "== disk writes over the session (KiB, whole host): $(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["disk_written_kb"])' "$session/session.json")"
 exit $rc

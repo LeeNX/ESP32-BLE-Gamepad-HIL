@@ -57,6 +57,15 @@ and the SInput lanes cover the SInput-only features. What's left:
 
 ## Reporting / infrastructure
 
+- [~] **HIL runs only when the rig can tell something.** Every push to
+  `main` / `hil-*` runs the whole plan (x64, observer matrix, arm64; 15-30
+  min of the one rig), and a newer push cancels the queued one: on
+  2026-12-05 that cancelled four runs in an hour, `main`'s own after a merge
+  among them. *Built:* docs-only pushes skip (#116), and so do pushes that
+  only touch the idle soak's own files. Still to do: an easy x64-only push
+  (a `hil-x64-*` branch prefix or a PR label) for host-side changes; "firmware
+  unchanged (cache hit)" in the plan summary; re-queue `main`'s run when a
+  branch push cancels it.
 - [ ] **Gate on arm64.** Once the arm64 target has a run of green pushes, set
   the repo variable `HIL_ARM64_GATE=true` so a red arm64 job fails the workflow.
 - [ ] **NimBLE-Arduino: unpinned, and `getPeerInfo()` still broken in 2.6.0.**
@@ -311,13 +320,28 @@ a few minutes of a CI run asking for it.
   the lock is held. Have the soak stop itself (and say so in `rig-status.sh`)
   on USB disconnects, `-121` errors, adapter wedges or a temperature ceiling,
   rather than burning a week on a hardware fault.
-- [ ] **Reporting.** A `host/hil/summarize.py`-style pass per session: duration, cycles,
+- [~] **Reporting.** A `host/hil/summarize.py`-style pass per session: duration, cycles,
   end reason, heap trend (least-squares slope of `heap` and `heap_min` in
   bytes per hour, ignoring the first ~30 min of warm-up), largest-free-block
   trend (fragmentation), latency drift and reconnect failures. Flag
   "free heap falling N B/h" and "heap_min still falling after 6 h". Keep a
   per-board history so a library bump that starts leaking shows up as a
   step change between sessions, like the bench trend history above.
+  *Partly built:* `summary.md` per session (#113), and `soak.py report`
+  over every session under a root: totals (soak time, cycles, input events
+  sent and dropped, from a new `events` column), a row per session and a
+  line per board, its heap compared only since the board's last restart.
+  `--since <last release's date>` gives what a release had behind it.
+  `idle-soak.sh` refreshes `<root>/report.md` after each session;
+  `SOAK_ROOT` keeps sessions past a reboot. Not yet: the slope flags,
+  warm-up skip, latency drift, the bench-style history, and the soak totals
+  since the last release in the release notes (`release.yml` runs on
+  GitHub, the sessions live on the rig: they need copying off first).
+- [ ] **Leftovers from #114's review** (Vortex on 1696b7b), edge cases nothing
+  hits today: a signal while `tester/rig-lock.sh` waits for the lock runs
+  only the marker cleanup, not an EXIT trap the caller set first; the CI rig
+  session exits 143 on HUP and INT too; `HIL_RUN_WHO` goes into the marker
+  JSON unescaped (a `"` makes it invalid, and the marker loses `wait_s`).
 - [~] **Scheduling and rotation.** A systemd timer on the rig (every ~10 min)
   starts or resumes a soak when the rig is idle, nothing is pending and the
   cooldown has passed. Rotate one board per day (by day of year, mod the

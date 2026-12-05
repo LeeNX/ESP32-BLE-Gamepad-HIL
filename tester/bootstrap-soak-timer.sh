@@ -73,6 +73,8 @@ SOAK_RUNS=1
 SOAK_COOLDOWN_MIN=5
 # reset the soak checkout to origin/main before each session
 SOAK_UPDATE=1
+# where sessions go; blank = /tmp (emptied on reboot). On an SSD host, e.g. $home/soak-sessions; not on an SD card
+SOAK_ROOT=
 SOAK_CONFIG=$config
 EOF
 fi

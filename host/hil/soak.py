@@ -6,6 +6,10 @@ battery, a kept-bond reconnect) against one board for a number of runs, appends 
 yield-request file, the CSV, the host-side readings, and the summary.
 
     python3 host/hil/soak.py summary <session dir>     # Markdown: heap trend, latency, reconnects, card writes
+    python3 host/hil/soak.py report [root] [--last N] [--since DATE]   # Markdown over every session under root
+                                                        # (default $HIL_SOAK_ROOT, else /tmp/esp32-hil-soak): totals
+                                                        # (time, cycles, input events), a row each, a line per board;
+                                                        # --since the last release's date: what it had behind it
     python3 host/hil/soak.py yield [--run-id ID] [--pending] [--force]   # ask a running soak to give the rig
                                                         # up (exit 1 if no soak holds it here); --pending
                                                         # also marks a waiter (what CI does: it removes both later)
@@ -103,6 +107,7 @@ FIELDS = (
     "hat_p50",
     "hat_p99",
     "hat_drop",
+    "events",  # input events sent this cycle, all kinds (each one timed to evdev); the _drop columns are of these
     "battery_ok",  # GATT read-back of the level just set (blank: not checked)
     "reports_ok",  # Output/Feature report round trip (blank: the profile has none)
     "reconnect_s",  # kept-bond reconnect time (blank: not attempted this cycle)
@@ -568,6 +573,171 @@ def summary(session_dir):
     return "\n".join(lines) + "\n"
 
 
+DEFAULT_ROOT = os.environ.get("HIL_SOAK_ROOT") or "/tmp/esp32-hil-soak"
+
+
+def _session_facts(d):
+    """One session directory reduced to what `report` shows; None if it has neither a CSV nor session.json."""
+    rows = read_rows(d / "soak.csv")
+    try:
+        meta = json.loads((d / "session.json").read_text())
+    except (OSError, ValueError):
+        meta = {}
+    if not rows and not meta:
+        return None
+    lane = meta.get("lane") or (rows[0]["lane"] if rows else "")
+    board = meta.get("board") or (lane.rsplit("/", 1)[-1] if lane else d.name)
+    span = 0.0
+    if rows:
+        span = (
+            float(rows[-1]["wall"]) - float(rows[0]["wall"]) + (_num(rows[0].get("cycle_s")) or 0)
+        )
+    rec = [r for r in rows if r.get("reconnect_s") or r.get("reconnect_err")]
+    rec_ok = [r for r in rec if not r.get("reconnect_err") or r["reconnect_err"].startswith("OK")]
+
+    def first_last(key):
+        vals = [_num(r.get(key)) for r in rows]
+        vals = [v for v in vals if v is not None]
+        return (vals[0], vals[-1]) if vals else (None, None)
+
+    started = meta.get("started") or ""
+    if (
+        not started and rows
+    ):  # still running: session.json is written at its start but has no "started" from pytest
+        t = float(rows[0]["wall"]) - (_num(rows[0].get("cycle_s")) or 0)
+        started = dt.datetime.fromtimestamp(t, dt.timezone.utc).replace(microsecond=0).isoformat()
+    return {
+        "dir": d.name,
+        "board": board,
+        "started": started,
+        "span_s": span,
+        "ended": meta.get("ended") or ("running" if rows else "no cycles"),
+        "cycles": len(rows),
+        # None for a session from before the column existed: its events weren't counted, not zero.
+        "events": (
+            sum(int(_num(r.get("events")) or 0) for r in rows)
+            if rows and any(r.get("events") not in (None, "") for r in rows)
+            else None
+        ),
+        "drops": sum(
+            int(_num(r.get(f"{k}_drop")) or 0) for r in rows for k in ("button", "axis", "hat")
+        ),
+        "link_drops": sum(int(_num(r.get("link_drops")) or 0) for r in rows),
+        "rec": (len(rec_ok), len(rec)),
+        "heap": first_last("heap"),
+        "heap_min": first_last("heap_min"),
+        "up": first_last("up_ms"),
+        "restarts": len(restarts(rows)),
+        "firmware": meta.get("firmware") or "",
+    }
+
+
+def _end_kind(ended):
+    e = str(ended)
+    for k in ("done", "preempted", "board restarted", "error", "running"):
+        if e.startswith(k):
+            return k
+    return "other"
+
+
+def report(root=DEFAULT_ROOT, last=30, since=None):
+    """Markdown over every session under `root`/sessions: totals, a row per session (newest first, at most `last`) and
+    a line per board. `since` (an ISO date or time, e.g. the last release's) leaves out sessions that started before
+    it: the totals then say how much soaking a release had behind it. A board's heap is compared only since its last restart: a restart between sessions (a reflash, a
+    switch to another slot, CI) starts the board's heap over, so a change across one isn't a trend."""
+    base = pathlib.Path(root) / "sessions"
+    try:
+        dirs = [p for p in base.iterdir() if p.is_dir()]
+    except OSError:
+        dirs = []
+    facts = [f for f in (_session_facts(d) for d in dirs) if f]
+    title = f"## Idle soak report: {base}"
+    if since:
+        cut = _parse_ts(since)
+        if cut is None:
+            raise ValueError(f"--since: not an ISO date or time: {since}")
+        facts = [f for f in facts if (_parse_ts(f["started"]) or cut) >= cut]
+        title += f", sessions since {since}"
+    facts.sort(key=lambda f: (f["started"], f["dir"]))
+    lines = [title, ""]
+    if not facts:
+        return "\n".join(lines + ["No sessions."]) + "\n"
+
+    def fmt(v):
+        return "?" if v is None else f"{v:g}"
+
+    counted = [f for f in facts if f["events"] is not None]
+    events = sum(f["events"] for f in counted)
+    dropped = sum(f["drops"] for f in counted)
+    lines.append(
+        f"**Total:** {len(facts)} session(s) on {len({f['board'] for f in facts})} board(s), "
+        f"{_dur(sum(f['span_s'] for f in facts))} soaked, {sum(f['cycles'] for f in facts)} cycles; "
+        + (
+            f"{events} input events sent, {dropped} dropped"
+            + (
+                f" (events counted in {len(counted)} of the sessions)"
+                if len(counted) < len(facts)
+                else ""
+            )
+            if counted
+            else "input events not counted (sessions from before the `events` column)"
+        )
+    )
+    lines.append("")
+
+    lines += ["### By board", ""]
+    for board in sorted({f["board"] for f in facts}):
+        mine = [f for f in facts if f["board"] == board]
+        kinds = {}
+        for f in mine:
+            kinds[_end_kind(f["ended"])] = kinds.get(_end_kind(f["ended"]), 0) + 1
+        ok = sum(f["rec"][0] for f in mine)
+        tot = sum(f["rec"][1] for f in mine)
+        # Since the board's last restart: within a session (restarts) or between two (uptime went backwards).
+        since = 0
+        for i in range(1, len(mine)):
+            prev_up, cur_up = mine[i - 1]["up"][1], mine[i]["up"][0]
+            if mine[i]["restarts"] or (
+                prev_up is not None and cur_up is not None and cur_up < prev_up
+            ):
+                since = i
+        boot = mine[since:]
+        heap0, heap1 = boot[0]["heap"][0], boot[-1]["heap"][1]
+        up0, up1 = boot[0]["up"][0], boot[-1]["up"][1]
+        heap = (
+            f"heap {fmt(heap0)} -> {fmt(heap1)} B"
+            + (f" ({heap1 - heap0:+g})" if heap0 is not None and heap1 is not None else "")
+            + f", lowest {fmt(boot[-1]['heap_min'][1])} B"
+        )
+        uptime = (
+            f" over board uptime {_dur(up0 / 1000)} -> {_dur(up1 / 1000)}"
+            if up0 is not None and up1 is not None
+            else ""
+        )
+        lines.append(
+            f"- **{board}:** {len(mine)} session(s), {_dur(sum(f['span_s'] for f in mine))} soaked ("
+            + ", ".join(f"{v} {k}" for k, v in sorted(kinds.items()))
+            + f"); {sum(f['drops'] for f in mine)} dropped events, {sum(f['link_drops'] for f in mine)} link drops, "
+            f"reconnects {ok}/{tot}. Since its last restart ({len(boot)} session(s)): {heap}{uptime}"
+        )
+    lines += [
+        "",
+        "### Sessions, newest first",
+        "",
+        "| started (UTC) | board | length | ended | cycles | dropped | reconnects | heap start -> end (B) |",
+        "|---|---|---|---|---|---|---|---|",
+    ]
+    for f in reversed(facts[-last:]):
+        lines.append(
+            f"| {f['started'][:16].replace('T', ' ') or f['dir']} | {f['board']} | {_dur(f['span_s'])} "
+            f"| {str(f['ended'])[:40]}{' (restarted)' if f['restarts'] else ''} | {f['cycles']} | {f['drops']} "
+            f"| {f['rec'][0]}/{f['rec'][1]} | {fmt(f['heap'][0])} -> {fmt(f['heap'][1])} |"
+        )
+    if len(facts) > last:
+        lines += ["", f"_{len(facts) - last} older session(s) not listed (--last)._"]
+    return "\n".join(lines) + "\n"
+
+
 def main(argv):
     if not argv:
         print(__doc__, file=sys.stderr)
@@ -590,6 +760,20 @@ def main(argv):
         return 0
     if cmd == "answered":
         yield_done()
+        return 0
+    if cmd == "report":
+        last = int(rest[rest.index("--last") + 1]) if "--last" in rest else 30
+        since = rest[rest.index("--since") + 1] if "--since" in rest else None
+        pos = [
+            a
+            for i, a in enumerate(rest)
+            if not a.startswith("--") and (i == 0 or rest[i - 1] not in ("--last", "--since"))
+        ]
+        try:
+            sys.stdout.write(report(pos[0] if pos else DEFAULT_ROOT, last, since))
+        except ValueError as e:
+            print(e, file=sys.stderr)
+            return 2
         return 0
     if cmd == "should-start":
         mins = float(rest[rest.index("--cooldown-min") + 1]) if "--cooldown-min" in rest else 5

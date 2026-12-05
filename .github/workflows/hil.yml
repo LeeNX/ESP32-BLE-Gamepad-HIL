@@ -55,10 +55,17 @@ on:
     branches: [main, "hil-*"]
     # Skipped only when every changed file matches. tester/pi-storage/ is installed on a Pi by
     # tester/bootstrap-pi-storage.sh (docs/rig-setup.md); no HIL run uses it. docs/bench/ is read by release.yml, not here.
+    # The idle soak's own files: no HIL run uses them either, and a run they'd start only takes the rig from a soak. Not
+    # host/hil/soak.py (rig-lock.sh's callers and the scheduler use it), nor tester/rig-lock.sh or the rig-session
+    # action (every job runs them).
     paths-ignore:
       - "**/*.md"
       - "docs/**"
       - "tester/pi-storage/**"
+      - "host/soak/**"
+      - "tester/idle-soak.sh"
+      - "tester/soak-scheduler.sh"
+      - "tester/bootstrap-soak-timer.sh"
   schedule:
     # Mon 02:17 UTC = 04:17 SAST -- the weekly --bench sweep, the full observer
     # matrix and the arm64 profiles on main, ~1.5 h of rig time plus build/queue.
