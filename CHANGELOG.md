@@ -41,10 +41,10 @@ What a bump means:
   off an SD card. Nothing schedules soaks yet.
 - **A run that wants the rig asks an idle soak to give it up.** CI's rig session and any local run that waits for the
   lock (`tester/rig-lock.sh`, so `test.sh` / `test-all.sh` too) write a pending marker of their own before waiting
-  (`pending.<id>`; no soak starts while any exists) and, when `rig-status.json` says the holder is a preemptible idle soak, a yield request: the soak
-  stops within a minute and the waiter gets the lock. Each removes only its own marker and request, once it holds
-  the lock or gives up; a file older than CI's 45 min wait is ignored as stale. `--no-wait` (how a soak takes the
-  lock) never asks.
+  (`pending.<id>`; no soak starts while any exists) and, when `rig-status.json` says the holder is a preemptible idle
+  soak, a yield request of their own (`yield-request.<id>`): the soak stops within a minute and the waiter gets the
+  lock. Each removes only its own files, once it holds the lock or gives up. A file older than its writer's wait (CI's
+  45 min, or a longer local `--wait`) is ignored as stale. `--no-wait` (how a soak takes the lock) never asks.
 
 ### Changed
 

@@ -35,25 +35,37 @@ CACHE = (
 )
 # Written by whoever wants the rig (CI, a local test run, `soak.py yield`); a soak checks for it between cycles,
 # stops cleanly and releases the lock. "pending" says someone is waiting for the lock: no soak starts or resumes
-# while it exists. Both are JSON {"run_id", "ts", "who"}.
+# while it exists. Both are JSON {"run_id", "ts", "who"}, plus "wait_s" when the writer waits longer than STALE_S.
 YIELD_REQUEST = CACHE / "yield-request"
 PENDING = CACHE / "pending"
-# Each waiter that may share the rig with others writes its own pending.<id> (tester/rig-lock.sh, CI's rig session),
-# so one that gets the lock and removes its marker can't take another waiter's with it.
+# Each waiter that may share the rig with others writes its own yield-request.<id> and pending.<id>
+# (tester/rig-lock.sh, CI's rig session), so one that gets the lock or gives up and removes its own files can't take
+# another waiter's with them.
 
 
-def _pending_markers():
-    """`pending` and every `pending.<id>`, not the writers' temp files or stale cleanup's."""
-    out = [PENDING]
+def _markers(base):
+    """`base` and every `<base>.<id>`, not the writers' temp files or stale cleanup's."""
+    out = [base]
     try:
-        out += sorted(p for p in CACHE.glob("pending.*") if not p.name.endswith((".tmp", ".stale")))
+        out += sorted(
+            p for p in CACHE.glob(base.name + ".*") if not p.name.endswith((".tmp", ".stale"))
+        )
     except OSError:
         pass
     return out
 
 
-# Older than CI's lock wait (hil.yml `flock -w 2700`): whoever wrote it is gone without cleaning up (runner lost,
-# SIGKILL), so it is ignored and removed, or one killed job would stop soaks for good.
+def _first_live(base):
+    for path in _markers(base):
+        r = _read_marker(path)
+        if r is not None:
+            return r
+    return None
+
+
+# Older than CI's lock wait (`flock -w 2700`): whoever wrote it is gone without cleaning up (runner lost, SIGKILL), so
+# it is ignored and removed, or one killed job would stop soaks for good. A marker that says its writer waits longer
+# ("wait_s", a local `rig-lock.sh --wait`) lives that long instead.
 STALE_S = 2700
 
 # Columns of <session>/soak.csv, one row per cycle. Board figures come from `STATS?` (hil/mcustats.py has the
@@ -115,13 +127,22 @@ def _read_marker(path):
         st = path.stat()
     except FileNotFoundError:
         return None
-    if time.time() - st.st_mtime > STALE_S:
+    try:
+        body = json.loads(path.read_text() or "{}")
+        if not isinstance(body, dict):
+            body = {}
+    except FileNotFoundError:
+        return None
+    except (OSError, ValueError):
+        body = {}
+    try:
+        life = max(STALE_S, int(body.get("wait_s") or 0) + 60)
+    except (TypeError, ValueError):
+        life = STALE_S
+    if time.time() - st.st_mtime > life:
         _remove_stale(path, st)
         return None
-    try:
-        return json.loads(path.read_text() or "{}")
-    except (OSError, ValueError):
-        return {}
+    return body
 
 
 def _remove_stale(path, st):
@@ -147,20 +168,14 @@ def _remove_stale(path, st):
 
 
 def yield_requested():
-    """The yield request, if there is a live one (dict, maybe empty), else None."""
-    return _read_marker(YIELD_REQUEST)
+    """A live yield request, anyone's (dict, maybe empty), else None."""
+    return _first_live(YIELD_REQUEST)
 
 
 def pending():
     """A yield request or a pending marker, whichever is live (dict), else None."""
-    r = _read_marker(YIELD_REQUEST)
-    if r is not None:
-        return r
-    for path in _pending_markers():
-        r = _read_marker(path)
-        if r is not None:
-            return r
-    return None
+    r = _first_live(YIELD_REQUEST)
+    return r if r is not None else _first_live(PENDING)
 
 
 def request_yield(run_id="", who="", mark_pending=False):
@@ -211,14 +226,16 @@ def _lock_held():
 
 
 def yield_done():
-    try:
-        YIELD_REQUEST.unlink()
-    except FileNotFoundError:
-        pass
+    """The soak has stopped: every yield request is answered. Waiters' pending markers stay theirs to remove."""
+    for path in _markers(YIELD_REQUEST):
+        try:
+            path.unlink()
+        except FileNotFoundError:
+            pass
 
 
 def clear():
-    for path in (YIELD_REQUEST, *_pending_markers()):
+    for path in (*_markers(YIELD_REQUEST), *_markers(PENDING)):
         try:
             path.unlink()
         except FileNotFoundError:

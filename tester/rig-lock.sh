@@ -64,6 +64,7 @@ rig_lock_acquire() {
     trap '_rl_unmark; exit 129' HUP
     trap '_rl_unmark; exit 130' INT
     trap '_rl_unmark; exit 143' TERM
+    _RL_WAIT=$wait
     _rl_mark "pending.rig-lock-$$"
     _rl_ask_yield
     if ! flock -w "$wait" 9; then
@@ -83,25 +84,24 @@ rig_lock_acquire() {
   return 0
 }
 
-# The pending marker and yield request (host/hil/soak.py reads them): {"run_id", "ts", "who"}, written atomically.
-# run_id is this shell's pid, so _rl_unmark removes only our own, never another waiter's. The temp file is ours too,
-# so two waiters writing at once can't swap or lose each other's.
-_rl_mark() {  # <pending.<id>|yield-request>
-  printf '{"run_id": "rig-lock-%s", "ts": "%s", "who": "%s"}\n' "$$" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
-    "${HIL_RUN_WHO:-${USER:-?}@$(hostname -s)}" >"$_RL_CACHE/$1.$$.tmp" && mv -f "$_RL_CACHE/$1.$$.tmp" "$_RL_CACHE/$1"
+# Our pending marker and yield request (host/hil/soak.py reads them): {"run_id", "ts", "who", "wait_s"}, written
+# atomically, each under a name of our own (pending.rig-lock-<pid>, yield-request.rig-lock-<pid>), so _rl_unmark
+# removes only ours, never another waiter's. wait_s keeps a soak from taking a long --wait's marker for stale.
+_rl_mark() {  # <file name>
+  printf '{"run_id": "rig-lock-%s", "ts": "%s", "who": "%s", "wait_s": %s}\n' "$$" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+    "${HIL_RUN_WHO:-${USER:-?}@$(hostname -s)}" "${_RL_WAIT:-0}" >"$_RL_CACHE/$1.$$.tmp" \
+    && mv -f "$_RL_CACHE/$1.$$.tmp" "$_RL_CACHE/$1"
 }
 
-# Our own pending.<id> goes whatever it holds; the shared yield request only if it is still ours.
 _rl_unmark() {
-  rm -f "$_RL_CACHE/pending.rig-lock-$$"
-  grep -q "\"run_id\": \"rig-lock-$$\"" "$_RL_CACHE/yield-request" 2>/dev/null && rm -f "$_RL_CACHE/yield-request"
+  rm -f "$_RL_CACHE/pending.rig-lock-$$" "$_RL_CACHE/yield-request.rig-lock-$$"
   return 0
 }
 
 # Ask the holder to yield when rig-status.json says it's a preemptible idle soak; any other holder is waited for.
 _rl_ask_yield() {
   _rl_soak_holds "$_RL_CACHE/rig-status.json" || return 0
-  _rl_mark yield-request
+  _rl_mark "yield-request.rig-lock-$$"
   echo "rig-lock: the rig is held by an idle soak; asked it to yield, expect it free within a minute or two" >&2
 }
 
