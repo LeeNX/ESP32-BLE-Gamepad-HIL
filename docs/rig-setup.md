@@ -25,6 +25,7 @@ The scripts:
 | `tester/bootstrap-sdl3.sh` | test user | for `tester/sdl3_compare.py` | the pinned headless SDL3 probe |
 | `tester/bootstrap-watchdog.sh` | root | a Pi 3B+ tester (its USB controller wedges) | reboots the host when the USB controller wedges; hardware watchdog |
 | `tester/bootstrap-pi-storage.sh` | root | any Pi | BlueZ state in RAM, UPower history on tmpfs, zram-only swap |
+| `tester/bootstrap-soak-timer.sh` | root | a tester that should soak boards while idle | `hil-idle-soak.timer`: every 5 min `tester/soak-scheduler.sh` starts an idle soak when the rig is idle; settings in `/etc/default/hil-idle-soak` |
 | `tester/bootstrap-remote-ssh.sh` | test user | rig + second BLE host | the ssh keys and restricted `authorized_keys` lines between them |
 
 ## Builder
@@ -140,6 +141,9 @@ address: a USB dongle can take `hci0` and push the onboard one to `hci1`.
   (`test-matrix.sh` runs it before an sinput lane anyway).
 - **USB watchdog** on a Pi 3B+: `sudo tester/bootstrap-watchdog.sh` (log only)
   then `--arm`.
+- **Idle soaks** while the rig is idle: `sudo tester/bootstrap-soak-timer.sh --user <ci-user>`
+  (`--remove` to undo; `SOAK_ENABLED=0` in `/etc/default/hil-idle-soak` pauses
+  it). See [`docs/TODO.md`](TODO.md) "Idle soak".
 - **CI access** (Tailscale, the ssh key, repo secrets): [`docs/ci.md`](ci.md#setup).
 - **A slow BLE host** (a Pi 3B+) can deliver input late: set
   `[rig] evdev_settle_scale = 2` in its `hil_config.local.toml`.
