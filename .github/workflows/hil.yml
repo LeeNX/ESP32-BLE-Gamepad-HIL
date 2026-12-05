@@ -2,7 +2,8 @@
 # ephemeral Tailscale node the runner brings up for each rig job (no self-hosted runner, no inbound ports).
 #
 # Runs on push, on manual dispatch, on repository_dispatch (so the library repo can trigger it), and on a weekly
-# schedule. `lib_ref` selects the ESP32-BLE-Gamepad ref under test.
+# schedule. `lib_ref` selects the ESP32-BLE-Gamepad ref under test. A push that only changes docs (paths-ignore
+# below) doesn't run: no HIL run reads them, and lint.yml still checks the Markdown.
 #
 # Three test targets, each its own job, check, job summary and results artifact. They share the rig's boards, so
 # they run one after another (x64 -> bp32 -> arm64), each under the rig lock, and each runs whatever the one before
@@ -52,6 +53,12 @@ name: HIL
 on:
   push:
     branches: [main, "hil-*"]
+    # Skipped only when every changed file matches. tester/pi-storage/ is installed on a Pi by hand
+    # (docs/rig-build.md); no HIL run uses it. docs/bench/ is read by release.yml, not here.
+    paths-ignore:
+      - "**/*.md"
+      - "docs/**"
+      - "tester/pi-storage/**"
   schedule:
     # Mon 02:17 UTC = 04:17 SAST -- the weekly --bench sweep, the full observer
     # matrix and the arm64 profiles on main, ~1.5 h of rig time plus build/queue.

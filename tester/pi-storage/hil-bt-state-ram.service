@@ -1,0 +1,18 @@
+# docs/rig-build.md "Raspberry Pi hosts: keep the writes off the microSD card".
+[Unit]
+Description=HIL: BlueZ state (/var/lib/bluetooth) in RAM, written back at shutdown
+After=local-fs.target
+Before=bluetooth.service
+RequiresMountsFor=/var/lib/bluetooth
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/sbin/hil-bt-state-ram start
+# Runs after bluetooth.service has stopped (ordered before it), and before
+# local filesystems are unmounted (ordered after local-fs.target).
+ExecStop=/usr/local/sbin/hil-bt-state-ram stop
+TimeoutStopSec=60
+
+[Install]
+WantedBy=bluetooth.service

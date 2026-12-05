@@ -45,11 +45,22 @@ What a bump means:
   soak, a yield request of their own (`yield-request.<id>`): the soak stops within a minute and the waiter gets the
   lock. Each removes only its own files, once it holds the lock or gives up. A file older than its writer's wait (CI's
   45 min, or a longer local `--wait`) is ignored as stale. `--no-wait` (how a soak takes the lock) never asks.
+- **`tester/pi-storage/`: keep a Raspberry Pi host's writes off its microSD card.** BlueZ state in RAM (written back
+  at shutdown, only what changed), UPower history on tmpfs, zram-only swap, and apt not keeping `.deb`s: the files the
+  reference Pis run, installable without the ansible role. `docs/rig-build.md` "Raspberry Pi hosts: keep the writes
+  off the microSD card" says what writes and how much, and how to install, check and undo them.
 
 ### Changed
 
 - **`conftest.py` keeps `state.json` under `$XDG_CACHE_HOME`,** like the rig lock and the slot cache, instead of always
   `~/.cache`. Nothing changes where `XDG_CACHE_HOME` is unset.
+- **HIL CI skips doc-only pushes.** `hil.yml`'s push trigger ignores `**/*.md`, `docs/**` and `tester/pi-storage/**`,
+  so a push that only changes those no longer takes the rig. Schedule, dispatch and `repository_dispatch` runs are
+  unchanged, and `lint.yml` still checks the Markdown.
+- **`docs/TODO.md` brought up to date.** The feature coverage list now reflects the SInput lanes (SInput, motion,
+  rumble and player LED are covered; simulation controls only on the Bluepad32 lane). The NimBLE-Arduino item notes
+  2.6.0 still has the `getPeerInfo()` slot bug. The Pi "dropped reports" are root-caused, and the arm64 ansible
+  setup is done. Open items are listed first, easiest first, done items last.
 
 ## [0.12.0] — 2026-12-04
 
