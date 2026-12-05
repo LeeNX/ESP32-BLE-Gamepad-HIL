@@ -18,6 +18,7 @@
 #                    DIR/cache instead of ~/.cache, so nothing is written to the SD card. The lock then only
 #                    serialises runs that use the same cache: for a host whose boards nothing else drives (the
 #                    Pi 4 with its own board), never for a shared rig.
+#                    A yield request then has to go to that cache too: the session prints the command.
 #   --copy-to DEST   rsync each session directory to DEST (user@host:dir/) after every run; best effort
 #   --copy-key KEY   ssh key for that copy
 #   --wait SECS | --no-wait   how long to wait for the rig lock (default: don't wait; an idle soak only starts on an
@@ -107,6 +108,7 @@ PY
 
 echo "== idle soak: $board, $runs run(s) of $run_min min, yield check at least every $check_min min"
 echo "== session: $session"
+echo "== to stop it early: XDG_CACHE_HOME=${XDG_CACHE_HOME:-$HOME/.cache} python3 $REPO/host/hil/soak.py yield"
 prof_args=()
 [ -n "$profile" ] && prof_args=(--profile "$profile")
 HIL_SOAK_DIR=$session HIL_SOAK_RUNS=$runs HIL_SOAK_RUN_S=$((run_min * 60)) HIL_SOAK_CHECK_S=$((check_min * 60)) \

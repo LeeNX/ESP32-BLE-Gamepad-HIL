@@ -232,7 +232,8 @@ static bool linkListening = false;
 static volatile uint32_t linkCount = 0;     // connections established since boot
 static volatile bool linkUp = false;        // the latest connection is still up
 static volatile uint32_t linkSinceMs = 0;   // millis() when it came up
-static volatile int32_t linkDiscReason = -1; // last disconnect: HCI reason (0x13, 0x08, 0x3e, ...), or -1 none yet;
+static volatile int32_t linkDiscReason = -1; // why the last link ended or attempt failed: HCI reason (0x13, 0x08,
+                                             // 0x3e, ...), or -1 none yet;
                                              // a host-side (non-HCI) reason is stored as 0x1000 + NimBLE's code
 
 static int onLinkEvent(struct ble_gap_event *ev, void *)
@@ -242,6 +243,12 @@ static int onLinkEvent(struct ble_gap_event *ev, void *)
         linkSinceMs = millis();
         linkUp = true;
         linkCount = linkCount + 1;
+    }
+    else if (ev->type == BLE_GAP_EVENT_CONNECT)
+    {
+        // An attempt that never established (0x3e, ...): its reason, and the latest link stays as it was.
+        int r = ev->connect.status;
+        linkDiscReason = r >= BLE_HS_ERR_HCI_BASE ? r - BLE_HS_ERR_HCI_BASE : 0x1000 + r;
     }
     else if (ev->type == BLE_GAP_EVENT_DISCONNECT)
     {

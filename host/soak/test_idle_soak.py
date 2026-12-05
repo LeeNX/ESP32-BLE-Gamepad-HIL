@@ -273,7 +273,8 @@ def test_idle_soak(connected_dut, gamepad, bt_mac, rigcfg):
 
     # BlueZ must not reconnect the board by itself: the soak does it, and counts a link that drops on its own.
     bt.untrust(mac)
-    cycle, prev_up, ended, failure = 0, None, "done", None
+    # ended: "done" only when every run finished; a restart or a yield says so, anything else is an error.
+    cycle, prev_up, ended, failure = 0, None, None, None
     last_check = time.monotonic()
     try:
         for run in range(1, RUNS + 1):
@@ -388,11 +389,16 @@ def test_idle_soak(connected_dut, gamepad, bt_mac, rigcfg):
                 _copy_off(session)
                 continue
             break  # the board restarted
+        if ended is None:
+            ended = "done"
     except Preempted as e:
         ended = f"preempted run={e}"
         print(f"\n[soak] yield requested ({e}): stopping after cycle {cycle}")
+    except BaseException as e:
+        ended = f"error after cycle {cycle}: {type(e).__name__}: {e}"[:300]
+        raise
     finally:
-        meta["ended"] = ended
+        meta["ended"] = ended or "error"
         meta["cycles"] = cycle
         meta_path.write_text(json.dumps(meta, indent=2) + "\n")
         (session / "summary.md").write_text(soak.summary(session))
