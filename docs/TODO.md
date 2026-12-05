@@ -334,7 +334,9 @@ a few minutes of a CI run asking for it.
   with a bundle of `SOAK_PROFILE` (maxfeat) in `~/hil-bundles`; each session
   puts that bundle on the board first, leaving a board that already runs it
   alone (`flash.py --keep-running`). x64 lanes only (mimir's adapter): no
-  observer or arm64 lanes yet. Next: longer sessions (`SOAK_RUN_MIN=60`)
+  observer or arm64 lanes yet. Running on mimir since 2026-12-05: its first
+  session (esp32c3) gave the rig to CI run 47502094854 within about 7 s of
+  the request, ended `preempted`. Next: longer sessions (`SOAK_RUN_MIN=60`)
   after a longer cooldown (`SOAK_COOLDOWN_MIN=15`).
 - [ ] **Preemptible lock holder.** Today `rig.lock` (`tester/rig-lock.sh`, and
   the raw `flock -w 2700` in `.github/actions/rig-session/action.yml`) has one kind of
