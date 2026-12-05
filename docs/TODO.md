@@ -243,7 +243,7 @@ and the SInput lanes cover the SInput-only features. What's left:
   `IDENT?`, `SETTINGS?`, `FACTORYRESET`; the harness sets them at setup
   (`hil/identity.py`, `[board.<b>] ble_name`, `rig.ble_allow`). Two boards of one kind
   sharing "HILpad esp32dev" let the Pi 4 pair mimir's board mid-CI on
-  2026-12-03; see the README's serial protocol table and the CHANGELOG.
+  2026-12-03; see `docs/serial-protocol.md` and the CHANGELOG.
 - [x] **Setting up a second BLE host without hand steps.** Done
   (2026-12-05): `tester/bootstrap-host.sh` (`--bt-adapter`,
   `--disable-usb-bt`, the `bluetooth` / `systemd-journal` groups, a readable
@@ -414,7 +414,7 @@ a few minutes of a CI run asking for it.
   card" for the host side),
   `summary.md` per run. The kept-bond reconnect runs every 5th cycle
   (`--reconnect-every`): each one makes BlueZ rewrite the bond's files,
-  unchanged (in RAM on the Pis since 2026-12-04, see `docs/rig-build.md`).
+  unchanged (in RAM on the Pis since 2026-12-04, see `docs/rig-setup.md`).
   Still to do: on a yield, the matrix-style BlueZ
   reset (today the soak disconnects and keeps the bond), and `--copy-to`
   needs a restricted key on the copy target (rsync only, like

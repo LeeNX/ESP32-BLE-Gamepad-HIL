@@ -27,7 +27,7 @@ AUTH="$SSH_DIR/authorized_keys"
 PORTS=4001,4002,4003
 
 die() { echo "$*" >&2; exit 2; }
-usage() { sed -n '2,25p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
+usage() { awk 'NR == 1 { next } !/^#/ { exit } { sub(/^# ?/, ""); print }' "$0"; exit 2; }  # the header comment
 
 ensure_dir() { mkdir -p "$SSH_DIR"; chmod 700 "$SSH_DIR"; }
 
@@ -141,7 +141,9 @@ EOF
       case $1 in --from) from=$2; shift 2 ;; --ports) PORTS=$(ports_csv "$2"); shift 2 ;; *) usage ;; esac
     done
     [[ -n $from ]] || die "--from <rig address,...> is required: the key runs commands, so it must be pinned to the rig"
-    [[ $from =~ ^[0-9A-Fa-f.:/*,-]+$ ]] || die "--from: comma-separated addresses, not '$from'"
+    # Addresses or CIDR blocks only: no * / ? wildcards and no /0, or the key would run commands from anywhere.
+    [[ $from =~ ^[0-9A-Fa-f.:/,]+$ ]] || die "--from: comma-separated addresses or CIDR blocks (no wildcards), not '$from'"
+    for f in ${from//,/ }; do [[ $f != */0 && $f != */00 ]] || die "--from: $f covers every address"; done
     key=$(read_pubkey "$src")
     opts="from=\"$from\",restrict,port-forwarding"
     for p in ${PORTS//,/ }; do opts+=",permitlisten=\"$p\""; done
