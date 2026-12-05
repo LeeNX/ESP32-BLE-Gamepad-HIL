@@ -6,7 +6,8 @@ battery, a kept-bond reconnect) against one board for a number of runs, appends 
 yield-request file, the CSV, the host-side readings, and the summary.
 
     python3 host/hil/soak.py summary <session dir>     # Markdown: heap trend, latency, reconnects, card writes
-    python3 host/hil/soak.py yield [--run-id ID] [--pending]   # ask a running soak to give the rig up; --pending
+    python3 host/hil/soak.py yield [--run-id ID] [--pending] [--force]   # ask a running soak to give the rig
+                                                        # up (exit 1 if no soak holds it here); --pending
                                                         # also marks a waiter (what CI does: it removes both later)
     python3 host/hil/soak.py pending                    # exit 0 if a yield request or pending marker exists
     python3 host/hil/soak.py answered                   # the soak has stopped: remove the yield request it answered
@@ -25,6 +26,7 @@ import json
 import os
 import pathlib
 import sys
+import tempfile
 import time
 
 CACHE = (
@@ -126,9 +128,21 @@ def request_yield(run_id="", who="", mark_pending=False):
     CACHE.mkdir(parents=True, exist_ok=True)
     body = {"run_id": run_id, "ts": _now(), "who": who or os.environ.get("USER", "?")}
     for path in (YIELD_REQUEST, PENDING) if mark_pending else (YIELD_REQUEST,):
-        tmp = path.with_suffix(".tmp")
-        tmp.write_text(json.dumps(body) + "\n")
-        tmp.replace(path)
+        # A temp file of its own, so two writers at once can't replace each other's.
+        fd, tmp = tempfile.mkstemp(dir=CACHE, prefix=path.name + ".", suffix=".tmp")
+        with os.fdopen(fd, "w") as f:
+            f.write(json.dumps(body) + "\n")
+        os.replace(tmp, path)
+
+
+def soak_holding():
+    """True if this cache's rig-status.json says a preemptible idle soak holds the rig: the soak that reads this
+    cache's yield request. A --ram-cache soak (tester/idle-soak.sh) has its own cache; XDG_CACHE_HOME selects it."""
+    try:
+        st = json.loads((CACHE / "rig-status.json").read_text())
+    except (OSError, ValueError):
+        return False
+    return st.get("state") == "busy" and bool((st.get("run") or {}).get("preemptible"))
 
 
 def yield_done():
@@ -242,14 +256,15 @@ def steps(rows, key):
 
 
 def restarts(rows):
-    """Rows where the board's uptime went backwards: it restarted mid-session (reset= says why)."""
+    """Rows where the board restarted since the row before: its uptime went backwards, or grew by less than the
+    wall time between them (a restart soon after a short-uptime sample still reads higher), with 5 s of slack."""
     out, prev = [], None
     for r in rows:
-        up = _num(r.get("up_ms"))
-        if up is not None and prev is not None and up < prev:
-            out.append(r)
-        if up is not None:
-            prev = up
+        up, wall = _num(r.get("up_ms")), _num(r.get("wall"))
+        if up is not None and wall is not None:
+            if prev is not None and (up < prev[0] or up < prev[0] + (wall - prev[1]) * 1000 - 5000):
+                out.append(r)
+            prev = (up, wall)
     return out
 
 
@@ -278,8 +293,9 @@ def summary(session_dir):
     if not rows:
         lines.append(f"No cycles recorded. End: {meta.get('ended', 'unknown')}.")
         return "\n".join(lines) + "\n"
+    # wall is each cycle's end: the first cycle's length goes on top, or one cycle would read as 0 s.
     t0, t1 = float(rows[0]["wall"]), float(rows[-1]["wall"])
-    span = t1 - t0
+    span = t1 - t0 + (_num(rows[0].get("cycle_s")) or 0)
     runs = max(int(r["run"]) for r in rows)
     lines += [
         f"- **Session:** {meta.get('started', '?')}, {_dur(span)} over {len(rows)} cycles in {runs} run(s); "
@@ -403,6 +419,11 @@ def summary(session_dir):
             f"- **Serial path:** {last.get('serial_fail')} failed command attempts, "
             f"{last.get('serial_junk')} junk bytes"
         )
+    if meta.get("late_yield_checks_s"):
+        lines.append(
+            f"- **Yield checks later than the bound:** {len(meta['late_yield_checks_s'])} "
+            f"(longest {max(meta['late_yield_checks_s'])} s)"
+        )
     kb = sum(int(_num(r.get("disk_write_kb")) or 0) for r in rows)
     lines.append(
         f"- **Written to persistent storage during the session:** {kb} KiB "
@@ -421,6 +442,13 @@ def main(argv):
         return 0
     if cmd == "yield":
         run_id = rest[rest.index("--run-id") + 1] if "--run-id" in rest else ""
+        if not soak_holding() and "--force" not in rest:
+            print(
+                f"no idle soak holds the rig per {CACHE / 'rig-status.json'}: nothing would read the request. "
+                "A --ram-cache soak prints its own yield command (XDG_CACHE_HOME=...); --force writes it anyway.",
+                file=sys.stderr,
+            )
+            return 1
         request_yield(run_id, mark_pending="--pending" in rest)
         print(f"yield requested ({YIELD_REQUEST})")
         return 0

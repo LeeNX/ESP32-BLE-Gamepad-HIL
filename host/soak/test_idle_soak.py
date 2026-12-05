@@ -229,10 +229,16 @@ def _copy_off(session):
         print(f"[soak] copy to {dest} failed: {e}")
 
 
-def _wait_checking(seconds, last_check):
-    """Sleep `seconds`, looking for a yield request every few seconds. Returns the time of the last check."""
+def _wait_checking(seconds, last_check, late):
+    """Sleep `seconds`, looking for a yield request every few seconds. Returns the time of the last check.
+    A gap since the previous check (`last_check`) longer than HIL_SOAK_CHECK_S, from work that ran long, is
+    appended to `late` in seconds: noted in session.json, not a failure."""
     end = time.monotonic() + seconds
     while True:
+        now = time.monotonic()
+        if now - last_check > CHECK_S:
+            late.append(round(now - last_check))
+            print(f"[soak] {now - last_check:.0f} s since the last yield check (bound {CHECK_S} s)")
         req = soak.yield_requested()
         last_check = time.monotonic()
         if req is not None:
@@ -241,6 +247,33 @@ def _wait_checking(seconds, last_check):
         if left <= 0:
             return last_check
         time.sleep(min(5.0, left))
+
+
+def _restarted(up, wall, prev):
+    """True if the board restarted since the previous sample `prev` = (up_ms, wall): its uptime went backwards, or
+    grew by less than the time that passed (a restart after a short-uptime sample can still read higher). 5 s of
+    slack covers the sample's own timing."""
+    if up is None or prev is None:
+        return False
+    prev_up, prev_wall = prev
+    return up < prev_up or up < prev_up + (wall - prev_wall) * 1000 - 5000
+
+
+_STATS_COLUMNS = (
+    "cpu0",
+    "cpu1",
+    "bt",
+    "heap",
+    "heap_min",
+    "heap_big",
+    "stack_loop",
+    "stack_ble",
+    "reports",
+    "rssi",
+    "links",
+    "link_ms",
+    "disc",
+)
 
 
 def test_idle_soak(connected_dut, gamepad, bt_mac, rigcfg):
@@ -274,103 +307,84 @@ def test_idle_soak(connected_dut, gamepad, bt_mac, rigcfg):
     # BlueZ must not reconnect the board by itself: the soak does it, and counts a link that drops on its own.
     bt.untrust(mac)
     # ended: "done" only when every run finished; a restart or a yield says so, anything else is an error.
-    cycle, prev_up, ended, failure = 0, None, None, None
+    cycle, prev, ended, failure, late = 0, None, None, None, []
     last_check = time.monotonic()
+
+    def cycle_work(row, t0, run_end):
+        """One cycle's work, filling `row`. Returns a failure message if the board restarted, else None."""
+        nonlocal prev, last_check
+        if not _evdev_alive(cap.dev):
+            row["link_drops"] = 1
+            print(f"[soak] cycle {cycle}: the link dropped by itself; reconnecting")
+            _recover(mac, name, cap)
+        else:
+            row["link_drops"] = 0
+        stats = dut.mcu.sample(dut, "soak", f"cycle{cycle}") if getattr(dut, "mcu", None) else {}
+        row.update(
+            up_ms=stats.get("up"),
+            reset=stats.get("reset"),
+            temp_c=stats.get("temp"),
+            **{k: stats.get(k) for k in _STATS_COLUMNS},
+        )
+        up, wall = stats.get("up"), time.time()
+        if _restarted(up, wall, prev):
+            return f"{name} restarted during the soak (reset={stats.get('reset')}, up {up} ms)"
+        if up is not None:
+            prev = (up, wall)
+
+        dut.reset()
+        cap.drain()
+        kinds = (
+            ["button"]
+            + (["axis"] if cfg.get("axes") else [])
+            + (["hat"] if cfg.get("hats") else [])
+        )
+        for kind in kinds:
+            r = latency.input_latency(
+                dut, cap, kind, cfg, n=SAMPLES if kind != "hat" else max(4, SAMPLES // 2)
+            )
+            row[f"{kind}_p50"] = r["e2e"].get("p50")
+            row[f"{kind}_p99"] = r["e2e"].get("p99")
+            row[f"{kind}_drop"] = r["dropped"]
+        dut.reset()
+        b = _battery(dut, mac, cycle)
+        row["battery_ok"] = "" if b is None else int(b)
+        rr = _report_roundtrip(dut, cfg, mac, cycle)
+        row["reports_ok"] = "" if rr is None else int(rr)
+
+        if RECONNECT_EVERY and cycle % RECONNECT_EVERY == 0:
+            took, err = _reconnect(mac, name, cap)
+            row["reconnect_s"], row["reconnect_err"] = took, err
+            # How many connections the board counted for it: 1, or more when a link came up and dropped on the way
+            # (seen: a supervision timeout mid-reconnect that BlueZ papered over with a second one).
+            after = _links(dut)
+            if after is not None and stats.get("links") is not None:
+                row["reconnect_links"] = after - stats["links"]
+            if err and not err.startswith("OK"):
+                print(f"[soak] cycle {cycle}: reconnect FAILED: {err}")
+                if not bt.is_connected(mac):
+                    _recover(mac, name, cap)
+        row["bluetoothd_rss_kb"] = soak.bluetoothd_rss_kb()
+        row["serial_fail"] = dut.failed_attempts
+        row["serial_junk"] = dut.junk_bytes
+
+        # The idle part of the cycle: the link stays up with nothing to send, checking for a yield request.
+        idle = max(0.0, min(CYCLE_S - (time.monotonic() - t0), run_end - time.monotonic()))
+        last_check = _wait_checking(idle, last_check, late)
+        return None
+
     try:
         for run in range(1, RUNS + 1):
             run_end = time.monotonic() + RUN_S
             print(f"\n[soak] {lane} run {run}/{RUNS}, {RUN_S // 60} min")
-            while time.monotonic() < run_end:
+            while time.monotonic() < run_end and failure is None:
                 cycle += 1
                 t0 = time.monotonic()
                 disk0 = soak.block_writes()
                 row = {"lane": lane, "run": run, "cycle": cycle}
-                drops = 0
-                if not _evdev_alive(cap.dev):
-                    drops += 1
-                    print(f"[soak] cycle {cycle}: the link dropped by itself; reconnecting")
-                    _recover(mac, name, cap)
-                stats = (
-                    dut.mcu.sample(dut, "soak", f"cycle{cycle}")
-                    if getattr(dut, "mcu", None)
-                    else {}
-                )
-                row.update(
-                    up_ms=stats.get("up"),
-                    reset=stats.get("reset"),
-                    temp_c=stats.get("temp"),
-                    **{
-                        k: stats.get(k)
-                        for k in (
-                            "cpu0",
-                            "cpu1",
-                            "bt",
-                            "heap",
-                            "heap_min",
-                            "heap_big",
-                            "stack_loop",
-                            "stack_ble",
-                            "reports",
-                            "rssi",
-                            "links",
-                            "link_ms",
-                            "disc",
-                        )
-                    },
-                )
-                up = stats.get("up")
-                if up is not None and prev_up is not None and up < prev_up:
-                    row["cycle_s"] = round(time.monotonic() - t0, 1)
-                    row["wall"] = f"{time.time():.3f}"
-                    log.write(row)
-                    ended = f"board restarted (reset={stats.get('reset')})"
-                    failure = (
-                        f"{name} restarted during the soak (reset={stats.get('reset')}, up {up} ms)"
-                    )
-                    break
-                prev_up = up if up is not None else prev_up
-
-                dut.reset()
-                cap.drain()
-                kinds = (
-                    ["button"]
-                    + (["axis"] if cfg.get("axes") else [])
-                    + (["hat"] if cfg.get("hats") else [])
-                )
-                for kind in kinds:
-                    r = latency.input_latency(
-                        dut, cap, kind, cfg, n=SAMPLES if kind != "hat" else max(4, SAMPLES // 2)
-                    )
-                    row[f"{kind}_p50"] = r["e2e"].get("p50")
-                    row[f"{kind}_p99"] = r["e2e"].get("p99")
-                    row[f"{kind}_drop"] = r["dropped"]
-                dut.reset()
-                b = _battery(dut, mac, cycle)
-                row["battery_ok"] = "" if b is None else int(b)
-                rr = _report_roundtrip(dut, cfg, mac, cycle)
-                row["reports_ok"] = "" if rr is None else int(rr)
-
-                if RECONNECT_EVERY and cycle % RECONNECT_EVERY == 0:
-                    took, err = _reconnect(mac, name, cap)
-                    row["reconnect_s"], row["reconnect_err"] = took, err
-                    # How many connections the board counted for it: 1, or more when a link came up and dropped on
-                    # the way (seen: a supervision timeout mid-reconnect that BlueZ papered over with a second one).
-                    after = _links(dut)
-                    if after is not None and stats.get("links") is not None:
-                        row["reconnect_links"] = after - stats["links"]
-                    if err and not err.startswith("OK"):
-                        print(f"[soak] cycle {cycle}: reconnect FAILED: {err}")
-                        if not bt.is_connected(mac):
-                            _recover(mac, name, cap)
-                row["link_drops"] = drops
-                row["bluetoothd_rss_kb"] = soak.bluetoothd_rss_kb()
-                row["serial_fail"] = dut.failed_attempts
-                row["serial_junk"] = dut.junk_bytes
-
-                # The idle part of the cycle: the link stays up with nothing to send, checking for a yield request.
-                idle = max(0.0, min(CYCLE_S - (time.monotonic() - t0), run_end - time.monotonic()))
+                # The row is written however the cycle ends (a yield, an error mid-cycle): what was measured is kept.
                 try:
-                    last_check = _wait_checking(idle, last_check)
+                    failure = cycle_work(row, t0, run_end)
                 finally:
                     row["disk_write_kb"] = soak.writes_kb(disk0, soak.block_writes())
                     row["cycle_s"] = round(time.monotonic() - t0, 1)
@@ -381,16 +395,30 @@ def test_idle_soak(connected_dut, gamepad, bt_mac, rigcfg):
                     f"button p50 {row.get('button_p50')} ms, reconnect {row.get('reconnect_s')} s "
                     f"{row.get('reconnect_err') or ''}"
                 )
-                assert time.monotonic() - last_check <= CHECK_S + 30, (
-                    "went too long without a yield check"
-                )
+            if failure:
+                ended = "board restarted"
+                break
+            (session / "summary.md").write_text(soak.summary(session))
+            _copy_off(session)
+        else:
+            # A restart during the last idle wait would otherwise end as "done": one more sample decides.
+            stats = {}
+            for _ in range(3):
+                try:
+                    stats = parse_stats(dut.command("STATS?", timeout=2.0, retries=0))
+                except Exception:  # noqa: BLE001 -- a missed reply: try again, then it's "no reply"
+                    stats = {}
+                if stats.get("up") is not None:
+                    break
+                time.sleep(1)
+            if stats.get("up") is None:
+                ended = "error: no STATS? reply from the board at the end"
+                failure = f"{name}: couldn't read the board at the end of the soak"
+            elif _restarted(stats.get("up"), time.time(), prev):
+                ended = "board restarted"
+                failure = f"{name} restarted during the last cycle (reset={stats.get('reset')})"
             else:
-                (session / "summary.md").write_text(soak.summary(session))
-                _copy_off(session)
-                continue
-            break  # the board restarted
-        if ended is None:
-            ended = "done"
+                ended = "done"
     except Preempted as e:
         ended = f"preempted run={e}"
         print(f"\n[soak] yield requested ({e}): stopping after cycle {cycle}")
@@ -400,6 +428,8 @@ def test_idle_soak(connected_dut, gamepad, bt_mac, rigcfg):
     finally:
         meta["ended"] = ended or "error"
         meta["cycles"] = cycle
+        if late:
+            meta["late_yield_checks_s"] = late
         meta_path.write_text(json.dumps(meta, indent=2) + "\n")
         (session / "summary.md").write_text(soak.summary(session))
         _copy_off(session)

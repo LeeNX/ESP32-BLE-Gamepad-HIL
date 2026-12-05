@@ -56,10 +56,13 @@ while [ $# -gt 0 ]; do
 done
 [ -n "$board" ] || { echo "idle-soak: --board is required" >&2; exit 2; }
 [[ $reconnect_every =~ ^[0-9]+$ ]] || { echo "idle-soak: --reconnect-every must be 0 or more" >&2; exit 2; }
+reconnect_every=$((10#$reconnect_every))
 [ -x "$PY" ] || { echo "idle-soak: no python at $PY (set HIL_VENV or HIL_PY)" >&2; exit 2; }
 for n in "$runs" "$run_min" "$check_min" "$cycle_s"; do
-  [[ $n =~ ^[0-9]+$ && $n -gt 0 ]] || { echo "idle-soak: counts and times must be positive integers" >&2; exit 2; }
+  [[ $n =~ ^[0-9]+$ && $((10#$n)) -gt 0 ]] || { echo "idle-soak: counts and times must be positive integers" >&2; exit 2; }
 done
+# Decimal from here on: bash would read 010 as octal 8, and refuse 08.
+runs=$((10#$runs)) run_min=$((10#$run_min)) check_min=$((10#$check_min)) cycle_s=$((10#$cycle_s))
 mkdir -p "$root" || exit 2
 root=$(cd "$root" && pwd)
 
@@ -128,6 +131,12 @@ meta["disk_sectors_after"] = after
 meta["disk_written_kb"] = {d: (after.get(d, 0) - n) // 2 for d, n in before.items()}
 json.dump(meta, open(path, "w"), indent=2)
 PY
+# The test's last copy went before the whole-session disk figures above: once more, best effort.
+if [ -n "$copy_to" ]; then
+  ssh_cmd="ssh -o BatchMode=yes -o ConnectTimeout=10"
+  [ -n "$copy_key" ] && ssh_cmd="$ssh_cmd -o IdentitiesOnly=yes -i $copy_key"
+  timeout 90 rsync -a --timeout=30 -e "$ssh_cmd" "$session" "$copy_to" || echo "idle-soak: final copy to $copy_to failed" >&2
+fi
 python3 host/hil/soak.py answered  # the yield request it answered; a waiter's pending marker is the waiter's to remove
 [ -f "$session/summary.md" ] && cat "$session/summary.md"
 echo "== disk writes over the session (KiB, whole host): $(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["disk_written_kb"])' "$session/session.json")"

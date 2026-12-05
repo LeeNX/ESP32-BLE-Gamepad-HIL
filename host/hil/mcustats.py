@@ -191,6 +191,11 @@ class McuLog:
     def write(self, row):
         try:
             new = not self.path.exists()
+            if not new and self._header() != list(FIELDS):
+                # Made before FIELDS last grew (results/ outlives a firmware update on a local rig): rows must match
+                # the header of the file they go into. Moved aside as .old, which no summary globs for.
+                self.path.replace(self.path.with_name(self.path.name + ".old"))
+                new = True
             self.path.parent.mkdir(parents=True, exist_ok=True)
             with self.path.open("a", newline="") as f:
                 w = csv.DictWriter(f, fieldnames=FIELDS)
@@ -199,6 +204,13 @@ class McuLog:
                 w.writerow({k: ("" if row.get(k) is None else row.get(k)) for k in FIELDS})
         except OSError:
             pass
+
+    def _header(self):
+        try:
+            with self.path.open(newline="") as f:
+                return next(csv.reader(f), [])
+        except OSError:
+            return []
 
     def tasks(self, dut):
         """`TASKS?` -> appended to the sibling .tasks.txt (one line per call, prefixed with the time)."""

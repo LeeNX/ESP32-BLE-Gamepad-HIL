@@ -225,13 +225,14 @@ static int linkRssi()
 
 // The link as this board sees it, for STATS?: connections since boot, how long the current one has been up, and why
 // the last one ended. From NimBLE's GAP event listener, which sees every connect and disconnect without taking the
-// library's server callbacks. The listener runs on the NimBLE host task and STATS? on the loop task: 32-bit values,
-// which both cores read and write whole.
+// library's server callbacks. The listener runs on the NimBLE host task and STATS? on the loop task: the 32-bit
+// values are read and written whole; the 64-bit start time goes through linkMux.
 static struct ble_gap_event_listener linkListener;
 static bool linkListening = false;
 static volatile uint32_t linkCount = 0;     // connections established since boot
 static volatile bool linkUp = false;        // the latest connection is still up
-static volatile uint32_t linkSinceMs = 0;   // millis() when it came up
+static int64_t linkSinceUs = 0;              // esp_timer when it came up (64-bit: no wrap); under linkMux
+static portMUX_TYPE linkMux = portMUX_INITIALIZER_UNLOCKED;
 static volatile int32_t linkDiscReason = -1; // why the last link ended or attempt failed: HCI reason (0x13, 0x08,
                                              // 0x3e, ...), or -1 none yet;
                                              // a host-side (non-HCI) reason is stored as 0x1000 + NimBLE's code
@@ -240,7 +241,9 @@ static int onLinkEvent(struct ble_gap_event *ev, void *)
 {
     if (ev->type == BLE_GAP_EVENT_CONNECT && ev->connect.status == 0)
     {
-        linkSinceMs = millis();
+        portENTER_CRITICAL(&linkMux);
+        linkSinceUs = esp_timer_get_time();
+        portEXIT_CRITICAL(&linkMux);
         linkUp = true;
         linkCount = linkCount + 1;
     }
@@ -291,12 +294,16 @@ static void printStats()
     if (n < (int)sizeof buf)
     {
         bool up = linkUp;
-        uint32_t since = linkSinceMs;
+        portENTER_CRITICAL(&linkMux);
+        int64_t since = linkSinceUs;
+        portEXIT_CRITICAL(&linkMux);
         int32_t disc = linkDiscReason;
         n += snprintf(buf + n, sizeof buf - n, " links=%lu", (unsigned long)linkCount);
         if (n < (int)sizeof buf)
         {
-            if (up) n += snprintf(buf + n, sizeof buf - n, " link_ms=%lu", (unsigned long)(millis() - since));
+            if (up)
+                n += snprintf(buf + n, sizeof buf - n, " link_ms=%llu",
+                              (unsigned long long)((esp_timer_get_time() - since) / 1000));
             else n += snprintf(buf + n, sizeof buf - n, " link_ms=na");
         }
         if (n < (int)sizeof buf)

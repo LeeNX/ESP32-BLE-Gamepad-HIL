@@ -283,7 +283,7 @@ a few minutes of a CI run asking for it.
   wait timeout (`flock -w 2700`) is stale: the soak ignores and removes it, so
   a job killed too hard for its trap to run (runner lost, `SIGKILL`) can't
   stop idle soaks for good.
-- [x] **Idle-soak runner (`tester/idle-soak.sh <board>`).** Short cycles (1–5 min) so
+- [x] **Idle-soak runner (`tester/idle-soak.sh --board <board>`).** Short cycles (1–5 min) so
   yielding is fast: input bursts across buttons / axes / hats, a
   disconnect / reconnect, battery and Output / Feature report traffic. After
   each cycle, sample `STATS?` (`up`, `heap`, `heap_min`, `heap_big`, `reset`,
