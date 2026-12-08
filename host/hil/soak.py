@@ -10,6 +10,11 @@ yield-request file, the CSV, the host-side readings, and the summary.
                                                         # (default $HIL_SOAK_ROOT, else /tmp/esp32-hil-soak): totals
                                                         # (time, cycles, input events), a row each, a line per board;
                                                         # --since the last release's date: what it had behind it
+    python3 host/hil/soak.py file <session dir> [root]   # fold an ended session into root's day records
+                                                        # (YYYY/MM/YYYY-MM-DD.csv/.jsonl/.md), remove its dir, print
+                                                        # the day's files
+    python3 host/hil/soak.py tidy [root] [--keep ID...] # file sessions left in root/running (killed) or in the old
+                                                        # root/sessions layout
     python3 host/hil/soak.py yield [--run-id ID] [--pending] [--force]   # ask a running soak to give the rig
                                                         # up (exit 1 if no soak holds it here); --pending
                                                         # also marks a waiter (what CI does: it removes both later)
@@ -585,15 +590,20 @@ DEFAULT_ROOT = os.environ.get("HIL_SOAK_ROOT") or "/tmp/esp32-hil-soak"
 
 def _session_facts(d):
     """One session directory reduced to what `report` shows; None if it has neither a CSV nor session.json."""
-    rows = read_rows(d / "soak.csv")
+    d = pathlib.Path(d)
     try:
         meta = json.loads((d / "session.json").read_text())
     except (OSError, ValueError):
         meta = {}
+    return _facts_from(d.name, read_rows(d / "soak.csv"), meta)
+
+
+def _facts_from(sid, rows, meta):
+    """A session's rows and session.json reduced to what `report` shows; None if it has neither."""
     if not rows and not meta:
         return None
     lane = meta.get("lane") or (rows[0]["lane"] if rows else "")
-    board = meta.get("board") or (lane.rsplit("/", 1)[-1] if lane else d.name)
+    board = meta.get("board") or (lane.rsplit("/", 1)[-1] if lane else sid)
     span = 0.0
     if rows:
         span = (
@@ -617,7 +627,7 @@ def _session_facts(d):
         t = float(rows[0]["wall"]) - (_num(rows[0].get("cycle_s")) or 0)
         started = dt.datetime.fromtimestamp(t, dt.timezone.utc).replace(microsecond=0).isoformat()
     return {
-        "dir": d.name,
+        "dir": sid,
         "board": board,
         "started": started,
         "span_s": span,
@@ -653,30 +663,224 @@ def _session_facts(d):
 
 def _end_kind(ended):
     e = str(ended)
-    for k in ("done", "preempted", "board restarted", "error", "running"):
+    for k in ("done", "preempted", "board restarted", "error", "killed", "running"):
         if e.startswith(k):
             return k
     return "other"
 
 
+# --- per-day records ------------------------------------------------------------------------------------------------
+# A session runs in a directory of its own, <root>/running/<id>/ (soak.csv, session.json, summary.md). Once it has
+# ended, `file` folds it into the records of the day it started (UTC) and removes the directory:
+#
+#   <root>/YYYY/MM/YYYY-MM-DD.csv     every cycle row of the day's sessions, `session` (the id) first
+#   <root>/YYYY/MM/YYYY-MM-DD.jsonl   one line per session: {"session", "meta" (session.json), "facts", "facts_v"}
+#   <root>/YYYY/MM/YYYY-MM-DD.md      the sessions' summary.md, one after another
+#
+# Three files a day, where a directory per session (four inodes each, dozens a day) filled the disk's inodes and
+# made every report read every CSV again. `report` reads the "facts" (what _session_facts made of the session when
+# it was filed) and only goes back to the CSV for a line whose facts are from an older FACTS_V.
+RUNNING = "running"
+LEGACY = "sessions"  # before the per-day records: one directory per session, all in here
+FACTS_V = 1
+_MD_MARK = "<!-- soak-session: {} -->"
+
+
+def _session_day(d, meta, rows):
+    """The UTC date a session started, as YYYY-MM-DD: from session.json, else the id's stamp, else its first row."""
+    t = _parse_ts(meta.get("started") or "")
+    if t is None:
+        stamp = d.name.rsplit("-", 1)[-1]
+        try:
+            t = dt.datetime.strptime(stamp, "%Y%m%dT%H%M%SZ").replace(tzinfo=dt.timezone.utc)
+        except ValueError:
+            wall = float(rows[0]["wall"]) if rows else d.stat().st_mtime
+            t = dt.datetime.fromtimestamp(wall, dt.timezone.utc)
+    return t.astimezone(dt.timezone.utc).strftime("%Y-%m-%d")
+
+
+def day_paths(root, day):
+    """The day's three record files (csv, jsonl, md) for a YYYY-MM-DD date."""
+    base = pathlib.Path(root) / day[:4] / day[5:7] / day
+    return tuple(base.with_suffix(s) for s in (".csv", ".jsonl", ".md"))
+
+
+def _read_jsonl(path):
+    out = []
+    try:
+        with open(path) as f:
+            for line in f:
+                try:
+                    out.append(json.loads(line))
+                except ValueError:
+                    pass  # a line cut short by a crash mid-write: the session is filed again from its directory
+    except OSError:
+        pass
+    return out
+
+
+def _write_atomic(path, text):
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(text)
+    os.replace(tmp, path)
+
+
+def _append_rows(path, sid, rows):
+    """Append a session's rows to the day's CSV. Drops rows already there for `sid` (a filing that was cut short) and
+    widens the header when the session has columns the file doesn't (a newer FIELDS): the file is rewritten then."""
+    cols = ["session"] + list(FIELDS)
+    old_cols, old = [], []
+    if path.exists():
+        with open(path, newline="") as f:
+            r = csv.DictReader(f)
+            old_cols = list(r.fieldnames or [])
+            old = list(r)
+    want = old_cols + [c for c in cols if c not in old_cols] if old_cols else cols
+    for row in rows:
+        want += [c for c in row if c not in want]
+    if want == old_cols and not any(r.get("session") == sid for r in old):
+        with open(path, "a", newline="") as f:
+            w = csv.DictWriter(f, fieldnames=want, restval="", extrasaction="ignore")
+            w.writerows({**r, "session": sid} for r in rows)
+        return
+    tmp = path.with_name(path.name + ".tmp")
+    with open(tmp, "w", newline="") as f:
+        w = csv.DictWriter(f, fieldnames=want, restval="", extrasaction="ignore")
+        w.writeheader()
+        w.writerows(r for r in old if r.get("session") != sid)
+        w.writerows({**r, "session": sid} for r in rows)
+    os.replace(tmp, path)
+
+
+def _md_without(text, sid):
+    """The day's Markdown minus `sid`'s block (each block starts with its _MD_MARK line)."""
+    mark = _MD_MARK.format(sid)
+    if mark not in text:
+        return text
+    head, _, rest = text.partition(mark)
+    nxt = rest.find("<!-- soak-session: ")
+    return head + (rest[nxt:] if nxt >= 0 else "")
+
+
+def file_session(session_dir, root, ended_if_unset="killed: never finished (filed later)"):
+    """Fold one ended session directory into the day records under `root`, then remove it. Safe to run again on a
+    session whose filing was cut short: it's never in a day's records twice. Returns the day (YYYY-MM-DD)."""
+    import shutil
+
+    d = pathlib.Path(session_dir)
+    sid = d.name
+    rows = read_rows(d / "soak.csv")
+    try:
+        meta = json.loads((d / "session.json").read_text())
+    except (OSError, ValueError):
+        meta = {}
+    if not rows and not meta:
+        shutil.rmtree(d, ignore_errors=True)  # nothing recorded: nothing to keep
+        return None
+    meta.setdefault("ended", ended_if_unset)
+    day = _session_day(d, meta, rows)
+    csv_p, jsonl_p, md_p = day_paths(root, day)
+    csv_p.parent.mkdir(parents=True, exist_ok=True)
+    with open(pathlib.Path(root) / ".file.lock", "w") as lf:
+        fcntl.flock(lf, fcntl.LOCK_EX)  # lanes that share a root file one at a time
+        if not any(e.get("session") == sid for e in _read_jsonl(jsonl_p)):
+            # CSV and Markdown first, the JSONL line last: a session is filed once its line is there.
+            _append_rows(csv_p, sid, rows)
+            try:
+                md = (d / "summary.md").read_text()
+            except OSError:
+                md = summary(d)
+            old = md_p.read_text() if md_p.exists() else ""
+            _write_atomic(
+                md_p, _md_without(old, sid) + f"{_MD_MARK.format(sid)}\n{md.rstrip()}\n\n"
+            )
+            facts = _facts_from(sid, rows, meta)
+            line = {"session": sid, "facts_v": FACTS_V, "facts": facts, "meta": meta}
+            with open(jsonl_p, "a") as f:
+                f.write(json.dumps(line, separators=(",", ":")) + "\n")
+                f.flush()
+                os.fsync(f.fileno())
+    shutil.rmtree(
+        d, ignore_errors=True
+    )  # anything left is filed again by `tidy`, and skipped: it's in the JSONL
+    return day
+
+
+def tidy(root, keep=()):
+    """File every session directory left under `root`/running (killed before it could file itself) and under the
+    old `root`/sessions, except the names in `keep`. Returns how many were filed."""
+    n = 0
+    for sub in (RUNNING, LEGACY):
+        base = pathlib.Path(root) / sub
+        try:
+            dirs = sorted(p for p in base.iterdir() if p.is_dir() and p.name not in keep)
+        except OSError:
+            continue
+        for p in dirs:
+            if file_session(p, root):
+                n += 1
+        if sub == LEGACY:
+            try:
+                base.rmdir()  # empty now: the old layout is gone
+            except OSError:
+                pass
+    return n
+
+
+def _filed_facts(csv_p, jsonl_p):
+    """The report facts of every session filed in one day's records."""
+    out, stale = [], []
+    for e in _read_jsonl(jsonl_p):
+        if e.get("facts_v") == FACTS_V and isinstance(e.get("facts"), dict):
+            out.append(e["facts"])
+        else:
+            stale.append(e)
+    if stale:  # facts from an older version: work them out again from the day's CSV
+        try:
+            with open(csv_p, newline="") as f:
+                all_rows = [r for r in csv.DictReader(f) if _num(r.get("wall")) is not None]
+        except OSError:
+            all_rows = []
+        for e in stale:
+            f = _facts_from(
+                e.get("session", "?"),
+                [r for r in all_rows if r.get("session") == e.get("session")],
+                e.get("meta") or {},
+            )
+            if f:
+                out.append(f)
+    return out
+
+
 def report(root=DEFAULT_ROOT, last=30, since=None):
-    """Markdown over every session under `root`/sessions: totals, a row per session (newest first, at most `last`) and
-    a line per board. `since` (an ISO date or time, e.g. the last release's) leaves out sessions that started before
-    it: the totals then say how much soaking a release had behind it. A board's heap is compared only since its last restart: a restart between sessions (a reflash, a
-    switch to another slot, CI) starts the board's heap over, so a change across one isn't a trend."""
+    """Markdown over every session under `root`: the day records (YYYY/MM/*.jsonl), sessions still running, and any
+    left in the old one-directory-per-session layout. Totals, a row per session (newest first, at most `last`) and a
+    line per board. `since` (an ISO date or time, e.g. the last release's) leaves out sessions that started before
+    it: the totals then say how much soaking a release had behind it. A board's heap is compared only since its last
+    restart: a restart between sessions (a reflash, a switch to another slot, CI) starts the board's heap over, so a
+    change across one isn't a trend."""
     if last < 1:
         raise ValueError(f"--last: at least 1 session, not {last}")
-    base = pathlib.Path(root) / "sessions"
-    try:
-        dirs = [p for p in base.iterdir() if p.is_dir()]
-    except OSError:
-        dirs = []
-    facts = [f for f in (_session_facts(d) for d in dirs) if f]
-    title = f"## Idle soak report: {base}"
+    cut = None
     if since:
         cut = _parse_ts(since)
         if cut is None:
             raise ValueError(f"--since: not an ISO date or time: {since}")
+    base = pathlib.Path(root)
+    facts = []
+    first_day = cut.astimezone(dt.timezone.utc).strftime("%Y-%m-%d") if cut else ""
+    for jsonl_p in sorted(base.glob("[0-9][0-9][0-9][0-9]/[0-9][0-9]/*.jsonl")):
+        if jsonl_p.stem >= first_day:  # a whole day before the cut is skipped unread
+            facts += _filed_facts(jsonl_p.with_suffix(".csv"), jsonl_p)
+    filed = {f["dir"] for f in facts}
+    for sub in (RUNNING, LEGACY):
+        try:
+            dirs = [p for p in (base / sub).iterdir() if p.is_dir() and p.name not in filed]
+        except OSError:
+            dirs = []
+        facts += [f for f in (_session_facts(d) for d in dirs) if f]
+    title = f"## Idle soak report: {base}"
+    if cut:
         facts = [f for f in facts if (_parse_ts(f["started"]) or cut) >= cut]
         title += f", sessions since {since}"
     facts.sort(key=lambda f: (f["started"], f["dir"]))
@@ -815,6 +1019,19 @@ def main(argv):
         except ValueError as e:
             print(e, file=sys.stderr)
             return 2
+        return 0
+    if cmd == "file" and rest:
+        root = rest[1] if len(rest) > 1 else DEFAULT_ROOT
+        day = file_session(rest[0], root)
+        if day:
+            print(" ".join(str(x) for x in day_paths(root, day)))
+        return 0
+    if cmd == "tidy":
+        keep = rest[rest.index("--keep") + 1 :] if "--keep" in rest else []
+        pos = rest[: rest.index("--keep")] if "--keep" in rest else rest
+        n = tidy(pos[0] if pos else DEFAULT_ROOT, keep)
+        if n:
+            print(f"filed {n} leftover session(s)")
         return 0
     if cmd == "should-start":
         mins = float(rest[rest.index("--cooldown-min") + 1]) if "--cooldown-min" in rest else 5
