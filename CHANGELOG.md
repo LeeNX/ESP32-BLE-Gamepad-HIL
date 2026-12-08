@@ -18,6 +18,21 @@ What a bump means:
 
 ## [Unreleased]
 
+### Changed
+
+- **Idle soak sessions are filed into per-day records.** A directory per session (`<root>/sessions/<id>/`, four
+  inodes each, dozens a day) was on course to run the soak root out of inodes, and `soak.py report` read every
+  session's CSV again after each one. A session now runs in `<root>/running/<id>/`; when it ends,
+  `soak.py file` folds it into the day it started (UTC): `<root>/YYYY/MM/YYYY-MM-DD.csv` (every cycle row, with a
+  `session` column first), `.jsonl` (one line per session: its `session.json` and the facts `report` shows) and
+  `.md` (the sessions' summaries), then removes the directory. Three files a day. Filing again never duplicates a
+  session. `report` reads the JSONL lines, skips whole days before `--since`, and still lists running sessions and
+  any left in the old layout. `idle-soak.sh` files sessions left behind (killed before the end and quiet for 2 h,
+  or in the old `<root>/sessions/`) once it holds the rig lock, so an existing root moves over on its next session;
+  `soak.py tidy <root>` does the same by hand. With `--copy-to`, copies during the session go to
+  `DEST/running/<id>/`, and at the end the records of every day filed into go to `DEST/YYYY/MM/` and those
+  directories are removed.
+
 ## [0.13.0] — 2026-12-05
 
 ### Added

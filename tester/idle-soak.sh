@@ -16,14 +16,17 @@
 #   --cycle-s S      seconds per cycle: the work (~30 s), then the link sits idle (default 60)
 #   --reconnect-every N   kept-bond reconnect every N cycles (default 5; 0 = never). Each one makes BlueZ rewrite
 #                    the bond's files on the host's disk, so on an SD-card host fewer is kinder to the card
-#   --root DIR       where sessions go (default $HIL_SOAK_ROOT, else /tmp/esp32-hil-soak: RAM on most hosts)
+#   --root DIR       where sessions go (default $HIL_SOAK_ROOT, else /tmp/esp32-hil-soak: RAM on most hosts). A
+#                    session runs in DIR/running/<id>/; once it ends it is filed into the day's records,
+#                    DIR/YYYY/MM/YYYY-MM-DD.{csv,jsonl,md} (soak.py file), and DIR/report.md is written again
 #   --ram-cache      keep the harness cache (rig lock, rig-status.json, state.json, yield request) under
 #                    DIR/cache instead of ~/.cache: fewer SD-card writes (results/ logs and BlueZ's bond files
 #                    still go to disk). The lock then only
 #                    serialises runs that use the same cache: for a host whose boards nothing else drives (the
 #                    Pi 4 with its own board), never for a shared rig.
 #                    A yield request then has to go to that cache too: the session prints the command.
-#   --copy-to DEST   rsync each session directory to DEST (user@host:dir/) after every run; best effort
+#   --copy-to DEST   rsync the session to DEST (user@host:dir/) after every run, into DEST/running/<id>/, and at
+#                    the end the day's records into DEST/YYYY/MM/ (and DEST/running/<id>/ removed); best effort
 #   --copy-key KEY   ssh key for that copy
 #   --wait SECS | --no-wait   how long to wait for the rig lock (default: don't wait; an idle soak only starts on an
 #                    idle rig)
@@ -64,6 +67,8 @@ done
 reconnect_every=$((10#$reconnect_every))
 [ -z "$bundle" ] || [ -f "$bundle/manifest.json" ] || { echo "idle-soak: no bundle at $bundle" >&2; exit 2; }
 [ -x "$PY" ] || { echo "idle-soak: no python at $PY (set HIL_VENV or HIL_PY)" >&2; exit 2; }
+# A local --copy-to is relative to the checkout, like --root: made absolute here, as the final copy runs from $root.
+case $copy_to in ''|/*|*:*) ;; *) copy_to=$REPO/$copy_to ;; esac
 for n in "$runs" "$run_min" "$check_min" "$cycle_s"; do
   [[ $n =~ ^[0-9]+$ && $((10#$n)) -gt 0 ]] || { echo "idle-soak: counts and times must be positive integers" >&2; exit 2; }
 done
@@ -112,7 +117,12 @@ if python3 host/hil/soak.py pending >/dev/null; then
   exit 75
 fi
 
-session="$root/sessions/$(hostname -s)-$board-$(date -u +%Y%m%dT%H%M%SZ)"
+# Sessions left unfiled (killed before they ended, or the old one-directory-per-session layout). One written to in
+# the last 2 h is left alone: it may still be running in another lane, or filing itself after a yield.
+# "<day> <id>" a line, for the final copy.
+filed=$(python3 host/hil/soak.py tidy "$root") || echo "idle-soak: filing leftover sessions failed" >&2
+sid="$(hostname -s)-$board-$(date -u +%Y%m%dT%H%M%SZ)"
+session="$root/running/$sid"
 mkdir -p "$session" || { python3 host/hil/soak.py answered; exit 2; }
 disks_before=$(python3 host/hil/soak.py blockwrites)
 python3 - "$session/session.json" "$disks_before" "$(git rev-parse --short HEAD 2>/dev/null)" "$board" <<'PY'
@@ -157,21 +167,45 @@ sys.exit(0 if str(json.load(open(sys.argv[1])).get("ended", "")).startswith("pre
   exec 9>&-
   echo "== rig released (yield)"
 fi
-# The test's last copy went before the whole-session disk figures above (or never ran, after a yield): once more,
-# best effort.
-if [ -n "$copy_to" ]; then
+[ -f "$session/summary.md" ] && cat "$session/summary.md"
+disk_kb=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["disk_written_kb"])' "$session/session.json" 2>/dev/null)
+# Into the day's records (YYYY/MM/YYYY-MM-DD.csv/.jsonl/.md): three files a day, not a directory per session.
+if mine=$(python3 host/hil/soak.py file "$session" "$root"); then
+  [ -n "$mine" ] && echo "== filed: $mine" && filed+=${filed:+$'\n'}$mine
+else
+  echo "idle-soak: filing $session failed; it stays there and the next session files it" >&2
+fi
+# The test's copies went to DEST/running/<id>/: now the records of every day filed into (this session's, and those
+# of any leftovers tidied at the start), and those directories go. Best effort.
+if [ -n "$copy_to" ] && [ -n "$filed" ]; then
   ssh_cmd="ssh -o BatchMode=yes -o ConnectTimeout=10"
   [ -n "$copy_key" ] && ssh_cmd="$ssh_cmd -o IdentitiesOnly=yes -i $copy_key"
-  timeout 90 rsync -a --timeout=30 -e "$ssh_cmd" "$session" "$copy_to" || echo "idle-soak: final copy to $copy_to failed" >&2
+  rel=() incl=()
+  while read -r day id; do
+    [[ $day =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] || continue
+    incl+=(--include="/$id/***")
+    for ext in csv jsonl md; do
+      f="${day:0:4}/${day:5:2}/$day.$ext"  # relative to $root, and kept as a path on DEST (--relative)
+      [ -f "$root/$f" ] && [[ " ${rel[*]} " != *" $f "* ]] && rel+=("$f")
+    done
+  done <<<"$filed"
+  if [ ${#rel[@]} -gt 0 ]; then
+    empty=$(mktemp -d)
+    # An empty source with only those ids included: --delete removes DEST/running/<id>/ for them, nothing else.
+    { (cd "$root" && timeout 90 rsync -a --relative --timeout=30 -e "$ssh_cmd" "${rel[@]}" "$copy_to") &&
+      timeout 60 rsync -r --delete --timeout=30 -e "$ssh_cmd" "${incl[@]}" --exclude='*' "$empty/" \
+        "${copy_to%/}/running/"; } || echo "idle-soak: final copy to $copy_to failed" >&2
+    rmdir "$empty"
+  fi
 fi
-[ -f "$session/summary.md" ] && cat "$session/summary.md"
 # Every session under this root, one row each and a line per board (soak.py report).
-# Written aside and moved into place: a failed run leaves the last good report.
-if python3 host/hil/soak.py report "$root" >"$root/report.md.tmp"; then
-  mv -f "$root/report.md.tmp" "$root/report.md" && echo "== all sessions: $root/report.md"
+# Written aside and moved into place: a failed run leaves the last good report. After a yield the rig lock is gone
+# by now, so the next soak may be writing its report too: each writes a temporary file of its own.
+if tmp=$(mktemp "$root/report.md.XXXXXX") && python3 host/hil/soak.py report "$root" >"$tmp"; then
+  chmod a+r "$tmp" && mv -f "$tmp" "$root/report.md" && echo "== all sessions: $root/report.md"
 else
-  rm -f "$root/report.md.tmp"
+  [ -n "${tmp:-}" ] && rm -f "$tmp"
   echo "idle-soak: soak.py report failed; $root/report.md not updated" >&2
 fi
-echo "== disk writes over the session (KiB, whole host): $(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["disk_written_kb"])' "$session/session.json")"
+echo "== disk writes over the session (KiB, whole host): ${disk_kb:-?}"
 exit $rc

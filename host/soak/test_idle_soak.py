@@ -13,7 +13,7 @@ tester/idle-soak.sh does, holding the rig lock, with the settings in the environ
     HIL_SOAK_RECONNECT_EVERY  kept-bond reconnect every N cycles (default 5; 0 = never). Every reconnect makes BlueZ
                         rewrite the bond's files (<adapter>/<peer>/info, attributes) on the host's disk: on an SD-card
                         host that's ~100 KiB of card writes each time
-    HIL_SOAK_COPY_TO    rsync destination for the session directory after every run (best effort)
+    HIL_SOAK_COPY_TO    rsync destination: the session directory goes to DEST/running/ after every run (best effort)
     HIL_SOAK_COPY_KEY   ssh key for that copy
 
 A cycle: one `STATS?` sample, paced button / axis / hat events timed to evdev, a battery level set and read back over
@@ -235,7 +235,16 @@ def _copy_off(session):
         ssh += f" -o IdentitiesOnly=yes -i {key}"
     try:
         r = subprocess.run(
-            ["rsync", "-a", "--timeout=30", "-e", ssh, str(session), dest],
+            # Into DEST/running/: idle-soak.sh files the session at the end and sends the day's records instead.
+            [
+                "rsync",
+                "-a",
+                "--timeout=30",
+                "-e",
+                ssh,
+                str(session),
+                dest.rstrip("/") + "/running/",
+            ],
             capture_output=True,
             text=True,
             timeout=90,

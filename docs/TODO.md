@@ -333,7 +333,10 @@ a few minutes of a CI run asking for it.
   line per board, its heap compared only since the board's last restart.
   `--since <last release's date>` gives what a release had behind it.
   `idle-soak.sh` refreshes `<root>/report.md` after each session;
-  `SOAK_ROOT` keeps sessions past a reboot. Not yet: the slope flags,
+  `SOAK_ROOT` keeps sessions past a reboot. Ended sessions are filed into
+  per-day records (`<root>/YYYY/MM/YYYY-MM-DD.csv/.jsonl/.md`), three files
+  a day instead of a directory per session, and `report` reads each
+  session's facts from the JSONL rather than every CSV. Not yet: the slope flags,
   warm-up skip, latency drift, the bench-style history, and the soak totals
   since the last release in the release notes (`release.yml` runs on
   GitHub, the sessions live on the rig: they need copying off first).
