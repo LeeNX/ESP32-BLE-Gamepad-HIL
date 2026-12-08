@@ -12,9 +12,9 @@ yield-request file, the CSV, the host-side readings, and the summary.
                                                         # --since the last release's date: what it had behind it
     python3 host/hil/soak.py file <session dir> [root]   # fold an ended session into root's day records
                                                         # (YYYY/MM/YYYY-MM-DD.csv/.jsonl/.md), remove its dir, print
-                                                        # the day's files
-    python3 host/hil/soak.py tidy [root] [--keep ID...] # file sessions left in root/running (killed) or in the old
-                                                        # root/sessions layout
+                                                        # "<day> <id>"
+    python3 host/hil/soak.py tidy [root] [--keep ID...] # file sessions left in root/running (killed: quiet for 2 h)
+                                                        # or in the old root/sessions layout; "<day> <id>" a line
     python3 host/hil/soak.py yield [--run-id ID] [--pending] [--force]   # ask a running soak to give the rig
                                                         # up (exit 1 if no soak holds it here); --pending
                                                         # also marks a waiter (what CI does: it removes both later)
@@ -705,6 +705,18 @@ def day_paths(root, day):
     return tuple(base.with_suffix(s) for s in (".csv", ".jsonl", ".md"))
 
 
+def _repair_tail(path):
+    """Cut an unterminated last line off the JSONL (a write cut short by a crash or a full disk), so the next line
+    appended isn't glued onto it. Complete lines are kept. Call it holding .file.lock."""
+    try:
+        with open(path, "rb+") as f:
+            data = f.read()
+            if data and not data.endswith(b"\n"):
+                f.truncate(data.rfind(b"\n") + 1)
+    except OSError:
+        pass
+
+
 def _read_jsonl(path):
     out = []
     try:
@@ -783,6 +795,7 @@ def file_session(session_dir, root, ended_if_unset="killed: never finished (file
     csv_p.parent.mkdir(parents=True, exist_ok=True)
     with open(pathlib.Path(root) / ".file.lock", "w") as lf:
         fcntl.flock(lf, fcntl.LOCK_EX)  # lanes that share a root file one at a time
+        _repair_tail(jsonl_p)
         if not any(e.get("session") == sid for e in _read_jsonl(jsonl_p)):
             # CSV and Markdown first, the JSONL line last: a session is filed once its line is there.
             _append_rows(csv_p, sid, rows)
@@ -806,10 +819,25 @@ def file_session(session_dir, root, ended_if_unset="killed: never finished (file
     return day
 
 
-def tidy(root, keep=()):
-    """File every session directory left under `root`/running (killed before it could file itself) and under the
-    old `root`/sessions, except the names in `keep`. Returns how many were filed."""
-    n = 0
+# A directory under running/ written to within this long may still have a writer: a session in another lane that
+# shares the root, or one that has given the rig up after a yield and hasn't filed itself yet. A live session writes
+# its CSV every cycle (a minute or so); one killed outright is filed by the first `tidy` after this.
+RUNNING_QUIET_S = 2 * 3600
+
+
+def _last_write(d):
+    try:
+        return max([d.stat().st_mtime] + [p.stat().st_mtime for p in d.iterdir()])
+    except OSError:
+        return time.time()  # vanished or unreadable mid-look: leave it alone this time
+
+
+def tidy(root, keep=(), quiet_s=RUNNING_QUIET_S):
+    """File every session directory left under `root`/running (killed before it could file itself) and quiet for
+    `quiet_s`, and every one under the old `root`/sessions, except the names in `keep`. Returns (day, id) for each
+    session filed."""
+    filed = []
+    now = time.time()
     for sub in (RUNNING, LEGACY):
         base = pathlib.Path(root) / sub
         try:
@@ -817,14 +845,17 @@ def tidy(root, keep=()):
         except OSError:
             continue
         for p in dirs:
-            if file_session(p, root):
-                n += 1
+            if sub == RUNNING and now - _last_write(p) < quiet_s:
+                continue
+            day = file_session(p, root)
+            if day:
+                filed.append((day, p.name))
         if sub == LEGACY:
             try:
                 base.rmdir()  # empty now: the old layout is gone
             except OSError:
                 pass
-    return n
+    return filed
 
 
 def _filed_facts(csv_p, jsonl_p):
@@ -1024,14 +1055,13 @@ def main(argv):
         root = rest[1] if len(rest) > 1 else DEFAULT_ROOT
         day = file_session(rest[0], root)
         if day:
-            print(" ".join(str(x) for x in day_paths(root, day)))
+            print(day, pathlib.Path(rest[0]).name)  # the files: <root>/YYYY/MM/<day>.csv/.jsonl/.md
         return 0
     if cmd == "tidy":
         keep = rest[rest.index("--keep") + 1 :] if "--keep" in rest else []
         pos = rest[: rest.index("--keep")] if "--keep" in rest else rest
-        n = tidy(pos[0] if pos else DEFAULT_ROOT, keep)
-        if n:
-            print(f"filed {n} leftover session(s)")
+        for day, sid in tidy(pos[0] if pos else DEFAULT_ROOT, keep):
+            print(day, sid)
         return 0
     if cmd == "should-start":
         mins = float(rest[rest.index("--cooldown-min") + 1]) if "--cooldown-min" in rest else 5
