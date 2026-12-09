@@ -10,7 +10,7 @@ banner and any debug lines are skipped by the host.
 | `PING` | `PONG` |
 | `HELP` | `#` lines listing the commands, then `OK`. For typing by hand; scripts skip `#` lines |
 | `STATE?` | `STATE src=serial buttons=0x<hex> x=<n> y=<n> …` — the state the serial commands have set: buttons as a hex bitmask (bit 0 = button 1, at least two digits), then each axis the profile enables (`CONFIG?` `axes=`), by its `AXIS` name. The same format as the Perfect Open Gamepad firmware's `STATE?`, where `src=gpio` means wired inputs |
-| `REBOOT` | `OK`, then the board restarts. Nothing is lost: the name, accept and ban lists and bonds are already in NVS |
+| `REBOOT` | `OK`, then the board restarts. The name, accept and ban lists and bonds persist (they are in NVS); the input state the serial commands set (buttons, axes, hats) does not: it starts over |
 | `ID?` | `ID hil_runner profile=… board=… built=…` |
 | `NAME?` | `NAME <advertised BLE name>` — `getDeviceName()`; `HILpad <board>`, or `HILdev <board>` / a `-D HIL_DEVICE_NAME` override for the `local` profile |
 | `NAME <text>` / `NAME -` | `OK name=<name> restarting` (or `… unchanged`) — store (or clear) the advertised name in NVS, ≤ 18 printable chars, and restart to apply it; `ERR range` / `ERR args` / `ERR nvs`. Set by the harness from `[board.<b>] ble_name` (`hil/identity.py`) |

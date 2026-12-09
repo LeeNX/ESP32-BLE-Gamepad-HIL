@@ -647,9 +647,10 @@ static void printHelp()
 // format: buttons as a hex bitmask (bit 0 = button 1), then the enabled axes.
 static void printState()
 {
-    char hex[HIL_BUTTON_COUNT / 4 + 2];
-    int digits = (HIL_BUTTON_COUNT + 3) / 4;
-    if (digits < 2) digits = 2;
+    // At least two digits (as POG prints), plus the terminator.
+    constexpr int kDigits = (HIL_BUTTON_COUNT + 3) / 4 < 2 ? 2 : (HIL_BUTTON_COUNT + 3) / 4;
+    char hex[kDigits + 1];
+    const int digits = kDigits;
     for (int d = 0; d < digits; d++)
     {
         int nibble = 0;
