@@ -18,6 +18,13 @@ What a bump means:
 
 ## [Unreleased]
 
+### Added
+
+- **`HELP`, `STATE?` and `REBOOT` in `hil_runner`,** from the Perfect Open Gamepad firmware, which follows this protocol: a
+  command list for typing by hand, the state the serial commands have set (`STATE src=serial buttons=0x<hex> x=… y=…`
+  plus the profile's other axes), and a plain restart. `docs/serial-protocol.md` lists POG's other commands and why
+  they don't fit the runner.
+
 ### Changed
 
 - **Idle soak sessions are filed into per-day records.** A directory per session (`<root>/sessions/<id>/`, four

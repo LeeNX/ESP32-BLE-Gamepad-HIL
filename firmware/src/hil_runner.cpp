@@ -504,8 +504,12 @@ static int axisIndex(const String &name)
     return -1;
 }
 
+// The last value sent for each axis (applyAxis() index), for STATE?.
+static int16_t axisValue[8] = {};
+
 static void applyAxis(int idx, int16_t v)
 {
+    if (idx >= 0 && idx < 8) axisValue[idx] = v;
     switch (idx)
     {
     case 0: bleGamepad.setX(v); break;
@@ -621,6 +625,56 @@ static void printAxesCsv(char *buf, size_t buflen)
     }
 }
 
+// HELP: the commands, as "# " lines (which scripts ignore), then OK.
+static void printHelp()
+{
+    static const char *const lines[] = {
+        "# PING | HELP | ID? | NAME? | NAME <name>|- | IDENT? | SETTINGS? | FACTORYRESET | REBOOT",
+        "# CONFIG? | DIS? | PNP? | RSIZE? | RMAP? | STATE? | ADDR? | CONN? | BONDS? | CLEARBONDS | PEERINFO? | BEGIN",
+        "# ALLOW <addr,..>|- | BAN <addr>|CURRENT|- | UNBAN <addr> | BAN?",
+        "# PRESS|RELEASE|TPRESS|TRELEASE <n> | BURST <n> <count> <gap_us> | SPECIAL PRESS|RELEASE <n>",
+        "# AXIS <x|y|z|rx|ry|rz|s1|s2> <int16> | HAT <n> <0-8> | SIM <control> <int16> | RESET",
+        "# BATTERY <0-100> | POWERSTATE <info> <discharging> <charging> <level> | FEATURE? | FEATURE SET <hex> | OUTPUT?",
+        "# MOTION <gx> <gy> <gz> <ax> <ay> <az> | TOUCH <0|1> <x> <y> <p> | RUMBLE? | RGB? | PLED? (sinput)",
+        "# SLOTS? | BOOT <n> [WIPE] | TEMP? | STATS? | TASKS? | LED? | LED ON|OFF | LED <r> <g> <b>",
+        "# docs/serial-protocol.md has the replies",
+    };
+    for (const char *l : lines) Serial.println(l);
+    reply("OK");
+}
+
+// STATE?: the gamepad state the serial commands have set, in the POG firmware's
+// format: buttons as a hex bitmask (bit 0 = button 1), then the enabled axes.
+static void printState()
+{
+    char hex[HIL_BUTTON_COUNT / 4 + 2];
+    int digits = (HIL_BUTTON_COUNT + 3) / 4;
+    if (digits < 2) digits = 2;
+    for (int d = 0; d < digits; d++)
+    {
+        int nibble = 0;
+        int base = (digits - 1 - d) * 4;  // button index (0-based) of this digit's lowest bit
+        for (int k = 0; k < 4; k++)
+        {
+            int b = base + k + 1;
+            if (b <= HIL_BUTTON_COUNT && bleGamepad.isPressed(b)) nibble |= 1 << k;
+        }
+        hex[d] = "0123456789abcdef"[nibble];
+    }
+    hex[digits] = '\0';
+    // Leading zeros beyond two digits say nothing: drop them, as POG's %02lx does.
+    const char *h = hex;
+    while (h[0] == '0' && strlen(h) > 2) h++;
+    char line[200];
+    int used = snprintf(line, sizeof line, "STATE src=serial buttons=0x%s", h);
+    for (int i = 0; i < 8; i++)
+    {
+        if (!hilAxisEnabled(i) || used < 0 || used >= (int)sizeof line) continue;
+        used += snprintf(line + used, sizeof line - used, " %s=%d", HIL_AXIS_TOKENS[i], axisValue[i]);
+    }
+    Serial.println(line);
+}
+
 static void handle(const String &cmd)
 {
     String t[HIL_MAX_TOKENS];
@@ -630,6 +684,20 @@ static void handle(const String &cmd)
     ledPulse();
 
     if (c == "PING") { reply("PONG"); return; }
+
+    if (c == "HELP") { printHelp(); return; }
+
+    if (c == "STATE?") { printState(); return; }
+
+    if (c == "REBOOT")
+    {
+        // A plain restart: everything the runner stores (name, accept and ban lists, bonds) is in NVS already.
+        reply("OK");
+        Serial.flush();
+        delay(100);
+        ESP.restart();
+        return;
+    }
 
     if (c == "ID?")
     {
