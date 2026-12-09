@@ -637,6 +637,7 @@ static void printHelp()
         "# BATTERY <0-100> | POWERSTATE <info> <discharging> <charging> <level> | FEATURE? | FEATURE SET <hex> | OUTPUT?",
         "# MOTION <gx> <gy> <gz> <ax> <ay> <az> | TOUCH <0|1> <x> <y> <p> | RUMBLE? | RGB? | PLED? (sinput)",
         "# SLOTS? | BOOT <n> [WIPE] | TEMP? | STATS? | TASKS? | LED? | LED ON|OFF | LED <r> <g> <b>",
+        "# a command this profile leaves out replies ERR disabled: CONFIG? says what it has",
         "# docs/serial-protocol.md has the replies",
     };
     for (const char *l : lines) Serial.println(l);
