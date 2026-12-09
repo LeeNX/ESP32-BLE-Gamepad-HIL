@@ -8,6 +8,9 @@ banner and any debug lines are skipped by the host.
 | Command | Reply |
 |---|---|
 | `PING` | `PONG` |
+| `HELP` | `#` lines listing the commands, then `OK`. For typing by hand; scripts skip `#` lines |
+| `STATE?` | `STATE src=serial buttons=0x<hex> x=<n> y=<n> …` — the state the serial commands have set: buttons as a hex bitmask (bit 0 = button 1, at least two digits), then each axis the profile enables (`CONFIG?` `axes=`), by its `AXIS` name. The same format as the Perfect Open Gamepad firmware's `STATE?`, where `src=gpio` means wired inputs |
+| `REBOOT` | `OK`, then the board restarts. The name, accept and ban lists and bonds persist (they are in NVS); the input state the serial commands set (buttons, axes, hats) does not: it starts over |
 | `ID?` | `ID hil_runner profile=… board=… built=…` |
 | `NAME?` | `NAME <advertised BLE name>` — `getDeviceName()`; `HILpad <board>`, or `HILdev <board>` / a `-D HIL_DEVICE_NAME` override for the `local` profile |
 | `NAME <text>` / `NAME -` | `OK name=<name> restarting` (or `… unchanged`) — store (or clear) the advertised name in NVS, ≤ 18 printable chars, and restart to apply it; `ERR range` / `ERR args` / `ERR nvs`. Set by the harness from `[board.<b>] ble_name` (`hil/identity.py`) |
@@ -88,8 +91,21 @@ cleared), and this host's adapter as the only host the board accepts
 connect time, only its address, so the accept list is by address. The
 Bluepad32 lane, where an observer board is the host, clears it.
 
-Hand-test: `python3 -m serial.tools.miniterm <port> 115200`, type `PING`,
+Hand-test: `python3 -m serial.tools.miniterm <port> 115200`, type `HELP`, `PING`,
 `CONFIG?`, `CONN?`, `PRESS 5`, `AXIS x 16000`, `HAT 4 3`.
+
+## Shared with the Perfect Open Gamepad firmware
+
+The [Perfect Open Gamepad (POG)](https://gitlab.com/leet/perfect-open-gamepad) firmware follows this protocol: commands both define keep the same names, arguments and replies. POG added some of its own in the same style; `HELP`, `STATE?` and `REBOOT` above came from there. The others don't fit the runner, which has only its serial port, no wired inputs and no settings beyond those above:
+
+| POG command | Why it isn't in `hil_runner` |
+|---|---|
+| `PROTO?`, `AUTH <pin>` / `LEVEL?` / `LOGOUT` | For a console reachable over Bluetooth (NUS): companion-app identity and access levels. The runner's console is USB serial only |
+| `LINK?` | Per-link detail for a gamepad on USB and Bluetooth at once; the runner is Bluetooth only, and `CONN?` covers it |
+| `DEBUG?` / `DEBUG ON\|OFF` | Chooses serial or wired inputs; the runner has only serial ones |
+| `GET` / `SET` / `SAVE` / `DEFAULTS` | Generic settings; the runner's few settings (`NAME`, `ALLOW`, `BAN`) are stored as they are set |
+| `CAL …`, `RAW …` | Stick calibration and injected raw readings; the runner has no stick |
+| `FW?`, `OTA …` | Firmware identity and updates over the console. The runner is installed with `esptool` from bundles, has no version of its own beyond `CONFIG?` `libsha`, and `SLOTS?` / `BOOT` already cover the slots. Worth adding if the rig ever updates boards without a cable |
 
 ## How pairing works
 
