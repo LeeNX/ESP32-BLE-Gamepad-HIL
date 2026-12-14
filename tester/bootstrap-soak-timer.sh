@@ -67,7 +67,7 @@ SOAK_BOARDS="esp32dev esp32c3 esp32s3"
 # the bundle flashed at a session's start (left alone when the board already runs it)
 SOAK_PROFILE=maxfeat
 # one session: SOAK_RUNS runs of SOAK_RUN_MIN minutes
-SOAK_RUN_MIN=15
+SOAK_RUN_MIN=60
 SOAK_RUNS=1
 # idle minutes after the rig's last CI or local run before a soak starts
 SOAK_COOLDOWN_MIN=5
