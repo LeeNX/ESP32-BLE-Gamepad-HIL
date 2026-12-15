@@ -33,7 +33,10 @@ DIR_TO_XY = {
 
 @pytest.fixture(scope="session")
 def unitypad(pytestconfig, dut, device_name):
-    player = unityprobe.find_player(pytestconfig.getoption("unity_probe"))
+    given = pytestconfig.getoption("unity_probe")
+    player = unityprobe.find_player(given)
+    if given and player is None:
+        pytest.fail(f"--unity-probe / $HIL_UNITY_PROBE names {given!r}, which doesn't exist")
     if player is None:
         pytest.skip(
             "no Unity probe: build leenx-foss/unity-inputsystem-probe, then --unity-probe=<UnityProbe.app>"

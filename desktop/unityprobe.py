@@ -24,10 +24,11 @@ import time
 
 
 def find_player(explicit=None):
-    """--unity-probe, then $HIL_UNITY_PROBE: a UnityProbe.app / .exe / .x86_64; None if neither names one."""
-    for c in (explicit, os.environ.get("HIL_UNITY_PROBE")):
-        if c and pathlib.Path(c).expanduser().exists():
-            return pathlib.Path(c).expanduser()
+    """--unity-probe, else $HIL_UNITY_PROBE: a UnityProbe.app / .exe / .x86_64. None if the one named doesn't exist:
+    a mistyped --unity-probe must not quietly run another build."""
+    c = explicit or os.environ.get("HIL_UNITY_PROBE")
+    if c and pathlib.Path(c).expanduser().exists():
+        return pathlib.Path(c).expanduser()
     return None
 
 
@@ -75,7 +76,7 @@ class Probe:
 
     def _tail(self):
         while not self.out.exists():
-            if self.proc.poll() is not None:
+            if self.proc.poll() is not None and not self.out.exists():
                 return
             time.sleep(0.05)
         with self.out.open() as f:
@@ -83,24 +84,33 @@ class Probe:
             while True:
                 chunk = f.readline()
                 if not chunk:
-                    if self.proc.poll() is not None:
-                        return
-                    time.sleep(0.01)
-                    continue
+                    if self.proc.poll() is None:
+                        time.sleep(0.01)
+                        continue
+                    # The player has exited: take whatever it wrote after our last read, the last line even
+                    # without its newline. Its final "device" / "end" line can land just before it exits.
+                    for line in (buf + f.read()).splitlines():
+                        self._take(line)
+                    return
                 buf += chunk
                 if not buf.endswith("\n"):
                     continue  # a line still being written
-                line, buf = buf.strip(), ""
-                try:
-                    ev = json.loads(line)
-                except ValueError:
-                    continue
-                with self._cv:
-                    self.events.append(ev)
-                    if ev.get("ev") == "value" and ev.get("kind") == "hat":
-                        x, y = ev["value"]
-                        self.hats[ev["name"]] = (_sign(x), _sign(y))
-                    self._cv.notify_all()
+                line, buf = buf, ""
+                self._take(line)
+
+    def _take(self, line):
+        try:
+            ev = json.loads(line)
+        except ValueError:
+            return
+        if not isinstance(ev, dict):
+            return
+        with self._cv:
+            self.events.append(ev)
+            if ev.get("ev") == "value" and ev.get("kind") == "hat":
+                x, y = ev["value"]
+                self.hats[ev["name"]] = (_sign(x), _sign(y))
+            self._cv.notify_all()
 
     def _wait(self, pred, timeout):
         """Wait until pred() (called under the lock) is truthy or the player exits; -> its last value."""
