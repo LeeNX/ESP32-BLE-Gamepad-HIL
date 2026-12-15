@@ -20,6 +20,10 @@ What a bump means:
 
 ### Added
 
+- **`pair-assist.py --auto` (macOS): first pairing with no clicks.** bleak connects to the board, which makes macOS
+  show its "Connection Request from: <name>" dialog, and `desktop/press-connect.applescript` presses Connect on that
+  dialog only (exact window title). Needs Accessibility for the program running `osascript`. Paired an ESP32-C3 in
+  under 10 s on macOS 27.2.1. `pair-assist.py` now counts a board as paired only with a bond, not just a link.
 - **`HELP`, `STATE?` and `REBOOT` in `hil_runner`,** from the Perfect Open Gamepad firmware, which follows this protocol: a
   command list for typing by hand, the state the serial commands have set (`STATE src=serial buttons=0x<hex> x=… y=…`
   plus the profile's other axes), and a plain restart. `docs/serial-protocol.md` lists POG's other commands and why

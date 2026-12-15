@@ -10,7 +10,12 @@ link. No host BLE API, no permissions.
     python pair-assist.py --port COM5                    # Windows
     python pair-assist.py --port ... --clear-bonds       # drop stale bonds first
     python pair-assist.py --port ... --reconnect         # macOS: blueutil re-link (after a re-flash)
+    python pair-assist.py --port ... --auto              # macOS: pair with no clicks (bleak + Accessibility)
     python pair-assist.py --port ... --check             # just print state, don't wait
+
+--auto (macOS) pairs unattended: bleak connects to the board, which makes macOS show its "Connection Request from:
+<name>" dialog, and press-connect.applescript presses Connect on that dialog only. Needs bleak, Bluetooth access
+for this Python and Accessibility for the program running osascript (see README "Unattended macOS runs").
 
 Falls back to $HIL_PORT for --port.
 """
@@ -57,6 +62,71 @@ def macos_reconnect(name):
     return True
 
 
+CLICKER = pathlib.Path(__file__).resolve().with_name("press-connect.applescript")
+
+
+def macos_auto_pair(name, d, timeout=60.0):
+    """macOS: pair with no one at the screen. bleak's connect raises the "Connection Request from: <name>" dialog;
+    press-connect.applescript, running alongside, presses Connect on it. Then the system HID link carries on by
+    itself. Returns True once the board reports a bond and a link."""
+    if platform.system() != "Darwin":
+        print("  (--auto is macOS only)")
+        return False
+    try:
+        import asyncio
+
+        from bleak import BleakClient, BleakScanner
+    except ImportError:
+        print("  (--auto needs bleak: pip install bleak)")
+        return False
+
+    clicker = subprocess.Popen(
+        ["osascript", str(CLICKER), name, str(int(timeout))],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+    )
+
+    async def connect_until_bonded():
+        dev = await BleakScanner.find_device_by_name(name, timeout=20)
+        if dev is None:
+            print(f"  bleak: {name!r} not advertising")
+            return False
+        loop = asyncio.get_running_loop()
+        try:
+            async with BleakClient(dev, timeout=20):
+                print("  bleak: connected; waiting for the pairing dialog to be answered ...")
+                end = time.time() + timeout
+                while time.time() < end:
+                    await asyncio.sleep(1)
+                    if await loop.run_in_executor(None, d.bonds):
+                        await asyncio.sleep(3)  # let macOS finish setting up the HID link
+                        return True
+        except Exception as e:  # bleak raises BleakError and OS-specific errors
+            print(f"  bleak: {e}")
+            if "Peer removed pairing information" in str(e):
+                print(
+                    "  macOS still has keys for an old bond the board dropped: Forget the device in System Settings"
+                    " > Bluetooth (while it's disconnected), then run --auto again"
+                )
+        return False
+
+    try:
+        ok = asyncio.run(connect_until_bonded())
+    finally:
+        if clicker.poll() is None:
+            clicker.terminate()
+        out = (clicker.communicate()[0] or "").strip()
+    if "not allowed assistive access" in out:
+        print(
+            "  clicker: no Accessibility access -- System Settings > Privacy & Security > Accessibility,"
+            " for this terminal (or /usr/bin/osascript under launchd)"
+        )
+    elif out:
+        print(f"  clicker: {out}")
+    return ok
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
@@ -69,6 +139,11 @@ def main(argv=None):
         "--reconnect",
         action="store_true",
         help="macOS: blueutil BT power-cycle + reconnect (refreshes a stale bond after a re-flash)",
+    )
+    ap.add_argument(
+        "--auto",
+        action="store_true",
+        help="macOS: pair unattended -- bleak connects, press-connect.applescript presses Connect",
     )
     ap.add_argument("--check", action="store_true", help="print board state and exit (don't wait)")
     ap.add_argument(
@@ -118,7 +193,8 @@ def main(argv=None):
             )
             print("  Windows: Settings > Bluetooth & devices > device > Remove device")
 
-        if d.connected():
+        # A link isn't a pairing: an app's plain BLE connect (bleak) also makes CONN 1. Paired means a bond too.
+        if d.connected() and d.bonds():
             peer = d.peer_info()
             print(f"\nalready connected: interval {peer['interval_ms']:.1f} ms, MTU {peer['mtu']}")
             return 0
@@ -130,21 +206,29 @@ def main(argv=None):
             print()
             macos_reconnect(name)
 
-        print()
-        print(f"Now pair '{name}' in your OS Bluetooth settings.")
-        print("  Ignore 'HILpad esp32dev / esp32c3 / esp32s3'  -- that's the reference rig.")
-        print(
-            "  Ignore 'ESP32 BLE Gamepad'                    -- a board on stock library firmware."
-        )
-        print(
-            f"  If '{name}' isn't listed: unplug/replug the board, or wait for the scan to refresh."
-        )
-        print()
+        auto_ok = False
+        if args.auto:
+            print()
+            auto_ok = macos_auto_pair(name, d, timeout=min(args.timeout, 90.0))
+            if auto_ok:
+                print(f"auto: {name!r} bonded; waiting for the HID link")
+
+        if not auto_ok:
+            print()
+            print(f"Now pair '{name}' in your OS Bluetooth settings.")
+            print("  Ignore 'HILpad esp32dev / esp32c3 / esp32s3'  -- that's the reference rig.")
+            print(
+                "  Ignore 'ESP32 BLE Gamepad'                    -- a board on stock library firmware."
+            )
+            print(
+                f"  If '{name}' isn't listed: unplug/replug the board, or wait for the scan to refresh."
+            )
+            print()
 
         deadline = time.time() + args.timeout
         while time.time() < deadline:
             try:
-                if d.connected():
+                if d.connected() and d.bonds():
                     peer = d.peer_info()
                     print(
                         f"\npaired. interval {peer['interval_ms']:.1f} ms, latency {peer['latency']}, MTU {peer['mtu']}"
