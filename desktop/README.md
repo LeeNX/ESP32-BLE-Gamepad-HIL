@@ -346,6 +346,26 @@ build yet) and Feature Report (`default` has none). Under launchd, macOS asked o
 the display (`bluetoothd` asserts "Bluetooth LE HID Activity"), which stays on the lock screen; it doesn't reset
 `HIDIdleTime`, so the idle check still passes on the next run.
 
+### What a run records, and where it goes
+
+Each run writes `observations.json` beside `junit.xml` (`desktop/observe.py`; any run can, with
+`--observations=<path>` or `$HIL_OBSERVATIONS`). It holds what the host showed, not only pass/fail:
+
+- `host`: OS and build, machine model, the Bluetooth controller (chipset, firmware), Python and the input libraries'
+  versions. No user names or addresses.
+- `board`: hil_runner's `ID?`, `NAME?` and `CONFIG?`.
+- `observations`: what the fixtures saw, recorded before any skip, for example `sdl.joysticks`, `sdl.hints`,
+  `sdl.dut` (SDL's name, GUID and button / axis / hat counts), `hid.open`, `hid.reports_flow` and
+  `gatt.device_info` (or why it timed out).
+- `outcomes`: every test's result, with the skip or failure reason.
+
+To collect results from several Macs in one place, set `HIL_RESULTS_COPY_TO` (an ssh `host:dir`, or a local dir).
+After each run, `unattended.py` sends every run directory not yet sent to `<dir>/<host id>/` with rsync, plus
+`runs.jsonl`. A run that couldn't go is sent with a later one, or at the next agent check. `HIL_RESULTS_COPY_KEY`
+picks an ssh key; `HIL_RESULTS_HOST_ID` overrides the host's folder name. The destination is never stored in the
+repo: give it to the agent with `install-agent.sh --copy-to <host:dir>` (it goes into the agent's plist), or send
+what's waiting by hand with `HIL_RESULTS_COPY_TO=<host:dir> .venv/bin/python unattended.py --ship-only`.
+
 ## Remote runs
 
 Deferred. For now a desktop tester is driven **by hand** on the box itself (or

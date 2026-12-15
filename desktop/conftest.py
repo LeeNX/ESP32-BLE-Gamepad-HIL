@@ -25,9 +25,10 @@ import pytest
 REPO = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO / "host"))
 from hidgamepad import drain, read_after  # noqa: E402  -- desktop/, on pythonpath
+from observe import OBS  # noqa: E402  -- desktop/, on pythonpath
 
 from hil.hidraw import HIL_PID, HIL_VID  # noqa: E402
-from hil.serialdev import ConnectionTimeoutError, SerialDev  # noqa: E402
+from hil.serialdev import ConnectionTimeoutError, SerialDev, SerialError  # noqa: E402
 
 GOLDEN_DIR = REPO / "firmware" / "golden"
 FLASH_PY = REPO / "tester" / "flash.py"
@@ -67,10 +68,46 @@ def pytest_addoption(parser):
         help="-m unity: the Unity Input System probe player (UnityProbe.app / .exe), from leenx-foss/unity-inputsystem-probe",
     )
     parser.addoption(
+        "--observations",
+        default=os.environ.get("HIL_OBSERVATIONS"),
+        help="write what this run saw (host, board, per-test observations and outcomes) as JSON here (observe.py)",
+    )
+    parser.addoption(
         "--latency-json",
         action="store_true",
         help="-m latency: also write the record to desktop/results/latency-*.json",
     )
+
+
+def pytest_runtest_logreport(report):
+    # One outcome per test: a failure or skip in setup, else the call's result; a failed teardown turns a pass into
+    # its failure (an earlier failure or skip stands).
+    if report.when == "teardown":
+        if (
+            not report.failed
+            or OBS.outcomes.get(report.nodeid, {}).get("outcome", "passed") != "passed"
+        ):
+            return
+    elif not (report.when == "call" or (report.when == "setup" and not report.passed)):
+        return
+    reason = ""
+    if report.skipped and isinstance(report.longrepr, tuple):
+        reason = report.longrepr[2].removeprefix("Skipped: ")
+    elif report.failed:
+        reason = str(report.longrepr).strip().splitlines()[-1][:300] if report.longrepr else ""
+    OBS.outcome(report.nodeid, report.outcome, reason)
+
+
+def pytest_sessionfinish(session):
+    path = session.config.getoption("--observations")
+    if path:
+        OBS.write(path)
+
+
+@pytest.fixture
+def observe():
+    """`observe(key, value)`: record what this host showed, for the observations file (observe.py)."""
+    return OBS.add
 
 
 @pytest.fixture(scope="session")
@@ -130,7 +167,9 @@ def dut(port, profile, flashed):
     d = SerialDev(port)
     d.wait_ready()
     print(f"\n[dut] {d.firmware_id()}")
-    got = d.config().get("profile")
+    cfg = d.config()
+    got = cfg.get("profile")
+    OBS.board.update(firmware=d.firmware_id(), name=d.device_name(), config=cfg)
     if got != profile:
         d.close()
         pytest.exit(
@@ -144,7 +183,31 @@ def dut(port, profile, flashed):
         print(f"[dut] accepted hosts were {', '.join(ident['allow'])}: now any host")
         d.set_allow([])
     yield d
-    d.close()
+    # The GATT tests' BATTERY <n> pauses a -D HIL_BATTERY_SWEEP_MS build's sweep: resume it, so the host's battery
+    # indicator moves again between runs. Only on firmware whose HELP lists SWEEP: older firmware would read
+    # "BATTERY SWEEP" (and "BATTERY SWEEP?") as BATTERY 0. A build without the flag replies ERR disabled.
+    try:
+        if _has_sweep(d):
+            OBS.add(
+                "battery.sweep", d.command("BATTERY SWEEP", prefixes=("SWEEP", "ERR"), retries=0)
+            )
+    except (SerialError, OSError):
+        pass
+    finally:
+        d.close()
+
+
+def _has_sweep(d):
+    """True if the firmware's HELP lists BATTERY SWEEP. HELP only prints, so asking changes nothing."""
+    d.drain()
+    d.send("HELP")
+    found = False
+    while True:
+        try:
+            line = d._readline(0.5)  # HELP is a burst of "# ..." lines, then silence
+        except SerialError:
+            return found
+        found = found or ("BATTERY" in line and "SWEEP" in line)
 
 
 @pytest.fixture(scope="session")
@@ -158,12 +221,14 @@ def hidgamepad(dut):
     hid = pytest.importorskip("hid", reason="pip install hidapi")
 
     if not dut.connected():
+        OBS.add("hid.open", "no link")
         pytest.skip("board not bonded/connected -- run  python pair-assist.py --port <port>  first")
 
     h = hid.device()
     try:
         h.open(HIL_VID, HIL_PID)
     except OSError as e:
+        OBS.add("hid.open", f"failed: {e}")
         pytest.skip(f"can't open the DUT HID device ({e}) -- bonded? Input Monitoring granted?")
     h.set_nonblocking(True)
 
@@ -174,6 +239,9 @@ def hidgamepad(dut):
     got = read_after(h)
     dut.release(1)
     drain(h)
+    OBS.add("hid.open", "ok")
+    OBS.add("hid.product", h.get_product_string())
+    OBS.add("hid.reports_flow", bool(got))
     if not got:
         h.close()
         pytest.skip(
@@ -216,9 +284,12 @@ def device_info(gatt, dut, device_name):
     except ConnectionTimeoutError:
         pytest.skip("board not bonded/connected -- run  python pair-assist.py --port <port>  first")
     try:
-        return gatt.read_all(device_name)
+        info = gatt.read_all(device_name)
     except TimeoutError as e:
+        OBS.add("gatt.device_info", f"timeout: {e}")
         pytest.skip(str(e))
+    OBS.add("gatt.device_info", info)
+    return info
 
 
 @pytest.fixture(scope="session")
@@ -237,6 +308,22 @@ def sdlpad(dut):
 
     sdlgamepad.init()
     j = sdlgamepad.find(HIL_VID, HIL_PID)
+    import pygame
+
+    OBS.add("sdl.version", ".".join(map(str, pygame.get_sdl_version())))
+    OBS.add("sdl.hints", {k: v for k, v in os.environ.items() if k.startswith("SDL_")})
+    OBS.add("sdl.joysticks", pygame.joystick.get_count())
+    if j is not None:
+        OBS.add(
+            "sdl.dut",
+            {
+                "name": j.get_name(),
+                "guid": j.get_guid(),
+                "buttons": j.get_numbuttons(),
+                "axes": j.get_numaxes(),
+                "hats": j.get_numhats(),
+            },
+        )
     if j is None:
         pytest.skip("SDL does not enumerate the DUT -- bonded? try re-plugging / re-pairing")
     print(
@@ -244,6 +331,4 @@ def sdlpad(dut):
         f"buttons={j.get_numbuttons()} axes={j.get_numaxes()} hats={j.get_numhats()}"
     )
     yield j
-    import pygame
-
     pygame.quit()
