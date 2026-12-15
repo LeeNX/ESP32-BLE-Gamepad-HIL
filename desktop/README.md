@@ -341,6 +341,11 @@ First runs (2026-12-15, ESP32-C3 `default`): forced from a terminal, 29 passed a
 build yet) and Feature Report (`default` has none). Under launchd, macOS asked once for **Bluetooth** access for the venv's Python
 (needed by bleak's GATT tests); allowing it was the only prompt. Raw HID (`-m hid`) passed with no prompt.
 
+**With the screen locked** (2026-12-15, idle 5 min, every 1 min, no cooldown): 4 runs back to back, each 41 passed and
+8 skipped in about 173 s. SDL, raw HID and GATT all get the gamepad's input on a locked Mac. The gamepad's input wakes
+the display (`bluetoothd` asserts "Bluetooth LE HID Activity"), which stays on the lock screen; it doesn't reset
+`HIDIdleTime`, so the idle check still passes on the next run.
+
 ## Remote runs
 
 Deferred. For now a desktop tester is driven **by hand** on the box itself (or
