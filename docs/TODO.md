@@ -199,8 +199,11 @@ and the SInput lanes cover the SInput-only features. What's left:
   needed nothing). Findings and the host checklist: `desktop/README.md`
   "Unattended macOS runs"; the clicker is `pair-assist.py --auto` (#128). SDL on macOS 27
   sees the board with `SDL_JOYSTICK_MFI=0` and pygame-ce (GameController
-  claims it, then never surfaces it; `docs/macos-sdl.md`). Left: the
-  idle-gated LaunchAgent and a locked-screen run.
+  claims it, then never surfaces it; `docs/macos-sdl.md`).
+  `desktop/unattended.py` + `unattended/install-agent.sh` ran under launchd
+  on 2026-12-15 (29 passed, 20 skipped before the SDL fix; one Bluetooth
+  prompt for Python), and with the screen locked (4 runs, 41 passed / 8
+  skipped each). Left: a macOS soak cycle and shipping the results off the Mac.
 - [ ] **NuS / OTA testing from the old `bluepad32-observer` branch.** The
   branch (gitea only, 7 commits, kept on purpose) predates the
   `firmware/observer` rewrite and has hardware-verified work that never landed:
