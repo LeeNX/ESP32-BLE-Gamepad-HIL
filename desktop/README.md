@@ -233,6 +233,24 @@ waits for the firmware to see the link (`CONN?` — no host BLE API):
   every connect fails with "Peer removed pairing information" until you
   **Forget This Device** on the Mac, while the board is disconnected (a Forget
   while connected doesn't stick). `blueutil --unpair` doesn't remove it.
+  `pair-assist.py --forget --auto` does both and re-pairs with no clicks (below).
+- **Forget from a script (macOS):** `pair-assist.py --forget` runs
+  `forget-device.swift`. That presses the (i) button on the board's row in
+  System Settings ▸ Bluetooth, then **Forget This Device…**, then the
+  confirmation, through the Accessibility API. Only names starting with `HIL`
+  are accepted. Meanwhile the board bans the connected host (`BAN CURRENT`), so
+  the Mac can't reconnect mid-Forget and the board drops its side of the bond
+  too. The ban is lifted afterwards. Add `--auto` to pair again straight after.
+  It needs `swiftc` (Xcode command line tools; compiled once into
+  `desktop/.cache/`), the same Accessibility grant as `--auto`, an unlocked
+  screen, and the Settings window on the current Space (Accessibility can't see
+  another Space's windows). On macOS 27 the info sheet's buttons are labelled
+  only in `AXDescription`, which System Events and JXA don't return, hence
+  Swift rather than AppleScript. The pane keeps listing the row for a while
+  after a Forget, so success is checked against the system's paired list
+  (IOBluetooth, as `blueutil --paired`). Tested 2026-12-15, macOS 27.2.1,
+  esp32dev: forgotten, re-paired and bonded again with no clicks.
+  `swift forget-device.swift --list` prints the pane's rows.
 - **After a re-flash that changes the profile** the OS clings to the old bond +
   cached HID descriptor (SDL shows the wrong button/hat count, no input flows).
   On macOS, `--reconnect` fixes it without the GUI: `brew install blueutil`,
@@ -326,13 +344,20 @@ Grants are per program path: a new venv, or a different Python, needs them again
 unattended/install-agent.sh --port /dev/cu.usbmodem11101                # load the agent: every 15 min, 15 min idle, 4 h apart
 unattended/install-agent.sh --port ... --unity-probe ~/UnityProbe.app   # with the -m unity lane
 unattended/install-agent.sh --kick                                      # start a run now (the checks still apply)
+unattended/install-agent.sh --kick --now                                # start a run now, skipping idle and cooldown once
 unattended/install-agent.sh --status                                    # launchd's view and the last run
 unattended/install-agent.sh --uninstall
 ```
 
 The agent is `~/Library/LaunchAgents/local.esp32-ble-gamepad-hil.desktop.plist`, and it logs to
 `~/Library/Logs/esp32-ble-gamepad-hil/agent.log`. It starts the venv Python directly, so macOS asks about, and
-records grants for, that Python rather than a shell. Settings in the plist become `HIL_PORT`, `HIL_UNITY_PROBE`,
+records grants for, that Python rather than a shell.
+
+`--kick --now` runs under launchd, with the agent's grants and environment, while you're using the Mac. It leaves
+`results/unattended/.force-<port name>` and the next start on that port takes it and runs as `--force`. A start
+that finds another run holding the lock leaves the marker for the one after. Nothing needs focus: SDL, raw HID and
+GATT read the gamepad whichever app is in front. The gamepad's button presses do reach the app in front, though, as
+they would from any gamepad, and a first pairing still shows the "Connection Request" dialog. Settings in the plist become `HIL_PORT`, `HIL_UNITY_PROBE`,
 `HIL_UNATTENDED_IDLE_MIN`, `HIL_UNATTENDED_COOLDOWN_H` and `HIL_UNATTENDED_MARKERS`.
 
 First runs (2026-12-15, ESP32-C3 `default`): forced from a terminal, 29 passed and 20 skipped in 77 s; under launchd
