@@ -12,7 +12,7 @@ hidapi>=0.14
 # pygame-ce, not pygame: pygame 2.6 bundles SDL 2.28, which ignores
 # SDL_JOYSTICK_MFI and so sees nothing on macOS 27 (sdlgamepad.py). Both install
 # as `import pygame`: `pip uninstall pygame` first in an older venv.
-pygame-ce>=2.5.2
+pygame-ce>=2.5.8  # the verified one: SDL 2.32.10. Older builds may bundle an SDL that ignores the hint.
 
 # -m gatt: Device Information / PnP / Battery read straight off the DUT's GATT
 # side (gatt.py), independent of the HID stack -- CoreBluetooth on macOS,

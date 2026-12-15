@@ -22,7 +22,7 @@ if sys.platform == "darwin":
     # gamepad, so SDL's IOKit driver steps aside for its GameController (MFi)
     # driver -- but GameController never surfaces the device (GCController
     # .controllers() stays empty), and SDL sees no joystick at all. Off, IOKit
-    # takes it. Needs SDL >= 2.30 to honour the hint (pygame-ce, not pygame's
+    # takes it. SDL 2.32 honours the hint, 2.28 doesn't (pygame-ce >= 2.5.8, not pygame's
     # SDL 2.28). See docs/macos-sdl.md.
     os.environ.setdefault("SDL_JOYSTICK_MFI", "0")
 
