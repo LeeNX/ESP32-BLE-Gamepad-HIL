@@ -20,6 +20,9 @@ What a bump means:
 
 ### Added
 
+- **Battery sweep, opt-in (`-D HIL_BATTERY_SWEEP_MS=<ms>`):** while connected, hil_runner steps the battery level
+  100 → 0 → 100 by 10 every `<ms>`, so a desktop's battery indicator shows a live link. `BATTERY <n>` pauses it,
+  `BATTERY SWEEP` resumes it, `BATTERY SWEEP?` replies `SWEEP <on> <ms>`. Off in rig and release builds.
 - **`-m unity` on the desktop tester:** what a Unity game makes of the gamepad, read through the Unity Input System
   probe (`leenx-foss/unity-inputsystem-probe`, `--unity-probe=` / `$HIL_UNITY_PROBE`). It checks that Unity makes a
   device with no exception, one hat per firmware hat on its own bits, and that each firmware hat moves exactly one
