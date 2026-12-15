@@ -98,13 +98,13 @@ def macos_auto_pair(name, d, timeout=60.0):
     )
 
     async def connect_until_bonded():
-        dev = await BleakScanner.find_device_by_name(name, timeout=20)
-        if dev is None:
-            print(f"  bleak: {name!r} not advertising")
-            return False
         loop = asyncio.get_running_loop()
-        before = set(await loop.run_in_executor(None, d.bonds))
-        try:
+        try:  # the scan too: Bluetooth off or no Bluetooth access fails here, not at the connect
+            dev = await BleakScanner.find_device_by_name(name, timeout=20)
+            if dev is None:
+                print(f"  bleak: {name!r} not advertising")
+                return False
+            before = set(await loop.run_in_executor(None, d.bonds))
             async with BleakClient(dev, timeout=20):
                 print("  bleak: connected; waiting for the pairing dialog to be answered ...")
                 end = time.time() + timeout
