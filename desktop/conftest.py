@@ -24,7 +24,7 @@ import pytest
 
 REPO = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO / "host"))
-from hidgamepad import drain, read_after  # noqa: E402  -- desktop/, on pythonpath
+from hidgamepad import drain, open_dut, read_after  # noqa: E402  -- desktop/, on pythonpath
 from observe import OBS  # noqa: E402  -- desktop/, on pythonpath
 
 from hil.hidraw import HIL_PID, HIL_VID  # noqa: E402
@@ -211,7 +211,7 @@ def _has_sweep(d):
 
 
 @pytest.fixture(scope="session")
-def hidgamepad(dut):
+def hidgamepad(dut, device_name):
     """The DUT's HID device opened for raw input reports (hidapi).
 
     Skips unless the board is bonded to this host (`pair-assist.py`) and its
@@ -224,9 +224,8 @@ def hidgamepad(dut):
         OBS.add("hid.open", "no link")
         pytest.skip("board not bonded/connected -- run  python pair-assist.py --port <port>  first")
 
-    h = hid.device()
     try:
-        h.open(HIL_VID, HIL_PID)
+        h = open_dut(hid, HIL_VID, HIL_PID, device_name)
     except OSError as e:
         OBS.add("hid.open", f"failed: {e}")
         pytest.skip(f"can't open the DUT HID device ({e}) -- bonded? Input Monitoring granted?")
@@ -293,7 +292,7 @@ def device_info(gatt, dut, device_name):
 
 
 @pytest.fixture(scope="session")
-def sdlpad(dut):
+def sdlpad(dut, device_name):
     """The DUT as an SDL joystick (pygame) -- "what a game sees".
 
     Skips unless the board is bonded to this host (`pair-assist.py`) and SDL
@@ -307,7 +306,7 @@ def sdlpad(dut):
         pytest.skip("board not bonded/connected -- run  python pair-assist.py --port <port>  first")
 
     sdlgamepad.init()
-    j = sdlgamepad.find(HIL_VID, HIL_PID)
+    j = sdlgamepad.find(HIL_VID, HIL_PID, name=device_name)
     import pygame
 
     OBS.add("sdl.version", ".".join(map(str, pygame.get_sdl_version())))

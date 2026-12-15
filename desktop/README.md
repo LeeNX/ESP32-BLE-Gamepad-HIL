@@ -346,6 +346,22 @@ build yet) and Feature Report (`default` has none). Under launchd, macOS asked o
 the display (`bluetoothd` asserts "Bluetooth LE HID Activity"), which stays on the lock screen; it doesn't reset
 `HIDIdleTime`, so the idle check still passes on the next run.
 
+### More than one board
+
+Boards bonded to one Mac share the VID/PID, so the suite picks its board by the advertised name (`NAME?`): hidapi's
+product string and SDL's joystick name both carry it. Give each board a name of its own: hil_runner's
+`NAME <text>` stores one, no rebuild needed (e.g. a release bundle renamed `HILmac esp32dev`, so it doesn't clash
+with the rig's `HILpad esp32dev` nearby). Then one agent per board:
+
+```sh
+unattended/install-agent.sh --board c3 --port /dev/cu.usbmodem11101 [--copy-to <host:dir>]
+unattended/install-agent.sh --board esp32dev --port /dev/cu.usbserial-1130 [--copy-to <host:dir>]
+unattended/install-agent.sh --board esp32dev --status     # --kick / --uninstall take --board too
+```
+
+They share the run lock, so runs take turns; the cooldown is per port, so one board's run doesn't hold the other's
+back.
+
 ### What a run records, and where it goes
 
 Each run writes `observations.json` beside `junit.xml` (`desktop/observe.py`; any run can, with

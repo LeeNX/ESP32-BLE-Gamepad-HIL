@@ -3,7 +3,7 @@
 #
 #   unattended/install-agent.sh --port /dev/cu.usbmodem11101 [--every 15] [--idle 15] [--cooldown 4]
 #                               [--unity-probe <UnityProbe.app>] [--markers "<pytest -m>"]
-#                               [--copy-to <host:dir>] [--copy-key <ssh key>] [--host-id <name>]
+#                               [--copy-to <host:dir>] [--copy-key <ssh key>] [--host-id <name>] [--board <id>]
 #   unattended/install-agent.sh --kick        # start a run now (unattended.py still checks idle / cooldown)
 #   unattended/install-agent.sh --status      # launchctl's view, and the last run
 #   unattended/install-agent.sh --uninstall
@@ -14,17 +14,17 @@
 #
 # --copy-to / --copy-key / --host-id (default: $HIL_RESULTS_COPY_TO / _KEY / $HIL_RESULTS_HOST_ID) ship each run's
 # results off the Mac (unattended.py, "Shipping"). They're kept in the agent's plist only, never in the repo.
+# --board <id> gives a board its own agent (label and log suffixed with it), one per board and port; pass the same
+# --board to --kick / --status / --uninstall. The agents share unattended.py's lock, so runs never overlap.
 set -euo pipefail
 
-LABEL=local.esp32-ble-gamepad-hil.desktop
-PLIST="$HOME/Library/LaunchAgents/$LABEL.plist"
 DESKTOP=$(cd "$(dirname "$0")/.." && pwd)
 PY="$DESKTOP/.venv/bin/python"
 LOGDIR="$HOME/Library/Logs/esp32-ble-gamepad-hil"
 DOMAIN="gui/$(id -u)"
 
 port=${HIL_PORT:-} every=15 idle=15 cooldown=4 unity=${HIL_UNITY_PROBE:-} markers="" action=install
-copy_to=${HIL_RESULTS_COPY_TO:-} copy_key=${HIL_RESULTS_COPY_KEY:-} host_id=${HIL_RESULTS_HOST_ID:-}
+copy_to=${HIL_RESULTS_COPY_TO:-} copy_key=${HIL_RESULTS_COPY_KEY:-} host_id=${HIL_RESULTS_HOST_ID:-} board=""
 while (($#)); do
   case $1 in
     --port) port=$2; shift 2 ;;
@@ -36,20 +36,25 @@ while (($#)); do
     --copy-to) copy_to=$2; shift 2 ;;
     --copy-key) copy_key=$2; shift 2 ;;
     --host-id) host_id=$2; shift 2 ;;
+    --board) board=$2; shift 2 ;;
     --kick) action=kick; shift ;;
     --status) action=status; shift ;;
     --uninstall) action=uninstall; shift ;;
-    -h | --help) sed -n '2,16p' "$0"; exit 0 ;;
+    -h | --help) sed -n '2,18p' "$0"; exit 0 ;;
     *) echo "install-agent: unknown arg $1" >&2; exit 2 ;;
   esac
 done
+[[ -z $board || $board =~ ^[A-Za-z0-9_-]+$ ]] || { echo "install-agent: --board wants letters, digits, - or _" >&2; exit 2; }
+LABEL=local.esp32-ble-gamepad-hil.desktop${board:+.$board}
+PLIST="$HOME/Library/LaunchAgents/$LABEL.plist"
+LOG="$LOGDIR/agent${board:+-$board}.log"
 # Checked before the plist is rewritten: a bad value must not leave it half-written.
 [[ $every =~ ^[1-9][0-9]*$ ]] || { echo "install-agent: --every wants whole minutes, got '$every'" >&2; exit 2; }
 
 case $action in
   kick)
     launchctl kickstart "$DOMAIN/$LABEL"
-    echo "install-agent: started $LABEL; log: $LOGDIR/agent.log"
+    echo "install-agent: started $LABEL; log: $LOG"
     exit 0 ;;
   status)
     launchctl print "$DOMAIN/$LABEL" 2>/dev/null | grep -E '^\s*(state|runs|last exit code|run interval) =' || echo "not loaded"
@@ -86,8 +91,8 @@ cat >"$PLIST" <<EOF
   <key>StartInterval</key><integer>$((every * 60))</integer>
   <key>RunAtLoad</key><false/>
   <key>ProcessType</key><string>Background</string>
-  <key>StandardOutPath</key><string>$(xml "$LOGDIR/agent.log")</string>
-  <key>StandardErrorPath</key><string>$(xml "$LOGDIR/agent.log")</string>
+  <key>StandardOutPath</key><string>$(xml "$LOG")</string>
+  <key>StandardErrorPath</key><string>$(xml "$LOG")</string>
   <key>EnvironmentVariables</key>
   <dict>
     <key>PATH</key><string>/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
@@ -110,4 +115,4 @@ launchctl bootstrap "$DOMAIN" "$PLIST"
 echo "install-agent: loaded $LABEL: every $every min, runs after $idle min idle, at most every $cooldown h"
 echo "  port $port${unity:+, Unity probe $unity}${markers:+, -m \"$markers\"}"
 echo "  results ship to: ${copy_to:-nowhere (local only)}${copy_to:+/${host_id:-<short host name>}}"
-echo "  log $LOGDIR/agent.log; results $DESKTOP/results/unattended/"
+echo "  log $LOG; results $DESKTOP/results/unattended/"

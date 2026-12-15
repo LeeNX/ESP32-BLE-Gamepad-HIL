@@ -40,18 +40,32 @@ def _guid_vid_pid(vid, pid):
     return f"{vid & 0xFF:02x}{vid >> 8:02x}", f"{pid & 0xFF:02x}{pid >> 8:02x}"
 
 
-def find(vid, pid, timeout=10.0):
+def find(vid, pid, name=None, timeout=10.0):
     """The SDL Joystick for VID/PID (open), or None. Retries -- a fresh
-    bond can take a moment to enumerate."""
+    bond can take a moment to enumerate.
+
+    Several bonded boards share the VID/PID: with `name` (the advertised name),
+    the joystick whose SDL name contains it wins. Without a name match it takes
+    the VID/PID match only if there's exactly one."""
     want_vid, want_pid = _guid_vid_pid(vid, pid)
     end = time.time() + timeout
     while time.time() < end:
         pygame.event.pump()
+        matches = []
         for i in range(pygame.joystick.get_count()):
             j = pygame.joystick.Joystick(i)
             g = j.get_guid()
             if g[8:12] == want_vid and g[16:20] == want_pid:
-                return j
+                matches.append(j)
+        named = [j for j in matches if name and name in j.get_name()]
+        if named:
+            return named[0]
+        if len(matches) == 1 and not name:
+            return matches[0]
+        if len(matches) == 1 and time.time() + 1.0 >= end:
+            return matches[
+                0
+            ]  # one candidate, and its name never matched: a host that names it differently
         time.sleep(0.3)
     return None
 

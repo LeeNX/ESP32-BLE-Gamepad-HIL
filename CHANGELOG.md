@@ -20,6 +20,9 @@ What a bump means:
 
 ### Added
 
+- **Several boards on one desktop.** The HID and SDL fixtures pick the board by its advertised name, not VID/PID
+  alone (falling back to the VID/PID only when one such device is there). `install-agent.sh --board <id>` installs
+  one agent per board, and `unattended.py`'s cooldown is per port.
 - **Desktop runs record what the host saw, and can ship it.** `observations.json` beside `junit.xml`: host facts
   (OS, model, Bluetooth controller, library versions), the board's `CONFIG?`, what SDL / HID / GATT showed
   (recorded before a skip), and every test's outcome (`--observations=` / `$HIL_OBSERVATIONS`). With
