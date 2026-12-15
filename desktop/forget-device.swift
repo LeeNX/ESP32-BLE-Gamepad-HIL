@@ -14,7 +14,7 @@
 // it (the terminal, editor, or the launchd agent's binary), a logged-in unlocked session, and the Settings window
 // on the current Space -- Accessibility can't see windows on another Space.
 //
-// Exit: 0 forgotten (or dry run found it), 1 not found / refused, 2 UI didn't behave as expected, 3 not trusted.
+// Exit: 0 forgotten (or dry run found it), 1 refused, 2 UI didn't behave as expected, 3 not trusted, 4 not paired.
 import AppKit
 import ApplicationServices
 import IOBluetooth
@@ -111,7 +111,7 @@ if listOnly {
 }
 
 let matches = all.filter { $0.name == name }
-if matches.isEmpty || !pairedNamed(name) { die(1, "not paired: \(name)") }
+if matches.isEmpty || !pairedNamed(name) { die(4, "not paired: \(name)") }
 if matches.count > 1 { die(1, "refusing: \(matches.count) rows named \(name)") }
 let row = matches[0]
 print("found: \(row.name) (\(row.status))")

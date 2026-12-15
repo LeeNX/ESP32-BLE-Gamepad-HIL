@@ -98,7 +98,9 @@ def macos_forget(name, d):
     if platform.system() != "Darwin":
         print("  (--forget is macOS only)")
         return False
-    if not macos_paired(name):
+    if shutil.which("blueutil") and not macos_paired(
+        name
+    ):  # without blueutil, the tool's own check (exit 4)
         print(f"forget: {name!r} isn't paired with this Mac")
         return True
     exe = forget_tool()
@@ -120,10 +122,15 @@ def macos_forget(name, d):
         print("\n".join(f"  forget: {line}" for line in out.splitlines()))
         if r.returncode == 3:
             print("  give Accessibility to this terminal/editor (or the launchd agent's binary)")
-        return r.returncode == 0
+        return r.returncode in (0, 4)  # 4: not paired, nothing to forget
     finally:
         for a in added:
-            d.unban(a)
+            try:
+                d.unban(a)
+            except SerialError as e:  # don't hide the Forget's result; say what's still banned
+                print(
+                    f"  !! couldn't lift the ban on {a} ({e}): send UNBAN {a} to the board, or BAN? to check"
+                )
 
 
 def macos_paired(name):
