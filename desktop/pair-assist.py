@@ -309,7 +309,10 @@ def main(argv=None):
 
         if args.reconnect:
             print()
-            if not macos_reconnect(name) and d.connected() and d.bonds():
+            linked = (
+                d.connected() and d.bonds()
+            )  # before: a blip during the attempt mustn't hide a failure
+            if not macos_reconnect(name) and linked:
                 # Linked and bonded, so the wait below would call it paired: nothing was refreshed.
                 print("reconnect: no power-cycle, so the Mac still has the old HID descriptor")
                 return 1

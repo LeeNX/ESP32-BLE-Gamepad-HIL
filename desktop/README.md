@@ -213,7 +213,7 @@ waits for the firmware to see the link (`CONN?` — no host BLE API):
 .venv/bin/python pair-assist.py --port=/dev/cu.usbserial-110 --clear-bonds  # if it won't pair clean
 .venv/bin/python pair-assist.py --port=/dev/cu.usbserial-110 --reconnect    # macOS: after a re-flash
 .venv/bin/python pair-assist.py --port=/dev/cu.usbserial-110 --auto         # macOS: pair with no clicks
-.venv/bin/python pair-assist.py --port=/dev/cu.usbserial-110 --forget --auto  # macOS: Forget, then pair again
+.venv/bin/python pair-assist.py --port=/dev/cu.usbserial-110 --forget --auto  # macOS: Forget (names starting HIL), then pair
 .venv/bin/python pair-assist.py --port=/dev/cu.usbserial-110 --check        # just show state
 ```
 
@@ -413,12 +413,14 @@ otherwise. `<label>` is the agent's: `local.esp32-ble-gamepad-hil.desktop` for o
    HID descriptor, so SDL and hidapi see the old layout. With the board still bonded,
    `.venv/bin/python pair-assist.py --port=<port> --reconnect` is enough and needs no screen. If that doesn't
    take, or the Mac logs "Peer removed pairing information", use
-   `.venv/bin/python pair-assist.py --port=<port> --forget --auto` (needs the Settings window on the current
+   `.venv/bin/python pair-assist.py --port=<port> --forget --auto` (only for names starting with `HIL`; Forget
+   any other by hand in System Settings ▸ Bluetooth, then `--auto`. Needs the Settings window on the current
    Space). Same layout: nothing to do, it reconnects by itself.
 5. **Check**: `.venv/bin/pytest -m "sdl or hid" -rs --no-flash --profile=<profile> --port=<port> tests`. The SDL
    and hid tests check the button, hat and axis counts against the profile, but they skip when the board isn't
-   linked or this Python lacks Input Monitoring. So read the skip reasons (`-rs`): only Feature Report skips
-   (on profiles without one) are expected. Fix the link or the grant and run it again before going on.
+   linked or this Python lacks Input Monitoring. So read the skip reasons (`-rs`): skips for something the
+   profile doesn't have are expected (Feature Report on most, hats on `minimal`, `specials` and `maxbtn`, axes
+   on `maxbtn`); any other skip means fix the link or the grant and run it again before going on.
 6. **Start the agent again**: `launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/<label>.plist`, and
    `unattended/install-agent.sh [--board <board>] --kick --now` for a run straight away.
 
