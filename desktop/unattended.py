@@ -95,6 +95,7 @@ def ensure_link(d, name, summary):
             time.sleep(1)
     if not d.bonds():
         log(f"{name!r} has no bond: pair-assist.py --auto")
+        d.close()  # pair-assist opens the port itself; one process on it at a time
         r = subprocess.run(
             [
                 sys.executable,
@@ -109,6 +110,7 @@ def ensure_link(d, name, summary):
             text=True,
         )
         summary["pair_assist"] = r.stdout[-2000:]
+        d._reopen()  # SerialError if the board went away: the caller's failed start
         if up():
             summary["link"] = "paired (pair-assist --auto)"
             return True
