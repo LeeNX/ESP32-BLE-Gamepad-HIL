@@ -277,7 +277,7 @@ The goal is for the Mac to run the desktop suite by itself while no one is using
   With `SDL_JOYSTICK_MFI=0`, IOKit takes it: SDL 2.32 sees 64 buttons, 8 axes, 4 hats on `default` and `-m sdl`
   passes (12/12, 2026-12-15). `sdlgamepad.py` sets the hint on macOS. pygame's own SDL 2.28 ignores it, hence
   pygame-ce (SDL 2.32) in `requirements.txt`. A game built on SDL with default hints sees nothing of this gamepad on
-  macOS 27.
+  macOS 27. Full write-up: [docs/macos-sdl.md](../docs/macos-sdl.md).
 - **Keep the pairing on both sides.** If the board loses its bond (`CLEARBONDS`, `WIPE`, `FACTORYRESET`), the Mac
   keeps its keys and every connect fails with "Peer removed pairing information" (CBError 14). Turning Bluetooth
   off and on doesn't clear it. Only **Forget This Device** in System Settings does, done while the board is
