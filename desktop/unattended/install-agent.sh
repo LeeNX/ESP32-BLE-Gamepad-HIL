@@ -3,6 +3,7 @@
 #
 #   unattended/install-agent.sh --port /dev/cu.usbmodem11101 [--every 15] [--idle 15] [--cooldown 4]
 #                               [--unity-probe <UnityProbe.app>] [--markers "<pytest -m>"]
+#                               [--copy-to <host:dir>] [--copy-key <ssh key>] [--host-id <name>]
 #   unattended/install-agent.sh --kick        # start a run now (unattended.py still checks idle / cooldown)
 #   unattended/install-agent.sh --status      # launchctl's view, and the last run
 #   unattended/install-agent.sh --uninstall
@@ -10,6 +11,9 @@
 # A LaunchAgent (not a LaunchDaemon): it runs in your logged-in session, which Bluetooth HID and the privacy grants
 # need. It starts the venv Python directly, so grant Bluetooth, Input Monitoring and (for pair-assist --auto)
 # Accessibility to that Python, not to a shell -- see desktop/README.md "Unattended macOS runs".
+#
+# --copy-to / --copy-key / --host-id (default: $HIL_RESULTS_COPY_TO / _KEY / $HIL_RESULTS_HOST_ID) ship each run's
+# results off the Mac (unattended.py, "Shipping"). They're kept in the agent's plist only, never in the repo.
 set -euo pipefail
 
 LABEL=local.esp32-ble-gamepad-hil.desktop
@@ -20,6 +24,7 @@ LOGDIR="$HOME/Library/Logs/esp32-ble-gamepad-hil"
 DOMAIN="gui/$(id -u)"
 
 port=${HIL_PORT:-} every=15 idle=15 cooldown=4 unity=${HIL_UNITY_PROBE:-} markers="" action=install
+copy_to=${HIL_RESULTS_COPY_TO:-} copy_key=${HIL_RESULTS_COPY_KEY:-} host_id=${HIL_RESULTS_HOST_ID:-}
 while (($#)); do
   case $1 in
     --port) port=$2; shift 2 ;;
@@ -28,10 +33,13 @@ while (($#)); do
     --cooldown) cooldown=$2; shift 2 ;;
     --unity-probe) unity=$2; shift 2 ;;
     --markers) markers=$2; shift 2 ;;
+    --copy-to) copy_to=$2; shift 2 ;;
+    --copy-key) copy_key=$2; shift 2 ;;
+    --host-id) host_id=$2; shift 2 ;;
     --kick) action=kick; shift ;;
     --status) action=status; shift ;;
     --uninstall) action=uninstall; shift ;;
-    -h | --help) sed -n '2,13p' "$0"; exit 0 ;;
+    -h | --help) sed -n '2,16p' "$0"; exit 0 ;;
     *) echo "install-agent: unknown arg $1" >&2; exit 2 ;;
   esac
 done
@@ -88,6 +96,9 @@ $(env_entry HIL_UNATTENDED_IDLE_MIN "$idle")
 $(env_entry HIL_UNATTENDED_COOLDOWN_H "$cooldown")
 $(env_entry HIL_UNITY_PROBE "$unity")
 $(env_entry HIL_UNATTENDED_MARKERS "$markers")
+$(env_entry HIL_RESULTS_COPY_TO "$copy_to")
+$(env_entry HIL_RESULTS_COPY_KEY "$copy_key")
+$(env_entry HIL_RESULTS_HOST_ID "$host_id")
   </dict>
 </dict>
 </plist>
@@ -98,4 +109,5 @@ launchctl bootout "$DOMAIN/$LABEL" 2>/dev/null || true
 launchctl bootstrap "$DOMAIN" "$PLIST"
 echo "install-agent: loaded $LABEL: every $every min, runs after $idle min idle, at most every $cooldown h"
 echo "  port $port${unity:+, Unity probe $unity}${markers:+, -m \"$markers\"}"
+echo "  results ship to: ${copy_to:-nowhere (local only)}${copy_to:+/${host_id:-<short host name>}}"
 echo "  log $LOGDIR/agent.log; results $DESKTOP/results/unattended/"

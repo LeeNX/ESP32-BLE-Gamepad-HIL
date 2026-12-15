@@ -13,12 +13,22 @@ A run then:
      and the board has no bond -> `pair-assist.py --auto` (needs Accessibility for this Python under launchd);
   3. runs the desktop suite (`pytest --no-flash`, the board's own profile; $HIL_BUNDLE, $HIL_UNITY_PROBE and the
      other conftest variables pass through), with a time limit;
-  4. writes results/unattended/<UTC time>/ (pytest.log, junit.xml, summary.json), points results/unattended/latest
-     at it and appends summary.json's line to results/unattended/runs.jsonl.
+  4. writes results/unattended/<UTC time>/ (pytest.log, junit.xml, observations.json, summary.json), points
+     results/unattended/latest at it and appends summary.json's line to results/unattended/runs.jsonl;
+  5. ships results, if $HIL_RESULTS_COPY_TO is set (below).
+
+Shipping. Every run directory not yet sent goes to $HIL_RESULTS_COPY_TO/<host id>/ with rsync over ssh, then
+runs.jsonl; a sent directory gets a .shipped marker, so one that couldn't go (host down, no network) goes with the
+next run. Best effort: a failed copy never fails the run.
+
+    HIL_RESULTS_COPY_TO   where to: user@host:dir or host:dir (an ssh alias), or a local dir. Unset: keep it here
+    HIL_RESULTS_COPY_KEY  ssh key for that copy (default: ssh's own config)
+    HIL_RESULTS_HOST_ID   this host's folder there (default: the short host name)
 
     .venv/bin/python unattended.py                 # what the agent runs
     .venv/bin/python unattended.py --force         # now: no idle or cooldown check (the lock still holds)
     .venv/bin/python unattended.py --dry-run       # say what it would do, run nothing
+    .venv/bin/python unattended.py --ship-only     # send what hasn't gone yet, run nothing
 
 Exit 0 for a run whose tests passed and for a skip; 1 for failed tests; 2 for a run that couldn't start (no port,
 no board, no BLE link). Standard library only, plus what the suite itself needs.
@@ -32,6 +42,7 @@ import os
 import pathlib
 import re
 import shutil
+import socket
 import subprocess
 import sys
 import time
@@ -45,6 +56,73 @@ RESULTS = HERE / "results" / "unattended"
 
 def log(msg):
     print(f"{datetime.datetime.now().strftime('%Y-%m-%d %H:%M:%S')} unattended: {msg}", flush=True)
+
+
+SHIP_MAX = (
+    50  # run directories per attempt: a long backlog drains over a few runs, not in one long copy
+)
+
+
+def ship():
+    """Send unsent run directories and runs.jsonl to $HIL_RESULTS_COPY_TO/<host id>/. Returns (sent, error)."""
+    dest = os.environ.get("HIL_RESULTS_COPY_TO", "").strip().rstrip("/")
+    if not dest:
+        return 0, None
+    host_id = (
+        os.environ.get("HIL_RESULTS_HOST_ID", "").strip() or socket.gethostname().split(".")[0]
+    )
+    key = os.environ.get("HIL_RESULTS_COPY_KEY", "").strip()
+    ssh = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10"] + (["-i", key] if key else [])
+    remote, _, path = dest.rpartition(":") if ":" in dest else ("", "", dest)
+    target = f"{path}/{host_id}"
+
+    def run(cmd, timeout):
+        try:
+            r = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+        except (OSError, subprocess.TimeoutExpired) as e:
+            return str(e)
+        return None if r.returncode == 0 else (r.stderr.strip() or f"exit {r.returncode}")[-300:]
+
+    mkdir = ssh + [remote, "mkdir", "-p", target] if remote else ["mkdir", "-p", target]
+    err = run(mkdir, 30)
+    if err:
+        return 0, f"mkdir {target}: {err}"
+    rsync = ["rsync", "-a", "--exclude=.shipped"]
+    if remote:
+        rsync += ["-e", " ".join(ssh)]
+    to = f"{remote}:{target}/" if remote else f"{target}/"
+    pending = sorted(
+        d
+        for d in RESULTS.iterdir()
+        if d.is_dir() and not d.is_symlink() and not (d / ".shipped").exists()
+    )
+    sent = 0
+    for d in pending[:SHIP_MAX]:
+        err = run(rsync + [str(d), to], 120)
+        if err:
+            return sent, f"{d.name}: {err}"
+        (d / ".shipped").touch()
+        sent += 1
+    runs = RESULTS / "runs.jsonl"
+    if runs.exists():
+        err = run(rsync + [str(runs), to], 60)
+    return sent, err
+
+
+def ship_and_log(only_if_pending=False):
+    """ship(), logged; never raises. only_if_pending: skip the ssh round trip when nothing is waiting."""
+    if not os.environ.get("HIL_RESULTS_COPY_TO", "").strip():
+        return
+    if only_if_pending and not any(
+        d.is_dir() and not d.is_symlink() and not (d / ".shipped").exists()
+        for d in RESULTS.iterdir()
+    ):
+        return
+    try:
+        sent, err = ship()
+    except Exception as e:  # noqa: BLE001 -- shipping is best effort
+        sent, err = 0, repr(e)
+    log(f"shipped {sent} run(s)" + (f"; not all: {err}" if err else ""))
 
 
 def idle_seconds():
@@ -147,6 +225,11 @@ def main(argv=None):
     )
     ap.add_argument("--force", action="store_true", help="skip the idle and cooldown checks")
     ap.add_argument("--dry-run", action="store_true", help="check whether it would run, then stop")
+    ap.add_argument(
+        "--ship-only",
+        action="store_true",
+        help="send unsent results ($HIL_RESULTS_COPY_TO), run nothing",
+    )
     a = ap.parse_args(argv)
 
     RESULTS.mkdir(parents=True, exist_ok=True)
@@ -156,16 +239,24 @@ def main(argv=None):
     except BlockingIOError:
         log("another run holds the lock: skip")
         return 0
+    if a.ship_only:
+        if not os.environ.get("HIL_RESULTS_COPY_TO", "").strip():
+            log("HIL_RESULTS_COPY_TO is not set: nothing to ship to")
+            return 2
+        ship_and_log()
+        return 0
 
     if not a.force:
         last = last_start()
         now = datetime.datetime.now(datetime.timezone.utc)
         if last and now - last < datetime.timedelta(hours=a.cooldown):
             log(f"last run started {last:%Y-%m-%d %H:%M}Z, under {a.cooldown:g} h ago: skip")
+            ship_and_log(only_if_pending=True)
             return 0
         idle = idle_seconds()
         if idle is None or idle < a.idle * 60:
             log(f"Mac in use (idle {idle or 0:.0f} s, need {a.idle:g} min): skip")
+            ship_and_log(only_if_pending=True)
             return 0
     if not a.port:
         log("no port: set HIL_PORT (install-agent.sh --port)")
@@ -212,6 +303,7 @@ def main(argv=None):
             f"--port={a.port}",
             f"--profile={summary['profile']}",
             f"--junitxml={out / 'junit.xml'}",
+            f"--observations={out / 'observations.json'}",
             "-p",
             "no:cacheprovider",
             "-ra",
@@ -242,6 +334,7 @@ def main(argv=None):
         if latest.is_symlink() or latest.exists():
             latest.unlink()
         latest.symlink_to(out.name)
+        ship_and_log()
 
 
 if __name__ == "__main__":

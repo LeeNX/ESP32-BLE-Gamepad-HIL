@@ -203,7 +203,18 @@ and the SInput lanes cover the SInput-only features. What's left:
   `desktop/unattended.py` + `unattended/install-agent.sh` ran under launchd
   on 2026-12-15 (29 passed, 20 skipped before the SDL fix; one Bluetooth
   prompt for Python), and with the screen locked (4 runs, 41 passed / 8
-  skipped each). Left: a macOS soak cycle and shipping the results off the Mac.
+  skipped each). Runs now record `observations.json` and ship to
+  `$HIL_RESULTS_COPY_TO` (`desktop/README.md` "What a run records"). Left: a
+  macOS soak cycle, and a report across hosts from the shipped results.
+- [ ] **Board stopped advertising while connected (library `ee5245f`,
+  2026-12-15).** The C3 (`HILmac c3`, `default`) stayed connected to the Mac
+  but no longer advertised, so every GATT test timed out ("no BLE advertisement
+  seen"), though they had passed an hour earlier. `STATS?`: `conn=1 links=3
+  disc=0x08` (supervision timeout) after 61 min up. A `REBOOT` brought
+  advertising back and GATT passed 10/10. Advertising seems not to restart after
+  a reconnect. The library was on `fix-sinput-security-request` (with
+  `b8111aa`, connection parameters after encryption). To do: reproduce (force
+  a supervision timeout), check on `master`, then report.
 - [ ] **NuS / OTA testing from the old `bluepad32-observer` branch.** The
   branch (gitea only, 7 commits, kept on purpose) predates the
   `firmware/observer` rewrite and has hardware-verified work that never landed:

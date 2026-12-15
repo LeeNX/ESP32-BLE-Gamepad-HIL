@@ -20,6 +20,11 @@ What a bump means:
 
 ### Added
 
+- **Desktop runs record what the host saw, and can ship it.** `observations.json` beside `junit.xml`: host facts
+  (OS, model, Bluetooth controller, library versions), the board's `CONFIG?`, what SDL / HID / GATT showed
+  (recorded before a skip), and every test's outcome (`--observations=` / `$HIL_OBSERVATIONS`). With
+  `$HIL_RESULTS_COPY_TO`, `unattended.py` sends each run to `<dest>/<host id>/` (rsync over ssh), catching up on runs
+  that couldn't go; `install-agent.sh --copy-to` puts the destination in the agent's plist, not the repo.
 - **Battery sweep, opt-in (`-D HIL_BATTERY_SWEEP_MS=<ms>`):** while connected, hil_runner steps the battery level
   100 → 0 → 100 by 10 every `<ms>`, so a desktop's battery indicator shows a live link. `BATTERY <n>` pauses it,
   `BATTERY SWEEP` resumes it, `BATTERY SWEEP?` replies `SWEEP <on> <ms>`. Off in rig and release builds.
