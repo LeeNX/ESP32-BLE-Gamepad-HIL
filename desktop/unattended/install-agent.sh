@@ -35,6 +35,8 @@ while (($#)); do
     *) echo "install-agent: unknown arg $1" >&2; exit 2 ;;
   esac
 done
+# Checked before the plist is rewritten: a bad value must not leave it half-written.
+[[ $every =~ ^[1-9][0-9]*$ ]] || { echo "install-agent: --every wants whole minutes, got '$every'" >&2; exit 2; }
 
 case $action in
   kick)

@@ -21,7 +21,7 @@ A run then:
     .venv/bin/python unattended.py --dry-run       # say what it would do, run nothing
 
 Exit 0 for a run whose tests passed and for a skip; 1 for failed tests; 2 for a run that couldn't start (no port,
-no board). Standard library only, plus what the suite itself needs.
+no board, no BLE link). Standard library only, plus what the suite itself needs.
 """
 
 import argparse
@@ -190,10 +190,14 @@ def main(argv=None):
             name, cfg = d.device_name(), d.config()
             summary.update(board=d.firmware_id(), name=name, profile=cfg.get("profile"))
             log(f"{name} ({cfg.get('profile')}) on {a.port}")
-            ensure_link(d, name, summary)
+            linked = ensure_link(d, name, summary)
             d.close()  # pytest opens the port itself
         except (SerialError, OSError) as e:
             summary["error"] = f"board: {e}"
+            log(summary["error"])
+            return 2
+        if not linked:  # the link tests would only skip, and a skip-only run would read as a pass
+            summary["error"] = f"no BLE link to {name!r} (blueutil, then pair-assist --auto)"
             log(summary["error"])
             return 2
         log(f"link: {summary['link']}")
