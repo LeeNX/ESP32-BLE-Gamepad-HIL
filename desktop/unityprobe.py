@@ -105,11 +105,18 @@ class Probe:
             return
         if not isinstance(ev, dict):
             return
+        name = None  # set for a well-formed hat line only
+        if ev.get("ev") == "value" and ev.get("kind") == "hat":
+            try:
+                (x, y), name = ev["value"], ev["name"]
+                hat = (_sign(x), _sign(y))
+            except (KeyError, TypeError, ValueError):
+                # Keep it visible (why_no_device, a failing assert's events) instead of killing this thread.
+                ev, name = {"ev": "malformed", "line": line.strip()}, None
         with self._cv:
             self.events.append(ev)
-            if ev.get("ev") == "value" and ev.get("kind") == "hat":
-                x, y = ev["value"]
-                self.hats[ev["name"]] = (_sign(x), _sign(y))
+            if ev.get("ev") == "value" and name is not None:
+                self.hats[name] = hat
             self._cv.notify_all()
 
     def _wait(self, pred, timeout):
@@ -156,6 +163,8 @@ class Probe:
             parts.append("Unity had: " + (", ".join(e.get("devices") or []) or "no devices"))
         for e in self.of("unsupported")[-1:]:
             parts.append("unsupported: " + ", ".join(e.get("devices") or []))
+        for e in self.of("malformed")[:3]:
+            parts.append("malformed probe line: " + e["line"][:120])
         if not self.of("start"):
             parts.append("no output at all")
         return "; ".join(parts) + f" (player log: {self.log})"
