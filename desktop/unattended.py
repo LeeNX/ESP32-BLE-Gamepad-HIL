@@ -41,6 +41,7 @@ import json
 import os
 import pathlib
 import re
+import shlex
 import shutil
 import socket
 import subprocess
@@ -75,7 +76,11 @@ def ship():
     ssh = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10"] + (["-i", key] if key else [])
     # launchd doesn't expand ~ in a plist's EnvironmentVariables: a local destination needs it done here.
     remote, _, path = dest.rpartition(":") if ":" in dest else ("", "", os.path.expanduser(dest))
+    if remote and path.startswith("~/"):
+        path = path[2:]  # ssh starts in the home dir; a quoted ~ wouldn't expand there
     target = f"{path}/{host_id}"
+    # The remote shell re-splits ssh's arguments and rsync's remote path (protocol 29, no --protect-args): quote them.
+    remote_target = shlex.quote(target)
 
     def run(cmd, timeout):
         try:
@@ -84,14 +89,14 @@ def ship():
             return str(e)
         return None if r.returncode == 0 else (r.stderr.strip() or f"exit {r.returncode}")[-300:]
 
-    mkdir = ssh + [remote, "mkdir", "-p", target] if remote else ["mkdir", "-p", target]
+    mkdir = ssh + [remote, "mkdir", "-p", remote_target] if remote else ["mkdir", "-p", target]
     err = run(mkdir, 30)
     if err:
         return 0, f"mkdir {target}: {err}"
     rsync = ["rsync", "-a", "--exclude=.shipped"]
     if remote:
-        rsync += ["-e", " ".join(ssh)]
-    to = f"{remote}:{target}/" if remote else f"{target}/"
+        rsync += ["-e", shlex.join(ssh)]
+    to = f"{remote}:{remote_target}/" if remote else f"{target}/"
     pending = sorted(
         d
         for d in RESULTS.iterdir()
