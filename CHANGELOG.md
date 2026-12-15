@@ -44,6 +44,8 @@ What a bump means:
 
 ### Fixed
 
+- **`builder/build.sh` on PlatformIO 6.2.1 (macOS):** the `-t idedata` pass ran after the build and emptied the build
+  directory, so `make_bundle.py` stopped with `missing build artifact: …/bootloader.bin`. idedata now runs first.
 - **The console check no longer resets the board.** `multislot.Console` (`flash.py --keep-running`, `slot.py`)
   cleared DTR and RTS on open; pyserial clears DTR first, and in between a DevKit's auto-reset circuit pulled EN
   low. esp32dev (CH340) and esp32s3 (CH343) rebooted at the start of every idle soak session, while `flash.py`
