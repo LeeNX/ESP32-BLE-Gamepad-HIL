@@ -115,6 +115,8 @@ class Probe:
         if ev.get("ev") == "value" and ev.get("kind") == "hat":
             try:
                 (x, y), name = ev["value"], ev["name"]
+                if not isinstance(name, str):
+                    raise TypeError("hat name is not a string")
                 hat = (_sign(x), _sign(y))
             except (KeyError, TypeError, ValueError):
                 # Keep it visible (why_no_device, a failing assert's events) instead of killing this thread.
