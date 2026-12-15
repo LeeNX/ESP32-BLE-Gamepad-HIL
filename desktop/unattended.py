@@ -28,6 +28,8 @@ never fails the run.
 
     .venv/bin/python unattended.py                 # what the agent runs
     .venv/bin/python unattended.py --force         # now: no idle or cooldown check (the lock still holds)
+    touch results/unattended/.force-<port name>    # the next start on that port runs as --force, once
+                                                   # (install-agent.sh --kick --now writes it)
     .venv/bin/python unattended.py --dry-run       # say what it would do, run nothing
     .venv/bin/python unattended.py --ship-only     # send what hasn't gone yet, run nothing
 
@@ -171,6 +173,11 @@ def idle_seconds():
     return int(m.group(1)) / 1e9 if m else None
 
 
+def force_marker(port):
+    """results/unattended/.force-<port's file name>: one start on that port runs as --force, then it's removed."""
+    return RESULTS / f".force-{pathlib.Path(port or '').name}"
+
+
 def last_start(port):
     """When the last run on `port` started (runs.jsonl), as a UTC datetime; None if none. Per port: with one agent
     per board, another board's run mustn't hold this one back."""
@@ -287,6 +294,13 @@ def main(argv=None):
         ship_and_log()
         return 0
 
+    marker = force_marker(a.port)
+    if (
+        marker.exists() and not a.dry_run
+    ):  # taken only with the lock, so a start that skips leaves it for the next
+        marker.unlink(missing_ok=True)
+        log("forced once (install-agent.sh --kick --now): no idle or cooldown check")
+        a.force = True
     if not a.force:
         last = last_start(a.port)
         now = datetime.datetime.now(datetime.timezone.utc)

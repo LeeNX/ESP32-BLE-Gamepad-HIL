@@ -5,6 +5,7 @@
 #                               [--unity-probe <UnityProbe.app>] [--markers "<pytest -m>"]
 #                               [--copy-to <host:dir>] [--copy-key <ssh key>] [--host-id <name>] [--board <id>]
 #   unattended/install-agent.sh --kick        # start a run now (unattended.py still checks idle / cooldown)
+#   unattended/install-agent.sh --kick --now  # start a run now, skipping the idle and cooldown checks once
 #   unattended/install-agent.sh --status      # launchctl's view, and the last run
 #   unattended/install-agent.sh --uninstall
 #
@@ -16,6 +17,8 @@
 # results off the Mac (unattended.py, "Shipping"). They're kept in the agent's plist only, never in the repo.
 # --board <id> gives a board its own agent (label and log suffixed with it), one per board and port; pass the same
 # --board to --kick / --status / --uninstall. The agents share unattended.py's lock, so runs never overlap.
+# --now leaves a one-shot marker for this agent's port that unattended.py consumes: the run happens even while the
+# Mac is in use. No focus is needed (the board's input goes to whatever app is in front, as during a locked run).
 set -euo pipefail
 
 DESKTOP=$(cd "$(dirname "$0")/.." && pwd)
@@ -24,7 +27,7 @@ LOGDIR="$HOME/Library/Logs/esp32-ble-gamepad-hil"
 DOMAIN="gui/$(id -u)"
 
 port=${HIL_PORT:-} every=15 idle=15 cooldown=4 unity=${HIL_UNITY_PROBE:-} markers="" action=install
-copy_to=${HIL_RESULTS_COPY_TO:-} copy_key=${HIL_RESULTS_COPY_KEY:-} host_id=${HIL_RESULTS_HOST_ID:-} board=""
+copy_to=${HIL_RESULTS_COPY_TO:-} copy_key=${HIL_RESULTS_COPY_KEY:-} host_id=${HIL_RESULTS_HOST_ID:-} board="" now=0
 while (($#)); do
   case $1 in
     --port) port=$2; shift 2 ;;
@@ -38,9 +41,10 @@ while (($#)); do
     --host-id) host_id=$2; shift 2 ;;
     --board) board=$2; shift 2 ;;
     --kick) action=kick; shift ;;
+    --now) now=1; shift ;;
     --status) action=status; shift ;;
     --uninstall) action=uninstall; shift ;;
-    -h | --help) sed -n '2,18p' "$0"; exit 0 ;;
+    -h | --help) sed -n '2,21p' "$0"; exit 0 ;;
     *) echo "install-agent: unknown arg $1" >&2; exit 2 ;;
   esac
 done
@@ -53,6 +57,12 @@ LOG="$LOGDIR/agent${board:+-$board}.log"
 
 case $action in
   kick)
+    if ((now)); then
+      agent_port=$(/usr/libexec/PlistBuddy -c "Print :EnvironmentVariables:HIL_PORT" "$PLIST" 2>/dev/null || true)
+      [[ -n $agent_port ]] || { echo "install-agent: no HIL_PORT in $PLIST (installed?)" >&2; exit 2; }
+      mkdir -p "$DESKTOP/results/unattended"
+      : >"$DESKTOP/results/unattended/.force-${agent_port##*/}"
+    fi
     launchctl kickstart "$DOMAIN/$LABEL"
     echo "install-agent: started $LABEL; log: $LOG"
     exit 0 ;;

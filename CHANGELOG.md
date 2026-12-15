@@ -20,6 +20,10 @@ What a bump means:
 
 ### Added
 
+- **Forget a board on the Mac from a script.** `pair-assist.py --forget` (`desktop/forget-device.swift`) presses
+  System Settings' Forget This Device for a board named `HIL…`, with the board banning the Mac meanwhile.
+  `--forget --auto` re-pairs with no clicks. `install-agent.sh --kick --now` starts an agent run that skips the idle
+  and cooldown checks once (a one-shot marker `unattended.py` consumes).
 - **Several boards on one desktop.** The HID and SDL fixtures pick the board by its advertised name, not VID/PID
   alone (falling back to the VID/PID only when one such device is there). `install-agent.sh --board <id>` installs
   one agent per board, and `unattended.py`'s cooldown is per port.
