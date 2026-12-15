@@ -1,0 +1,99 @@
+#!/usr/bin/env bash
+# Install, kick or remove the launchd agent that runs desktop/unattended.py on macOS.
+#
+#   unattended/install-agent.sh --port /dev/cu.usbmodem11101 [--every 15] [--idle 15] [--cooldown 4]
+#                               [--unity-probe <UnityProbe.app>] [--markers "<pytest -m>"]
+#   unattended/install-agent.sh --kick        # start a run now (unattended.py still checks idle / cooldown)
+#   unattended/install-agent.sh --status      # launchctl's view, and the last run
+#   unattended/install-agent.sh --uninstall
+#
+# A LaunchAgent (not a LaunchDaemon): it runs in your logged-in session, which Bluetooth HID and the privacy grants
+# need. It starts the venv Python directly, so grant Bluetooth, Input Monitoring and (for pair-assist --auto)
+# Accessibility to that Python, not to a shell -- see desktop/README.md "Unattended macOS runs".
+set -euo pipefail
+
+LABEL=local.esp32-ble-gamepad-hil.desktop
+PLIST="$HOME/Library/LaunchAgents/$LABEL.plist"
+DESKTOP=$(cd "$(dirname "$0")/.." && pwd)
+PY="$DESKTOP/.venv/bin/python"
+LOGDIR="$HOME/Library/Logs/esp32-ble-gamepad-hil"
+DOMAIN="gui/$(id -u)"
+
+port=${HIL_PORT:-} every=15 idle=15 cooldown=4 unity=${HIL_UNITY_PROBE:-} markers="" action=install
+while (($#)); do
+  case $1 in
+    --port) port=$2; shift 2 ;;
+    --every) every=$2; shift 2 ;;
+    --idle) idle=$2; shift 2 ;;
+    --cooldown) cooldown=$2; shift 2 ;;
+    --unity-probe) unity=$2; shift 2 ;;
+    --markers) markers=$2; shift 2 ;;
+    --kick) action=kick; shift ;;
+    --status) action=status; shift ;;
+    --uninstall) action=uninstall; shift ;;
+    -h | --help) sed -n '2,13p' "$0"; exit 0 ;;
+    *) echo "install-agent: unknown arg $1" >&2; exit 2 ;;
+  esac
+done
+
+case $action in
+  kick)
+    launchctl kickstart "$DOMAIN/$LABEL"
+    echo "install-agent: started $LABEL; log: $LOGDIR/agent.log"
+    exit 0 ;;
+  status)
+    launchctl print "$DOMAIN/$LABEL" 2>/dev/null | grep -E '^\s*(state|runs|last exit code|run interval) =' || echo "not loaded"
+    tail -n 1 "$DESKTOP/results/unattended/runs.jsonl" 2>/dev/null || echo "no runs yet"
+    exit 0 ;;
+  uninstall)
+    launchctl bootout "$DOMAIN/$LABEL" 2>/dev/null || true
+    rm -f "$PLIST"
+    echo "install-agent: removed $LABEL"
+    exit 0 ;;
+esac
+
+[[ $(uname -s) == Darwin ]] || { echo "install-agent: macOS only" >&2; exit 2; }
+[[ -x $PY ]] || { echo "install-agent: no $PY (make the desktop venv first)" >&2; exit 2; }
+[[ -n $port ]] || { echo "install-agent: --port (or HIL_PORT) is required" >&2; exit 2; }
+[[ -z $unity || -e $unity ]] || { echo "install-agent: no Unity probe at $unity" >&2; exit 2; }
+mkdir -p "$LOGDIR" "$(dirname "$PLIST")"
+
+xml() { sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g' <<<"$1"; }
+env_entry() { [[ -n $2 ]] && printf '    <key>%s</key><string>%s</string>\n' "$1" "$(xml "$2")"; return 0; }
+
+cat >"$PLIST" <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>$LABEL</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>$(xml "$PY")</string>
+    <string>$(xml "$DESKTOP/unattended.py")</string>
+  </array>
+  <key>WorkingDirectory</key><string>$(xml "$DESKTOP")</string>
+  <key>StartInterval</key><integer>$((every * 60))</integer>
+  <key>RunAtLoad</key><false/>
+  <key>ProcessType</key><string>Background</string>
+  <key>StandardOutPath</key><string>$(xml "$LOGDIR/agent.log")</string>
+  <key>StandardErrorPath</key><string>$(xml "$LOGDIR/agent.log")</string>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>PATH</key><string>/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
+$(env_entry HIL_PORT "$port")
+$(env_entry HIL_UNATTENDED_IDLE_MIN "$idle")
+$(env_entry HIL_UNATTENDED_COOLDOWN_H "$cooldown")
+$(env_entry HIL_UNITY_PROBE "$unity")
+$(env_entry HIL_UNATTENDED_MARKERS "$markers")
+  </dict>
+</dict>
+</plist>
+EOF
+plutil -lint "$PLIST" >/dev/null
+
+launchctl bootout "$DOMAIN/$LABEL" 2>/dev/null || true
+launchctl bootstrap "$DOMAIN" "$PLIST"
+echo "install-agent: loaded $LABEL: every $every min, runs after $idle min idle, at most every $cooldown h"
+echo "  port $port${unity:+, Unity probe $unity}${markers:+, -m \"$markers\"}"
+echo "  log $LOGDIR/agent.log; results $DESKTOP/results/unattended/"

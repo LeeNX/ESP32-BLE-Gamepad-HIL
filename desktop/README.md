@@ -302,10 +302,41 @@ Each is a one-time step on the Mac, by a person, unless marked otherwise:
 | **Bluetooth** for the Python that runs bleak | the prompt on first use, or Privacy & Security > Bluetooth | CoreBluetooth connects and GATT reads (`-m gatt`, the pairing trigger) |
 | **Input Monitoring** for that Python | Privacy & Security > Input Monitoring > + `desktop/.venv/bin/python3` | raw HID reports (`-m hid`) |
 | `brew install blueutil` | Homebrew | reconnect a paired board, power-cycle Bluetooth |
-| A launchd agent (LaunchAgent, not LaunchDaemon) to start runs | `~/Library/LaunchAgents/`, loaded in the user's session | a LaunchAgent runs in the logged-in session, so the grants above apply to it; ssh sessions don't get them |
+| A launchd agent (LaunchAgent, not LaunchDaemon) to start runs | `unattended/install-agent.sh` (below) | a LaunchAgent runs in the logged-in session, so the grants above apply to it; ssh sessions don't get them |
 | Only run when idle | `ioreg -c IOHIDSystem` `HIDIdleTime`, checked by the run itself | don't press buttons on someone's desktop |
 
 Grants are per program path: a new venv, or a different Python, needs them again.
+
+### Running it
+
+`unattended.py` is one run. The agent starts it every few minutes, and each start decides whether to run:
+
+- **Skip** if another run holds the lock, if the last run started less than `--cooldown` hours ago (default 4), or
+  if the keyboard, mouse or trackpad was used in the last `--idle` minutes (default 15, from `ioreg` `HIDIdleTime`).
+- **Run:** it holds the Mac awake (`caffeinate -i`) and turns Bluetooth on. Then it brings the board's link up:
+  `blueutil --connect` by name, or `pair-assist.py --auto` if the board has no bond. It then runs the suite with
+  `--no-flash` and the board's own profile, with a 30-minute limit.
+- **Results** go to `results/unattended/<UTC time>/`: `pytest.log`, `junit.xml` and `summary.json`.
+  `results/unattended/latest` points at the newest run, and `results/unattended/runs.jsonl` gets one line per run.
+
+```bash
+.venv/bin/python unattended.py --port=/dev/cu.usbmodem11101 --dry-run   # would it run now?
+.venv/bin/python unattended.py --port=/dev/cu.usbmodem11101 --force     # run now, ignoring idle and cooldown
+
+unattended/install-agent.sh --port /dev/cu.usbmodem11101                # load the agent: every 15 min, 15 min idle, 4 h apart
+unattended/install-agent.sh --port ... --unity-probe ~/UnityProbe.app   # with the -m unity lane
+unattended/install-agent.sh --kick                                      # start a run now (the checks still apply)
+unattended/install-agent.sh --status                                    # launchd's view and the last run
+unattended/install-agent.sh --uninstall
+```
+
+The agent is `~/Library/LaunchAgents/local.esp32-ble-gamepad-hil.desktop.plist`, and it logs to
+`~/Library/Logs/esp32-ble-gamepad-hil/agent.log`. It starts the venv Python directly, so macOS asks about, and
+records grants for, that Python rather than a shell. Settings in the plist become `HIL_PORT`, `HIL_UNITY_PROBE`,
+`HIL_UNATTENDED_IDLE_MIN`, `HIL_UNATTENDED_COOLDOWN_H` and `HIL_UNATTENDED_MARKERS`.
+
+First forced run from a terminal (2026-12-15, ESP32-C3 `default`): 29 passed and 20 skipped in 77 s. The skips were
+SDL (no joystick, above), Unity (no probe build yet) and Feature Report (`default` has none).
 
 ## Remote runs
 
