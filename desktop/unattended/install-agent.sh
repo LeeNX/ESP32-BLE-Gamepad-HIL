@@ -58,7 +58,10 @@ case $action in
     exit 0 ;;
   status)
     launchctl print "$DOMAIN/$LABEL" 2>/dev/null | grep -E '^\s*(state|runs|last exit code|run interval) =' || echo "not loaded"
-    tail -n 1 "$DESKTOP/results/unattended/runs.jsonl" 2>/dev/null || echo "no runs yet"
+    # runs.jsonl holds every board's runs: show this agent's port's last one.
+    agent_port=$(/usr/libexec/PlistBuddy -c "Print :EnvironmentVariables:HIL_PORT" "$PLIST" 2>/dev/null || true)
+    { [[ -n $agent_port ]] && grep -F "\"port\": \"$agent_port\"" "$DESKTOP/results/unattended/runs.jsonl" 2>/dev/null | tail -n 1; } ||
+      echo "no runs yet${agent_port:+ on $agent_port}"
     exit 0 ;;
   uninstall)
     launchctl bootout "$DOMAIN/$LABEL" 2>/dev/null || true

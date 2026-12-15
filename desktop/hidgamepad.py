@@ -31,6 +31,10 @@ def open_dut(hid, vid, pid, name):
         hid.enumerate(vid, pid)
     )
     mine = [e for e in pads if e.get("product_string") == name]
+    if len({e["path"] for e in mine}) > 1:
+        raise OSError(
+            f"more than one device named {name!r}: give each board its own name (NAME <text>)"
+        )
     paths = {e["path"] for e in pads}
     if not mine and len(paths) > 1:
         names = sorted({e.get("product_string") or "?" for e in pads})

@@ -45,8 +45,8 @@ def find(vid, pid, name=None, timeout=10.0):
     bond can take a moment to enumerate.
 
     Several bonded boards share the VID/PID: with `name` (the advertised name),
-    the joystick whose SDL name contains it wins. Without a name match it takes
-    the VID/PID match only if there's exactly one."""
+    only a joystick whose SDL name contains it counts -- never another board's.
+    Without a name, a VID/PID match counts only if it's the only one."""
     want_vid, want_pid = _guid_vid_pid(vid, pid)
     end = time.time() + timeout
     while time.time() < end:
@@ -57,15 +57,12 @@ def find(vid, pid, name=None, timeout=10.0):
             g = j.get_guid()
             if g[8:12] == want_vid and g[16:20] == want_pid:
                 matches.append(j)
-        named = [j for j in matches if name and name in j.get_name()]
-        if named:
-            return named[0]
-        if len(matches) == 1 and not name:
+        if name:
+            named = [j for j in matches if name in j.get_name()]
+            if named:
+                return named[0]
+        elif len(matches) == 1:
             return matches[0]
-        if len(matches) == 1 and time.time() + 1.0 >= end:
-            return matches[
-                0
-            ]  # one candidate, and its name never matched: a host that names it differently
         time.sleep(0.3)
     return None
 
