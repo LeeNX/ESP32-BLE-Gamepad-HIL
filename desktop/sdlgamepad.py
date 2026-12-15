@@ -11,11 +11,20 @@ no event queue needed.
 """
 
 import os
+import sys
 import time
 
 os.environ.setdefault("SDL_VIDEODRIVER", "dummy")
 # read state even though our process isn't foreground
 os.environ.setdefault("SDL_JOYSTICK_ALLOW_BACKGROUND_EVENTS", "1")
+if sys.platform == "darwin":
+    # macOS 27: GCController.supportsHIDDevice() says yes for a generic BLE HID
+    # gamepad, so SDL's IOKit driver steps aside for its GameController (MFi)
+    # driver -- but GameController never surfaces the device (GCController
+    # .controllers() stays empty), and SDL sees no joystick at all. Off, IOKit
+    # takes it. SDL 2.32 honours the hint, 2.28 doesn't (pygame-ce >= 2.5.8, not pygame's
+    # SDL 2.28). See docs/macos-sdl.md.
+    os.environ.setdefault("SDL_JOYSTICK_MFI", "0")
 
 import pygame  # noqa: E402  -- after the SDL_* env is set
 
@@ -32,7 +41,7 @@ def _guid_vid_pid(vid, pid):
 
 
 def find(vid, pid, timeout=10.0):
-    """The SDL Joystick for VID/PID (init()ed), or None. Retries -- a fresh
+    """The SDL Joystick for VID/PID (open), or None. Retries -- a fresh
     bond can take a moment to enumerate."""
     want_vid, want_pid = _guid_vid_pid(vid, pid)
     end = time.time() + timeout
@@ -42,7 +51,6 @@ def find(vid, pid, timeout=10.0):
             j = pygame.joystick.Joystick(i)
             g = j.get_guid()
             if g[8:12] == want_vid and g[16:20] == want_pid:
-                j.init()
                 return j
         time.sleep(0.3)
     return None
