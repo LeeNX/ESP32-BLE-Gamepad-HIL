@@ -60,9 +60,6 @@ def log(msg):
     print(f"{datetime.datetime.now().strftime('%Y-%m-%d %H:%M:%S')} unattended: {msg}", flush=True)
 
 
-SHIP_FAILS_IN_A_ROW = (
-    3  # failed run directories in a row before a ship attempt gives up (destination down)
-)
 SHIP_MAX = (
     50  # run directories per attempt: a long backlog drains over a few runs, not in one long copy
 )
@@ -111,18 +108,17 @@ def ship():
         for d in RESULTS.iterdir()
         if d.is_dir() and not d.is_symlink() and not (d / ".shipped").exists()
     )
-    sent, errors, in_a_row = 0, [], 0
+    sent, errors = 0, []
     for d in pending[:SHIP_MAX]:
         err = run(rsync + [str(d), to], 120)
         if err:
-            # Skip past a directory that won't copy, so it can't hold back the rest; three failures in a row
-            # look like the destination itself (down, unreachable): stop, and try again next time.
             errors.append(f"{d.name}: {err}")
-            in_a_row += 1
-            if in_a_row >= SHIP_FAILS_IN_A_ROW:
-                return sent, "; ".join(errors)
+            # The destination itself, or just this directory? Ask the destination again: if it's gone (down,
+            # unreachable), stop and try next time; if it answers, skip this directory so it can't hold back the rest.
+            gone = run(mkdir, 30)
+            if gone:
+                return sent, "; ".join(errors + [f"destination: {gone}"])
             continue
-        in_a_row = 0
         (d / ".shipped").touch()
         sent += 1
     if runs_pending():
