@@ -193,12 +193,13 @@ and the SInput lanes cover the SInput-only features. What's left:
   `desktop/` (including `-m unity`) by itself while idle: a LaunchAgent,
   `caffeinate`, blueutil reconnects, results saved for the rig. First
   pairing is the one human step: bleak's connect raises macOS's
-  "Connection Request" dialog, and the plan is to press Connect through
-  the Accessibility API, for our board names only. Findings and the host
-  checklist: `desktop/README.md` "Unattended macOS runs". Left: the
-  Accessibility clicker, reconnect checks (board reboot, slot switch,
-  Bluetooth power cycle), the idle-gated LaunchAgent, and a locked-screen
-  run.
+  "Connection Request" dialog, and an AppleScript presses Connect
+  through the Accessibility API, for our board names only (worked
+  2026-12-15; reconnects after reboot, slot switch and Bluetooth off/on
+  needed nothing). Findings and the host checklist: `desktop/README.md`
+  "Unattended macOS runs". Left: the clicker into `pair-assist.py`, why
+  SDL 2.28 lists no joystick on macOS 27, the idle-gated LaunchAgent, and
+  a locked-screen run.
 - [ ] **NuS / OTA testing from the old `bluepad32-observer` branch.** The
   branch (gitea only, 7 commits, kept on purpose) predates the
   `firmware/observer` rewrite and has hardware-verified work that never landed:
