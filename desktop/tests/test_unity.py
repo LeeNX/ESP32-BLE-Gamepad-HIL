@@ -88,8 +88,16 @@ def test_unity_hat_count(hatcfg, unitydev):
 
 def test_unity_hats_own_bits(hatcfg, unitydev):
     """No two hat controls read the same state bits: the Windows mirroring of hat onto hatN."""
-    offs = [h["byte"] * 8 + h["bit"] for h in unitydev["hats"]]
-    assert len(set(offs)) == len(offs), f"hats share state bits: {offs}"
+    ranges = {
+        h["name"]: range(h["byte"] * 8 + h["bit"], h["byte"] * 8 + h["bit"] + h["bits"])
+        for h in unitydev["hats"]
+    }
+    shared = sorted(
+        (a, b) for a in ranges for b in ranges if a < b and set(ranges[a]) & set(ranges[b])
+    )
+    assert not shared, (
+        f"hats share state bits: {shared} ({ {n: (r.start, r.stop) for n, r in ranges.items()} })"
+    )
 
 
 def test_unity_each_hat_moves_alone(hatcfg, dut, unitypad):

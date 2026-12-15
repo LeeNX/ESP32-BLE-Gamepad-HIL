@@ -120,15 +120,14 @@ class Probe:
     def device(self, timeout=None):
         """The first "device" line; None once the player gave up (nomatch), quit or died first."""
 
-        def got():
+        def got():  # the first "device", "nomatch" or "end" line: each ends the wait
             for e in self.events:
-                if e.get("ev") == "device":
+                if e.get("ev") in ("device", "nomatch", "end"):
                     return e
-                if e.get("ev") in ("nomatch", "end"):
-                    return {}
             return None
 
-        return self._wait(got, self.wait + 15 if timeout is None else timeout) or None
+        e = self._wait(got, self.wait + 15 if timeout is None else timeout)
+        return e if e and e.get("ev") == "device" else None
 
     def start(self):
         s = self.of("start")
