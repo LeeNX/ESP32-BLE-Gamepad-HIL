@@ -213,8 +213,18 @@ and the SInput lanes cover the SInput-only features. What's left:
   disc=0x08` (supervision timeout) after 61 min up. A `REBOOT` brought
   advertising back and GATT passed 10/10. Advertising seems not to restart after
   a reconnect. The library was on `fix-sinput-security-request` (with
-  `b8111aa`, connection parameters after encryption). To do: reproduce (force
-  a supervision timeout), check on `master`, then report.
+  `b8111aa`, connection parameters after encryption). It happened again the
+  same day (`STATS?`: `conn=1 links=13 disc=0x13` after 2.9 h up): the link
+  had come back after `pair-assist.py --reconnect`, run for the other board,
+  power-cycled the Mac's Bluetooth. A forced run then failed the same 6 GATT
+  tests; `REBOOT` again brought advertising back (GATT 10/10). A power-cycle
+  alone doesn't reproduce it, though: straight after that reboot, 9 cycles
+  (`blueutil --power 0; sleep 2; blueutil --power 1`, wait for `CONN?`, then
+  bleak `find_device_by_name`) each reconnected in about 1 s and still
+  advertised (`links` 2 to 10, `disc=0x13`). Both stalls came after an hour or
+  more up, so time up (or something else that happened in it) seems to matter.
+  To do: repeat those cycles after a few hours up, check on `master`, then
+  report.
 - [ ] **NuS / OTA testing from the old `bluepad32-observer` branch.** The
   branch (gitea only, 7 commits, kept on purpose) predates the
   `firmware/observer` rewrite and has hardware-verified work that never landed:
