@@ -82,7 +82,7 @@ def test_unity_device(unitypad, unitydev):
     """Unity builds a device for the DUT and logs no exception doing it."""
     assert unitydev, f"Unity made no device for the DUT: {unitypad.why_no_device()}"
     exc = unitypad.exceptions()
-    assert not exc, "Unity logged: " + "; ".join(e["msg"].splitlines()[0] for e in exc[:3])
+    assert not exc, "Unity logged: " + "; ".join(unityprobe.first_line(e) for e in exc[:3])
 
 
 def test_unity_hat_count(hatcfg, unitydev):

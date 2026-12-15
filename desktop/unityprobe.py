@@ -42,6 +42,12 @@ def executable(player):
     return p
 
 
+def first_line(e, key="msg"):
+    """The first line of a probe event's text field; "" when it's missing, empty or not a string."""
+    v = e.get(key)
+    return v.splitlines()[0] if isinstance(v, str) and v.strip() else ""
+
+
 def _sign(v):
     return (v > 0.5) - (v < -0.5)
 
@@ -158,7 +164,7 @@ class Probe:
         if self.proc.poll() is not None and not self.of("end"):
             parts.append(f"the player died (exit {self.proc.returncode}, no end line)")
         for e in self.exceptions()[:3]:
-            parts.append("exception: " + e["msg"].splitlines()[0])
+            parts.append("exception: " + first_line(e))
         for e in self.of("nomatch"):
             parts.append("Unity had: " + (", ".join(e.get("devices") or []) or "no devices"))
         for e in self.of("unsupported")[-1:]:
