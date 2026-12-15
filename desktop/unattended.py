@@ -75,8 +75,14 @@ def ship():
     )
     key = os.environ.get("HIL_RESULTS_COPY_KEY", "").strip()
     ssh = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10"] + (["-i", key] if key else [])
-    # launchd doesn't expand ~ in a plist's EnvironmentVariables: a local destination needs it done here.
-    remote, _, path = dest.rpartition(":") if ":" in dest else ("", "", os.path.expanduser(dest))
+    # As rsync reads it: remote only when the first colon comes before any "/" (host:dir, user@host:dir), so a local
+    # path with a colon in it (/Volumes/HIL:results) stays local. launchd doesn't expand ~ in a plist's
+    # EnvironmentVariables: a local destination needs it done here.
+    host, colon, rest = dest.partition(":")
+    if colon and host and "/" not in host:
+        remote, path = host, rest
+    else:
+        remote, path = "", os.path.expanduser(dest)
     path = path.rstrip("/") or (
         "/" if path.startswith("/") else ""
     )  # a trailing / goes, a root / stays
