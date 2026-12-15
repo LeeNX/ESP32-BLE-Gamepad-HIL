@@ -189,6 +189,16 @@ and the SInput lanes cover the SInput-only features. What's left:
   Left: a Unity licence for the container builds, a first run on the C3,
   then a flag-off / flag-on pair of firmware images in two OTA slots once
   the library has the gate, and release builds of the probe in CI.
+- [~] **Unattended macOS runs of the desktop suite.** The Mac runs
+  `desktop/` (including `-m unity`) by itself while idle: a LaunchAgent,
+  `caffeinate`, blueutil reconnects, results saved for the rig. First
+  pairing is the one human step: bleak's connect raises macOS's
+  "Connection Request" dialog, and the plan is to press Connect through
+  the Accessibility API, for our board names only. Findings and the host
+  checklist: `desktop/README.md` "Unattended macOS runs". Left: the
+  Accessibility clicker, reconnect checks (board reboot, slot switch,
+  Bluetooth power cycle), the idle-gated LaunchAgent, and a locked-screen
+  run.
 - [ ] **NuS / OTA testing from the old `bluepad32-observer` branch.** The
   branch (gitea only, 7 commits, kept on purpose) predates the
   `firmware/observer` rewrite and has hardware-verified work that never landed:

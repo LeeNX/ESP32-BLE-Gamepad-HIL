@@ -258,6 +258,40 @@ waits for the firmware to see the link (`CONN?` — no host BLE API):
 
 `test_peer_info_when_connected` skips when the board isn't bonded.
 
+## Unattended macOS runs (in progress)
+
+The goal is for the Mac to run the desktop suite by itself while no one is using it. What we know so far (macOS
+27.2.1, ESP32-C3 named `HILmac c3`, 2026-12-15):
+
+- **First pairing needs a click.** `blueutil --pair` can't pair a BLE gamepad: it pages over classic Bluetooth and
+  gets "Page Timeout". A CoreBluetooth connect (bleak) brings up macOS's "Connection Request from: <name>" dialog,
+  and pressing **Connect** there makes the pairing. The plan is to press it through the Accessibility API (below).
+- **Keep the pairing on both sides.** If the board loses its bond (`CLEARBONDS`, `WIPE`, `FACTORYRESET`), the Mac
+  keeps its keys and every connect fails with "Peer removed pairing information" (CBError 14). Turning Bluetooth
+  off and on doesn't clear it. Only **Forget This Device** in System Settings does, done while the board is
+  disconnected. A Forget done while connected doesn't stick. `blueutil --unpair` returns 0 but does nothing.
+- **The C3 needs a USB-console build.** The rig's C3 bundles put hil_runner's console on UART0 (GPIO21/20). For a
+  C3 on USB-C only, build with
+  `PLATFORMIO_BUILD_FLAGS="-DARDUINO_USB_MODE=1 -DARDUINO_USB_CDC_ON_BOOT=1" builder/build.sh --boards esp32c3 --name "HILmac c3"`.
+
+### Host setup checklist
+
+Each is a one-time step on the Mac, by a person, unless marked otherwise:
+
+| What | Where | Why |
+|---|---|---|
+| A user logged in, and able to log in again after a reboot | FileVault is on, so a reboot waits at the login window for a person | Bluetooth HID, TCC grants and dialogs all live in a logged-in session |
+| System sleep off | `pmset -g` shows `sleep 0` (already so on this Mac) | a sleeping Mac drops the link; a run also holds `caffeinate -i` |
+| Board paired once | the "Connection Request" dialog: Connect (or the Accessibility clicker) | blueutil can't make a first BLE pairing |
+| **Accessibility** for the process that presses Connect | System Settings > Privacy & Security > Accessibility: add VS Code / Terminal for hand runs, and the launchd agent's program (e.g. `/usr/bin/osascript` or the venv Python) for unattended runs | UI scripting (System Events) can't press another app's buttons without it |
+| **Bluetooth** for the Python that runs bleak | the prompt on first use, or Privacy & Security > Bluetooth | CoreBluetooth connects and GATT reads (`-m gatt`, the pairing trigger) |
+| **Input Monitoring** for that Python | Privacy & Security > Input Monitoring > + `desktop/.venv/bin/python3` | raw HID reports (`-m hid`) |
+| `brew install blueutil` | Homebrew | reconnect a paired board, power-cycle Bluetooth |
+| A launchd agent (LaunchAgent, not LaunchDaemon) to start runs | `~/Library/LaunchAgents/`, loaded in the user's session | a LaunchAgent runs in the logged-in session, so the grants above apply to it; ssh sessions don't get them |
+| Only run when idle | `ioreg -c IOHIDSystem` `HIDIdleTime`, checked by the run itself | don't press buttons on someone's desktop |
+
+Grants are per program path: a new venv, or a different Python, needs them again.
+
 ## Remote runs
 
 Deferred. For now a desktop tester is driven **by hand** on the box itself (or
