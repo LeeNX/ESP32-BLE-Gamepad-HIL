@@ -19,7 +19,8 @@ A run then:
 
 Shipping. Every run directory not yet sent goes to $HIL_RESULTS_COPY_TO/<host id>/ with rsync over ssh, then
 runs.jsonl; a sent directory gets a .shipped marker, so one that couldn't go (host down, no network) goes with the
-next run. Best effort: a failed copy never fails the run.
+next run, or at the next agent check (runs.jsonl too: .runs.shipped marks the last copy). Best effort: a failed copy
+never fails the run.
 
     HIL_RESULTS_COPY_TO   where to: user@host:dir or host:dir (an ssh alias), or a local dir. Unset: keep it here
     HIL_RESULTS_COPY_KEY  ssh key for that copy (default: ssh's own config)
@@ -109,19 +110,30 @@ def ship():
             return sent, f"{d.name}: {err}"
         (d / ".shipped").touch()
         sent += 1
-    runs = RESULTS / "runs.jsonl"
-    if runs.exists():
-        err = run(rsync + [str(runs), to], 60)
+    if runs_pending():
+        err = run(rsync + [str(RESULTS / "runs.jsonl"), to], 60)
+        if not err:
+            (RESULTS / ".runs.shipped").touch()
     return sent, err
+
+
+def runs_pending():
+    """runs.jsonl changed since it was last sent (marker: .runs.shipped), so a failed copy of it is retried too."""
+    runs, mark = RESULTS / "runs.jsonl", RESULTS / ".runs.shipped"
+    return runs.exists() and (not mark.exists() or runs.stat().st_mtime > mark.stat().st_mtime)
 
 
 def ship_and_log(only_if_pending=False):
     """ship(), logged; never raises. only_if_pending: skip the ssh round trip when nothing is waiting."""
     if not os.environ.get("HIL_RESULTS_COPY_TO", "").strip():
         return
-    if only_if_pending and not any(
-        d.is_dir() and not d.is_symlink() and not (d / ".shipped").exists()
-        for d in RESULTS.iterdir()
+    if (
+        only_if_pending
+        and not runs_pending()
+        and not any(
+            d.is_dir() and not d.is_symlink() and not (d / ".shipped").exists()
+            for d in RESULTS.iterdir()
+        )
     ):
         return
     try:
