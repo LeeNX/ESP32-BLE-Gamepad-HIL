@@ -176,15 +176,29 @@ def dut(port, profile, flashed):
         d.set_allow([])
     yield d
     # The GATT tests' BATTERY <n> pauses a -D HIL_BATTERY_SWEEP_MS build's sweep: resume it, so the host's battery
-    # indicator moves again between runs. A build without the flag says ERR disabled; firmware older than the sweep
-    # reads it as BATTERY 0.
+    # indicator moves again between runs. Only on firmware whose HELP lists SWEEP: older firmware would read
+    # "BATTERY SWEEP" (and "BATTERY SWEEP?") as BATTERY 0. A build without the flag replies ERR disabled.
     try:
-        OBS.add(
-            "battery.sweep", d.command("BATTERY SWEEP", prefixes=("SWEEP", "ERR", "OK"), retries=0)
-        )
+        if _has_sweep(d):
+            OBS.add(
+                "battery.sweep", d.command("BATTERY SWEEP", prefixes=("SWEEP", "ERR"), retries=0)
+            )
     except SerialError:
         pass
     d.close()
+
+
+def _has_sweep(d):
+    """True if the firmware's HELP lists BATTERY SWEEP. HELP only prints, so asking changes nothing."""
+    d.drain()
+    d.send("HELP")
+    found = False
+    while True:
+        try:
+            line = d._readline(0.5)  # HELP is a burst of "# ..." lines, then silence
+        except SerialError:
+            return found
+        found = found or ("BATTERY" in line and "SWEEP" in line)
 
 
 @pytest.fixture(scope="session")

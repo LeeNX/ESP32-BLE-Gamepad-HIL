@@ -73,7 +73,8 @@ def ship():
     )
     key = os.environ.get("HIL_RESULTS_COPY_KEY", "").strip()
     ssh = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10"] + (["-i", key] if key else [])
-    remote, _, path = dest.rpartition(":") if ":" in dest else ("", "", dest)
+    # launchd doesn't expand ~ in a plist's EnvironmentVariables: a local destination needs it done here.
+    remote, _, path = dest.rpartition(":") if ":" in dest else ("", "", os.path.expanduser(dest))
     target = f"{path}/{host_id}"
 
     def run(cmd, timeout):
