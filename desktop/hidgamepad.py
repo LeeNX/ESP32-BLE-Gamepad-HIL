@@ -18,7 +18,32 @@ land.
 
 import time
 
-BUTTON_BYTE = 1  # first byte after the report ID
+BUTTON_BYTE = 1
+
+
+def open_dut(hid, vid, pid, name):
+    """Open the DUT's gamepad interface (usage page 1, usage 5) by its product string, which is the advertised name.
+
+    Several bonded boards share the VID/PID, so the name picks ours. With no name match it falls back to the VID/PID
+    only when exactly one such device is there (a host whose HID stack reports another product string). Raises
+    OSError when it can't tell or can't open it."""
+    pads = [e for e in hid.enumerate(vid, pid) if (e["usage_page"], e["usage"]) == (1, 5)] or list(
+        hid.enumerate(vid, pid)
+    )
+    mine = [e for e in pads if e.get("product_string") == name]
+    if len({e["path"] for e in mine}) > 1:
+        raise OSError(
+            f"more than one device named {name!r}: give each board its own name (NAME <text>)"
+        )
+    paths = {e["path"] for e in pads}
+    if not mine and len(paths) > 1:
+        names = sorted({e.get("product_string") or "?" for e in pads})
+        raise OSError(
+            f"{len(paths)} devices with this VID/PID ({', '.join(names)}), none named {name!r}"
+        )
+    h = hid.device()
+    h.open_path((mine or pads)[0]["path"]) if pads else h.open(vid, pid)
+    return h  # first byte after the report ID
 
 
 def button_bytes(n_buttons):

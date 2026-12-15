@@ -3,9 +3,9 @@
 
 Each start decides whether to run, and exits quietly if not:
 
-  - another run holds the lock                      -> skip
-  - the last run started less than --cooldown ago   -> skip
-  - someone used the keyboard/mouse in --idle       -> skip (ioreg HIDIdleTime)
+  - another run holds the lock                                -> skip
+  - the last run on this port started under --cooldown ago   -> skip
+  - someone used the keyboard/mouse in --idle                 -> skip (ioreg HIDIdleTime)
 
 A run then:
   1. holds the Mac awake (`caffeinate -i` for this process's life) and turns Bluetooth on (blueutil);
@@ -171,16 +171,20 @@ def idle_seconds():
     return int(m.group(1)) / 1e9 if m else None
 
 
-def last_start():
-    """When the last run started (runs.jsonl's last line), as a UTC datetime; None if none."""
+def last_start(port):
+    """When the last run on `port` started (runs.jsonl), as a UTC datetime; None if none. Per port: with one agent
+    per board, another board's run mustn't hold this one back."""
     f = RESULTS / "runs.jsonl"
     if not f.exists():
         return None
-    lines = [ln for ln in f.read_text().splitlines() if ln.strip()]
-    try:
-        return datetime.datetime.fromisoformat(json.loads(lines[-1])["started"]) if lines else None
-    except (ValueError, KeyError):
-        return None
+    for ln in reversed(f.read_text().splitlines()):
+        try:
+            r = json.loads(ln)
+            if r.get("port") == port:
+                return datetime.datetime.fromisoformat(r["started"])
+        except (ValueError, KeyError, AttributeError):
+            continue
+    return None
 
 
 def blueutil(*args):
@@ -284,7 +288,7 @@ def main(argv=None):
         return 0
 
     if not a.force:
-        last = last_start()
+        last = last_start(a.port)
         now = datetime.datetime.now(datetime.timezone.utc)
         if last and now - last < datetime.timedelta(hours=a.cooldown):
             log(f"last run started {last:%Y-%m-%d %H:%M}Z, under {a.cooldown:g} h ago: skip")

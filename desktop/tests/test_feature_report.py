@@ -11,6 +11,7 @@ already a dependency for -m hid -- standing in for the rig's Linux-only
 """
 
 import pytest
+from hidgamepad import open_dut
 
 from hil.hidraw import HIL_PID, HIL_VID
 from hil.serialdev import ConnectionTimeoutError
@@ -28,7 +29,7 @@ def _get_feature(h, rid, length):
 
 
 @pytest.fixture(scope="module")
-def feat(dut):
+def feat(dut, device_name):
     cfg = dut.config()
     if not cfg.get("feat"):
         pytest.skip("profile has no Feature Report (use --profile specials)")
@@ -41,9 +42,8 @@ def feat(dut):
     rid = int(cfg["_raw"].split("reportId=")[1].split(" ")[0])
 
     hid = pytest.importorskip("hid", reason="pip install hidapi")
-    h = hid.device()
     try:
-        h.open(HIL_VID, HIL_PID)
+        h = open_dut(hid, HIL_VID, HIL_PID, device_name)
     except OSError as e:
         pytest.skip(f"can't open the DUT HID device ({e}) -- bonded?")
     yield h, cfg["feat"], rid
