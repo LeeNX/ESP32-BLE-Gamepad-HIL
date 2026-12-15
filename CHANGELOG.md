@@ -52,6 +52,10 @@ What a bump means:
 
 ### Fixed
 
+- **`-m sdl` on macOS 27 found no joystick:** macOS's GameController framework claims a generic BLE HID gamepad
+  (`supportsHIDDevice` is true) but never surfaces it, and SDL's IOKit driver steps aside for it. `sdlgamepad.py`
+  now sets `SDL_JOYSTICK_MFI=0` on macOS, and the desktop tester uses pygame-ce (SDL 2.32), since pygame's SDL 2.28
+  ignores that hint. In an existing venv, `pip uninstall pygame` before reinstalling the requirements.
 - **`builder/build.sh` on PlatformIO 6.2.1 (macOS):** the `-t idedata` pass ran after the build and emptied the build
   directory, so `make_bundle.py` stopped with `missing build artifact: …/bootloader.bin`. idedata now runs first.
 - **The console check no longer resets the board.** `multislot.Console` (`flash.py --keep-running`, `slot.py`)

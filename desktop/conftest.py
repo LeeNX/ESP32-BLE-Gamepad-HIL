@@ -229,7 +229,7 @@ def sdlpad(dut):
     enumerates it. Headless (SDL_VIDEODRIVER=dummy); a game controller needs no
     macOS TCC grant.
     """
-    pytest.importorskip("pygame", reason="pip install pygame")
+    pytest.importorskip("pygame", reason="pip install pygame-ce")
     import sdlgamepad
 
     if not dut.connected():

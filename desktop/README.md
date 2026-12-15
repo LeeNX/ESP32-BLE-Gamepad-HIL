@@ -30,7 +30,7 @@ directly. One repo, one source of truth for the protocol and the goldens.
   in HID **descriptor generation** (`RMAP?` vs the golden), **report sizing**,
   **DIS / PnP**, the **advertised BLE name** (`NAME?`), protocol round-trips. No
   BLE bond — a laptop smoke test.
-- **`-m sdl`** — the DUT as an **SDL joystick** (pygame). SDL's per-OS driver
+- **`-m sdl`** — the DUT as an **SDL joystick** (pygame-ce). SDL's per-OS driver
   (IOKit / RawInput / evdev) does the HID parsing and control numbering, so this
   is **"what a game sees"** — the behavioural layer: buttons one-to-one, axes
   monotonic with correct −1/0/+1 endpoints, all 8 hat directions. Headless, no
@@ -102,7 +102,7 @@ the userspace hidapi read adds its own jitter. 0 dropped over 100 presses.
 
 ## Setup
 
-**Python 3.10–3.13** (pygame has no 3.14 wheel yet) and a USB-serial driver for
+**Python 3.10–3.13** (tested on 3.13) and a USB-serial driver for
 your board's bridge (CP210x / CH34x — usually built into macOS; vendor VCP on
 Windows).
 
@@ -271,9 +271,13 @@ The goal is for the Mac to run the desktop suite by itself while no one is using
   at the Mac.
 - **Reconnects need nothing.** Once paired, macOS reconnected by itself, with no dialog and no blueutil, after a board
   `REBOOT`, an OTA slot switch (`BOOT 0`, bond kept) and a Bluetooth off/on on the Mac.
-- **SDL sees no joystick (open).** pygame's SDL 2.28.4 lists no joysticks on macOS 27, from VS Code or Terminal,
-  with or without `SDL_JOYSTICK_MFI=0` / `SDL_JOYSTICK_HIDAPI=0`. The HID registry and hidapi do see the board as a
-  gamepad (usage page 1, usage 5) and Input Monitoring is granted, so `-m sdl` skips for now.
+- **SDL on macOS 27: GameController claims the board, then shows nothing.** `GCController.supportsHIDDevice()`
+  returns true for the board (BLE, usage page 1 / usage 5), so SDL's IOKit driver steps aside for its GameController
+  (MFi) driver. But `GCController.controllers()` stays empty, so SDL (2.28, 2.32 and 3.4.22 alike) lists no joystick.
+  With `SDL_JOYSTICK_MFI=0`, IOKit takes it: SDL 2.32 sees 64 buttons, 8 axes, 4 hats on `default` and `-m sdl`
+  passes (12/12, 2026-12-15). `sdlgamepad.py` sets the hint on macOS. pygame's own SDL 2.28 ignores it, hence
+  pygame-ce (SDL 2.32) in `requirements.txt`. A game built on SDL with default hints sees nothing of this gamepad on
+  macOS 27.
 - **Keep the pairing on both sides.** If the board loses its bond (`CLEARBONDS`, `WIPE`, `FACTORYRESET`), the Mac
   keeps its keys and every connect fails with "Peer removed pairing information" (CBError 14). Turning Bluetooth
   off and on doesn't clear it. Only **Forget This Device** in System Settings does, done while the board is
