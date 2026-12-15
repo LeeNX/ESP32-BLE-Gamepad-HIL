@@ -62,6 +62,11 @@ def pytest_addoption(parser):
         help="press/release transitions to time (-m latency; default 100)",
     )
     parser.addoption(
+        "--unity-probe",
+        default=os.environ.get("HIL_UNITY_PROBE"),
+        help="-m unity: the Unity Input System probe player (UnityProbe.app / .exe), from leenx-foss/unity-inputsystem-probe",
+    )
+    parser.addoption(
         "--latency-json",
         action="store_true",
         help="-m latency: also write the record to desktop/results/latency-*.json",
