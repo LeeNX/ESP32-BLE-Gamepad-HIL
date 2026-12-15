@@ -28,7 +28,7 @@ from hidgamepad import drain, read_after  # noqa: E402  -- desktop/, on pythonpa
 from observe import OBS  # noqa: E402  -- desktop/, on pythonpath
 
 from hil.hidraw import HIL_PID, HIL_VID  # noqa: E402
-from hil.serialdev import ConnectionTimeoutError, SerialDev  # noqa: E402
+from hil.serialdev import ConnectionTimeoutError, SerialDev, SerialError  # noqa: E402
 
 GOLDEN_DIR = REPO / "firmware" / "golden"
 FLASH_PY = REPO / "tester" / "flash.py"
@@ -175,6 +175,15 @@ def dut(port, profile, flashed):
         print(f"[dut] accepted hosts were {', '.join(ident['allow'])}: now any host")
         d.set_allow([])
     yield d
+    # The GATT tests' BATTERY <n> pauses a -D HIL_BATTERY_SWEEP_MS build's sweep: resume it, so the host's battery
+    # indicator moves again between runs. A build without the flag says ERR disabled; firmware older than the sweep
+    # reads it as BATTERY 0.
+    try:
+        OBS.add(
+            "battery.sweep", d.command("BATTERY SWEEP", prefixes=("SWEEP", "ERR", "OK"), retries=0)
+        )
+    except SerialError:
+        pass
     d.close()
 
 
