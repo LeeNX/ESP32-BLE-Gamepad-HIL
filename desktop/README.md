@@ -179,6 +179,28 @@ bare path arg pointing outside `desktop/` makes pytest walk up loading
 it with env vars: `HIL_PORT` / `HIL_PROFILE` / `HIL_BUNDLE` / `HIL_FLASH_PORT`
 (all four options fall back to these).
 
+### `-m unity`: what a Unity game sees
+
+`tests/test_unity.py` reads the board through the
+[Unity Input System probe](https://gitea.h.leenx.nz/leenx-foss/unity-inputsystem-probe), a small Unity player that
+writes what Unity makes of the gamepad as JSON lines. It runs the checks from
+[ESP32-BLE-Gamepad#364](https://github.com/lemmingDev/ESP32-BLE-Gamepad/pull/364) (hat switches):
+
+- Unity makes a device at all, with no exception logged. Input System below 1.20 crashes on 8-bit hats.
+- There is one Unity hat per firmware hat, and each reads its own bits. On Windows, hats in one HID collection mirror
+  each other.
+- Each firmware hat moves exactly one Unity hat, to the right direction.
+
+```bash
+.venv/bin/pytest -m unity --no-flash --port=/dev/cu.usbmodem-1101 \
+    --unity-probe=../../unity-inputsystem-probe/dist/unityprobe-6000.0.87f1-is1.19.0-osx/UnityProbe.app
+```
+
+The tests skip without a probe build (`--unity-probe=` or `$HIL_UNITY_PROBE`). The probe opens a small window and
+keeps reading while it's in the background. Its Input System version is in the build name; run one below 1.20 and
+one at 1.20+ to see both sides of the crash. The lane runs on macOS and Windows only: Unity's Linux player reads
+gamepads through SDL, not the HID descriptor.
+
 ### One-time BLE pairing (only for the `PEERINFO?` check, and later steps)
 
 macOS and Windows hand a bonded BLE-HID device to the OS HID stack — an app

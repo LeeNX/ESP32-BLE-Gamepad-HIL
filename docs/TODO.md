@@ -179,6 +179,16 @@ and the SInput lanes cover the SInput-only features. What's left:
   moving a desktop test into `host/tests/` behind a transport fixture over
   keeping a parallel copy, and fold the desktop-only `local` profile into a
   shared one if its only reason to exist is history.
+- [~] **Unity lane on the desktop tester (`-m unity`).** What a Unity game
+  makes of the descriptor, for
+  [ESP32-BLE-Gamepad#364](https://github.com/lemmingDev/ESP32-BLE-Gamepad/pull/364)
+  (8-bit hats crash Input System < 1.20; hats in one collection mirror on
+  Windows). The probe is its own repo, `leenx-foss/unity-inputsystem-probe`
+  (a Unity player writing JSON lines, built in GameCI containers on cylon);
+  `desktop/tests/test_unity.py` drives each hat and checks Unity's view.
+  Left: a Unity licence for the container builds, a first run on the C3,
+  then a flag-off / flag-on pair of firmware images in two OTA slots once
+  the library has the gate, and release builds of the probe in CI.
 - [ ] **NuS / OTA testing from the old `bluepad32-observer` branch.** The
   branch (gitea only, 7 commits, kept on purpose) predates the
   `firmware/observer` rewrite and has hardware-verified work that never landed:

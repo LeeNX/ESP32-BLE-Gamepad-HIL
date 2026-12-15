@@ -20,6 +20,10 @@ What a bump means:
 
 ### Added
 
+- **`-m unity` on the desktop tester:** what a Unity game makes of the gamepad, read through the Unity Input System
+  probe (`leenx-foss/unity-inputsystem-probe`, `--unity-probe=` / `$HIL_UNITY_PROBE`). It checks that Unity makes a
+  device with no exception, one hat per firmware hat on its own bits, and that each firmware hat moves exactly one
+  Unity hat, the checks from ESP32-BLE-Gamepad#364. Skips without a probe build.
 - **`pair-assist.py --auto` (macOS): first pairing with no clicks.** bleak connects to the board, which makes macOS
   show its "Connection Request from: <name>" dialog, and `desktop/press-connect.applescript` presses Connect on that
   dialog only (exact window title). Needs Accessibility for the program running `osascript`. Paired an ESP32-C3 in
