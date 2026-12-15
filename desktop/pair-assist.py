@@ -59,11 +59,19 @@ def macos_reconnect(name):
     addr = m.group(1)
     print(f"  blueutil: Bluetooth off/on + reconnect {addr} ...")
     off = subprocess.run(["blueutil", "--power", "0"], check=False).returncode
-    time.sleep(3)
-    on = subprocess.run(["blueutil", "--power", "1"], check=False).returncode
-    if off or on:  # (--connect's own exit status means nothing, see below; the power-cycle's does)
-        print(f"  blueutil: power-cycle failed (off rc={off}, on rc={on})")
+    if off:  # (--connect's own exit status means nothing, see below; the power-cycle's does)
+        print(f"  blueutil: couldn't turn Bluetooth off (rc={off}): no power-cycle")
         return False
+    time.sleep(3)
+    for _ in range(3):  # never leave the Mac with Bluetooth off
+        on = subprocess.run(["blueutil", "--power", "1"], check=False).returncode
+        if not on:
+            break
+        time.sleep(2)
+    else:
+        sys.exit(
+            f"!! Bluetooth is off and `blueutil --power 1` failed (rc={on}): turn it on by hand"
+        )
     time.sleep(4)
     # prints "Failed to connect" even when it works -- the board's Just Works
     # agent completes the bond a moment later; poll CONN? for the truth.
