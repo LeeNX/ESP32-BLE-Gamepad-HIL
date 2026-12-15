@@ -190,12 +190,27 @@ waits for the firmware to see the link (`CONN?` — no host BLE API):
 .venv/bin/python pair-assist.py --port=/dev/cu.usbserial-110
 .venv/bin/python pair-assist.py --port=/dev/cu.usbserial-110 --clear-bonds  # if it won't pair clean
 .venv/bin/python pair-assist.py --port=/dev/cu.usbserial-110 --reconnect    # macOS: after a re-flash
+.venv/bin/python pair-assist.py --port=/dev/cu.usbserial-110 --auto         # macOS: pair with no clicks
 .venv/bin/python pair-assist.py --port=/dev/cu.usbserial-110 --check        # just show state
 ```
 
 - **First pair** — **macOS**: System Settings ▸ Bluetooth ▸ *Connect* next to
   the name `pair-assist.py` prints. **Windows**: Settings ▸ Bluetooth & devices
-  ▸ Add device. (`blueutil` can't do the *first* BLE pair — it can't scan.)
+  ▸ Add device. (`blueutil` can't do the *first* BLE pair: `blueutil --pair`
+  pages over classic Bluetooth and gets "Page Timeout".)
+- **First pair with no clicks (macOS)** — `--auto`. bleak connects to the board,
+  which makes macOS show "Connection Request from: <name>", and
+  `press-connect.applescript` presses **Connect** on that dialog (its window title
+  must match the board's name exactly, so it never accepts another device).
+  One-time setup: Bluetooth access for the venv Python (asked on first use), and
+  **Accessibility** for whatever runs `osascript` (System Settings ▸ Privacy &
+  Security ▸ Accessibility: your terminal or editor, or `/usr/bin/osascript` for
+  a launchd job). Tested on macOS 27.2.1 with an ESP32-C3: paired 1 s after the
+  connect.
+- **The Mac keeps a bond the board dropped.** After `--clear-bonds` (or a wipe),
+  every connect fails with "Peer removed pairing information" until you
+  **Forget This Device** on the Mac, while the board is disconnected (a Forget
+  while connected doesn't stick). `blueutil --unpair` doesn't remove it.
 - **After a re-flash that changes the profile** the OS clings to the old bond +
   cached HID descriptor (SDL shows the wrong button/hat count, no input flows).
   On macOS, `--reconnect` fixes it without the GUI: `brew install blueutil`,
