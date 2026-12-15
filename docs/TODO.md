@@ -197,7 +197,7 @@ and the SInput lanes cover the SInput-only features. What's left:
   through the Accessibility API, for our board names only (worked
   2026-12-15; reconnects after reboot, slot switch and Bluetooth off/on
   needed nothing). Findings and the host checklist: `desktop/README.md`
-  "Unattended macOS runs". Left: the clicker into `pair-assist.py`, why
+  "Unattended macOS runs"; the clicker is `pair-assist.py --auto` (#128). Left: why
   SDL 2.28 lists no joystick on macOS 27, the idle-gated LaunchAgent, and
   a locked-screen run.
 - [ ] **NuS / OTA testing from the old `bluepad32-observer` branch.** The

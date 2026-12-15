@@ -266,8 +266,9 @@ The goal is for the Mac to run the desktop suite by itself while no one is using
 - **First pairing: bleak's connect plus one click, and the click can be scripted.** `blueutil --pair` can't pair a
   BLE gamepad: it pages over classic Bluetooth and gets "Page Timeout". A CoreBluetooth connect (bleak) brings up
   macOS's "Connection Request from: <name>" dialog, owned by `BluetoothUIServer`. Pressing **Connect** there makes
-  the pairing. An AppleScript pressing it through System Events (Accessibility granted) paired the board 1 s after
-  bleak connected, with no one at the Mac.
+  the pairing. `pair-assist.py --auto` does both: it connects with bleak and `press-connect.applescript` presses
+  Connect through System Events (Accessibility granted). It paired the board 1 s after bleak connected, with no one
+  at the Mac.
 - **Reconnects need nothing.** Once paired, macOS reconnected by itself, with no dialog and no blueutil, after a board
   `REBOOT`, an OTA slot switch (`BOOT 0`, bond kept) and a Bluetooth off/on on the Mac.
 - **SDL sees no joystick (open).** pygame's SDL 2.28.4 lists no joysticks on macOS 27, from VS Code or Terminal,
@@ -289,7 +290,7 @@ Each is a one-time step on the Mac, by a person, unless marked otherwise:
 |---|---|---|
 | A user logged in, and able to log in again after a reboot | FileVault is on, so a reboot waits at the login window for a person | Bluetooth HID, TCC grants and dialogs all live in a logged-in session |
 | System sleep off | `pmset -g` shows `sleep 0` (already so on this Mac) | a sleeping Mac drops the link; a run also holds `caffeinate -i` |
-| Board paired once | bleak connect, then the "Connection Request" dialog's Connect: by hand or by the Accessibility clicker | blueutil can't make a first BLE pairing |
+| Board paired once | bleak connect, then the "Connection Request" dialog's Connect: by hand, or `pair-assist.py --auto` | blueutil can't make a first BLE pairing |
 | **Accessibility** for the process that presses Connect | System Settings > Privacy & Security > Accessibility: add VS Code / Terminal for hand runs, and the launchd agent's program (e.g. `/usr/bin/osascript` or the venv Python) for unattended runs | UI scripting (System Events) can't press another app's buttons without it |
 | **Bluetooth** for the Python that runs bleak | the prompt on first use, or Privacy & Security > Bluetooth | CoreBluetooth connects and GATT reads (`-m gatt`, the pairing trigger) |
 | **Input Monitoring** for that Python | Privacy & Security > Input Monitoring > + `desktop/.venv/bin/python3` | raw HID reports (`-m hid`) |
