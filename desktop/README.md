@@ -390,33 +390,40 @@ back.
 
 ### Re-flashing a board on the Mac
 
-Done this way on 2026-12-15 (esp32dev, `local` from v0.13.0):
+Done this way on 2026-12-15 (esp32dev, `local` from v0.13.0). Commands run from `desktop/` unless a step says
+otherwise. `<label>` is the agent's: `local.esp32-ble-gamepad-hil.desktop` for one installed without `--board`,
+`local.esp32-ble-gamepad-hil.desktop.<board>` for one installed with it.
 
 1. **Stop its agent**, so a run doesn't open the port mid-flash. Unload it and keep the plist:
-   `launchctl bootout gui/$(id -u)/local.esp32-ble-gamepad-hil.desktop.<board>`.
-2. **Get a bundle.** A release has `default`, `maxbtn`, `maxfeat`, `minimal` and `specials` bundles (download the
-   firmware tarball and `SHA256SUMS`, check it with `shasum -a 256 -c`), but no `local`. For `local` at a release,
-   build it from the tag against the library commit in a release bundle's `manifest.json` (`lib_sha`): a worktree
-   of each, a `hil_config.local.toml` in the rig worktree pointing `lib_dir` at the library one, then
-   `builder/build.sh --boards <board> --profiles local --name "<name>"`. On this Mac, tags before `8bc07be`
-   need that commit's `build.sh` (idedata first), or the build loses its artifacts. A C3 on USB-C alone needs
-   the USB-console flags (above).
-3. **Flash**: `../tester/flash.py <bundle> --port <port>` (a C3 on its USB port: `--console-port <port>` too).
-   Settings in NVS survive, so a board renamed with `NAME` keeps its name; a release bundle on a fresh board
-   advertises `HILpad <board>`, the rig's name, so rename it.
+   `launchctl bootout gui/$(id -u)/<label>`.
+2. **Get a bundle.** A release has `default`, `maxbtn`, `maxfeat`, `minimal` and `specials` bundles, and `sinput`
+   under `matrix/`, but no `local`. Download the firmware tarball and `SHA256SUMS`, then check the tarball:
+   `grep firmware SHA256SUMS | shasum -a 256 -c -`. For `local` at a release, build it from the tag against the
+   library commit in a release bundle's `manifest.json` (`lib_sha`): a worktree of each, a
+   `hil_config.local.toml` in the rig worktree pointing `lib_dir` at the library one, then, from the rig
+   worktree's root, `builder/build.sh --boards <board> --profiles local --name "<name>"`. On this Mac, tags
+   before `8bc07be` need that commit's `build.sh` (idedata first), or the build loses its artifacts. A C3 on
+   USB-C alone needs the USB-console flags (above).
+3. **Flash**: `.venv/bin/python ../tester/flash.py <bundle> --port <port>` (a C3 on its USB port:
+   `--console-port <port>` too). Settings in NVS usually survive, so a board renamed with `NAME` keeps its name
+   and its bond. Not when `flash.py` converts the board from another partition layout (it says `convert`), or
+   with `--wipe-settings`: both write a blank NVS, so set the name again (`NAME <text>`) and pair again as for a
+   new board. A release bundle on a fresh board advertises `HILpad <board>`, the rig's name, so rename it.
 4. **Pair again if the HID layout changed** (another profile, or buttons/hats/axes moved). The Mac keeps the old
-   HID descriptor, so SDL and hidapi see the old layout. With the board still bonded, `pair-assist.py --reconnect`
-   is enough and needs no screen. If that doesn't take, or the Mac logs "Peer removed pairing information",
-   use `pair-assist.py --forget --auto` (needs the Settings window on the current Space). Same layout: nothing to
-   do, it reconnects by itself.
-5. **Check**: `.venv/bin/pytest -m "sdl or hid" --no-flash --profile=<profile> --port=<port> tests`; the SDL and
-   hid tests check the button, hat and axis counts against the profile.
-6. **Start the agent again**:
-   `launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/local.esp32-ble-gamepad-hil.desktop.<board>.plist`,
-   and `unattended/install-agent.sh --board <board> --kick --now` for a run straight away.
+   HID descriptor, so SDL and hidapi see the old layout. With the board still bonded,
+   `.venv/bin/python pair-assist.py --port=<port> --reconnect` is enough and needs no screen. If that doesn't
+   take, or the Mac logs "Peer removed pairing information", use
+   `.venv/bin/python pair-assist.py --port=<port> --forget --auto` (needs the Settings window on the current
+   Space). Same layout: nothing to do, it reconnects by itself.
+5. **Check**: `.venv/bin/pytest -m "sdl or hid" -rs --no-flash --profile=<profile> --port=<port> tests`. The SDL
+   and hid tests check the button, hat and axis counts against the profile, but they skip when the board isn't
+   linked or this Python lacks Input Monitoring. So read the skip reasons (`-rs`): only Feature Report skips
+   (on profiles without one) are expected. Fix the link or the grant and run it again before going on.
+6. **Start the agent again**: `launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/<label>.plist`, and
+   `unattended/install-agent.sh [--board <board>] --kick --now` for a run straight away.
 
-`--reconnect` turns the Mac's Bluetooth off and on, so every other board drops its link too and reconnects. After
-one such reconnect the C3 on library `ee5245f` stopped advertising and its GATT tests failed until a `REBOOT`
+`--reconnect` turns the Mac's Bluetooth off and on, so every other board drops its link too and reconnects. Once,
+after such a reconnect, the C3 on library `ee5245f` stopped advertising and its GATT tests failed until a `REBOOT`
 ([docs/TODO.md](../docs/TODO.md), "Board stopped advertising while connected"). Run `-m gatt` on the other
 boards afterwards too.
 

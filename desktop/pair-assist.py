@@ -286,7 +286,9 @@ def main(argv=None):
                 return 1
 
         # A link isn't a pairing: an app's plain BLE connect (bleak) also makes CONN 1. Paired means a bond too.
-        if d.connected() and d.bonds():
+        # --reconnect goes on regardless: after a re-flash the board reconnects by itself, still under the old
+        # HID descriptor, and only the power-cycle below makes the Mac read the new one.
+        if d.connected() and d.bonds() and not args.reconnect:
             peer = d.peer_info()
             print(f"\nalready connected: interval {peer['interval_ms']:.1f} ms, MTU {peer['mtu']}")
             return 0

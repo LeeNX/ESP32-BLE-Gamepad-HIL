@@ -71,6 +71,9 @@ What a bump means:
 
 ### Fixed
 
+- **`pair-assist.py --reconnect` did nothing on a board that was already connected and bonded,** the usual state
+  after a re-flash (the board reconnects by itself under the old HID descriptor): it returned "already connected"
+  before the Bluetooth power-cycle. It now always power-cycles and reconnects.
 - **`-m sdl` on macOS 27 found no joystick:** macOS's GameController framework claims a generic BLE HID gamepad
   (`supportsHIDDevice` is true) but never surfaces it, and SDL's IOKit driver steps aside for it. `sdlgamepad.py`
   now sets `SDL_JOYSTICK_MFI=0` on macOS, and the desktop tester uses pygame-ce (SDL 2.32), since pygame's SDL 2.28
