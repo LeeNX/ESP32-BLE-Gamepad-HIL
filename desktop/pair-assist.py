@@ -46,7 +46,7 @@ def macos_reconnect(name):
     named `name`. Re-establishes and refreshes the bond + cached HID descriptor
     after a firmware/profile change -- the case where the OS otherwise clings to
     a stale device. A never-before-paired board still needs one manual pair in
-    System Settings (blueutil can't scan for BLE). Returns True if it tried.
+    System Settings (blueutil can't scan for BLE). Returns True once Bluetooth went off and on again.
     """
     if platform.system() != "Darwin" or not shutil.which("blueutil"):
         print("  (--reconnect needs macOS + `brew install blueutil`)")
@@ -58,9 +58,12 @@ def macos_reconnect(name):
         return False
     addr = m.group(1)
     print(f"  blueutil: Bluetooth off/on + reconnect {addr} ...")
-    subprocess.run(["blueutil", "--power", "0"], check=False)
+    off = subprocess.run(["blueutil", "--power", "0"], check=False).returncode
     time.sleep(3)
-    subprocess.run(["blueutil", "--power", "1"], check=False)
+    on = subprocess.run(["blueutil", "--power", "1"], check=False).returncode
+    if off or on:  # (--connect's own exit status means nothing, see below; the power-cycle's does)
+        print(f"  blueutil: power-cycle failed (off rc={off}, on rc={on})")
+        return False
     time.sleep(4)
     # prints "Failed to connect" even when it works -- the board's Just Works
     # agent completes the bond a moment later; poll CONN? for the truth.
