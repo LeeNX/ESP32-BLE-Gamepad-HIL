@@ -80,14 +80,22 @@ def pytest_addoption(parser):
 
 
 def pytest_runtest_logreport(report):
-    # One outcome per test: a failure or skip in setup, else the call's result.
-    if report.when == "call" or (report.when == "setup" and not report.passed):
-        reason = ""
-        if report.skipped and isinstance(report.longrepr, tuple):
-            reason = report.longrepr[2].removeprefix("Skipped: ")
-        elif report.failed:
-            reason = str(report.longrepr).strip().splitlines()[-1][:300] if report.longrepr else ""
-        OBS.outcome(report.nodeid, report.outcome, reason)
+    # One outcome per test: a failure or skip in setup, else the call's result; a failed teardown turns a pass into
+    # its failure (an earlier failure or skip stands).
+    if report.when == "teardown":
+        if (
+            not report.failed
+            or OBS.outcomes.get(report.nodeid, {}).get("outcome", "passed") != "passed"
+        ):
+            return
+    elif not (report.when == "call" or (report.when == "setup" and not report.passed)):
+        return
+    reason = ""
+    if report.skipped and isinstance(report.longrepr, tuple):
+        reason = report.longrepr[2].removeprefix("Skipped: ")
+    elif report.failed:
+        reason = str(report.longrepr).strip().splitlines()[-1][:300] if report.longrepr else ""
+    OBS.outcome(report.nodeid, report.outcome, reason)
 
 
 def pytest_sessionfinish(session):
@@ -183,9 +191,10 @@ def dut(port, profile, flashed):
             OBS.add(
                 "battery.sweep", d.command("BATTERY SWEEP", prefixes=("SWEEP", "ERR"), retries=0)
             )
-    except SerialError:
+    except (SerialError, OSError):
         pass
-    d.close()
+    finally:
+        d.close()
 
 
 def _has_sweep(d):

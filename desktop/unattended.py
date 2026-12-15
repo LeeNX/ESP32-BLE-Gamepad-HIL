@@ -67,7 +67,7 @@ SHIP_MAX = (
 
 def ship():
     """Send unsent run directories and runs.jsonl to $HIL_RESULTS_COPY_TO/<host id>/. Returns (sent, error)."""
-    dest = os.environ.get("HIL_RESULTS_COPY_TO", "").strip().rstrip("/")
+    dest = os.environ.get("HIL_RESULTS_COPY_TO", "").strip()
     if not dest:
         return 0, None
     host_id = (
@@ -77,11 +77,14 @@ def ship():
     ssh = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10"] + (["-i", key] if key else [])
     # launchd doesn't expand ~ in a plist's EnvironmentVariables: a local destination needs it done here.
     remote, _, path = dest.rpartition(":") if ":" in dest else ("", "", os.path.expanduser(dest))
+    path = path.rstrip("/") or (
+        "/" if path.startswith("/") else ""
+    )  # a trailing / goes, a root / stays
     if remote and path in ("", "~"):
         path = "."  # host:, host:~ and host:~/ all mean the remote home (ssh starts there)
     elif remote and path.startswith("~/"):
         path = path[2:]  # ssh starts in the home dir; a quoted ~ wouldn't expand there
-    target = f"{path}/{host_id}"
+    target = f"{path.rstrip('/')}/{host_id}"
     # The remote shell re-splits ssh's arguments and rsync's remote path (protocol 29, no --protect-args): quote them.
     remote_target = shlex.quote(target)
 
@@ -271,12 +274,14 @@ def main(argv=None):
         now = datetime.datetime.now(datetime.timezone.utc)
         if last and now - last < datetime.timedelta(hours=a.cooldown):
             log(f"last run started {last:%Y-%m-%d %H:%M}Z, under {a.cooldown:g} h ago: skip")
-            ship_and_log(only_if_pending=True)
+            if not a.dry_run:
+                ship_and_log(only_if_pending=True)
             return 0
         idle = idle_seconds()
         if idle is None or idle < a.idle * 60:
             log(f"Mac in use (idle {idle or 0:.0f} s, need {a.idle:g} min): skip")
-            ship_and_log(only_if_pending=True)
+            if not a.dry_run:
+                ship_and_log(only_if_pending=True)
             return 0
     if not a.port:
         log("no port: set HIL_PORT (install-agent.sh --port)")
