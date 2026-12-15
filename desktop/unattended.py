@@ -77,7 +77,9 @@ def ship():
     ssh = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10"] + (["-i", key] if key else [])
     # launchd doesn't expand ~ in a plist's EnvironmentVariables: a local destination needs it done here.
     remote, _, path = dest.rpartition(":") if ":" in dest else ("", "", os.path.expanduser(dest))
-    if remote and path.startswith("~/"):
+    if remote and path in ("", "~"):
+        path = "."  # host:, host:~ and host:~/ all mean the remote home (ssh starts there)
+    elif remote and path.startswith("~/"):
         path = path[2:]  # ssh starts in the home dir; a quoted ~ wouldn't expand there
     target = f"{path}/{host_id}"
     # The remote shell re-splits ssh's arguments and rsync's remote path (protocol 29, no --protect-args): quote them.
