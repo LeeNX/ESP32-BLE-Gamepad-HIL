@@ -65,10 +65,20 @@ def macos_reconnect(name):
 CLICKER = pathlib.Path(__file__).resolve().with_name("press-connect.applescript")
 
 
+def macos_paired(name):
+    """macOS lists a paired device named `name` (blueutil; False without it)."""
+    if not shutil.which("blueutil"):
+        return False
+    paired = subprocess.run(["blueutil", "--paired"], capture_output=True, text=True).stdout
+    return re.search(rf'paired, name: "{re.escape(name)}"', paired) is not None
+
+
 def macos_auto_pair(name, d, timeout=60.0):
     """macOS: pair with no one at the screen. bleak's connect raises the "Connection Request from: <name>" dialog;
     press-connect.applescript, running alongside, presses Connect on it. Then the system HID link carries on by
-    itself. Returns True once the board reports a bond and a link."""
+    itself. Returns True once the board reports a link and either a bond it didn't have before or macOS lists the
+    board as paired (a re-pairing replaces a stale bond under the same address). A bond for another host, or
+    bleak's own unpaired link, isn't this pairing."""
     if platform.system() != "Darwin":
         print("  (--auto is macOS only)")
         return False
@@ -93,13 +103,16 @@ def macos_auto_pair(name, d, timeout=60.0):
             print(f"  bleak: {name!r} not advertising")
             return False
         loop = asyncio.get_running_loop()
+        before = set(await loop.run_in_executor(None, d.bonds))
         try:
             async with BleakClient(dev, timeout=20):
                 print("  bleak: connected; waiting for the pairing dialog to be answered ...")
                 end = time.time() + timeout
                 while time.time() < end:
                     await asyncio.sleep(1)
-                    if await loop.run_in_executor(None, d.bonds):
+                    new = set(await loop.run_in_executor(None, d.bonds)) - before
+                    paired = new or await loop.run_in_executor(None, macos_paired, name)
+                    if paired and await loop.run_in_executor(None, d.connected):
                         await asyncio.sleep(3)  # let macOS finish setting up the HID link
                         return True
         except Exception as e:  # bleak raises BleakError and OS-specific errors
