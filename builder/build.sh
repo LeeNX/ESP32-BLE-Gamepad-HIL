@@ -9,6 +9,7 @@
 #   PUSH=1 builder/build.sh                            # also rsync bundles to [tester].ssh_host
 #   HIL_LED_PIN_ESP32DEV=2 builder/build.sh             # activity LED for one board, no config edit
 #   HIL_CONN_LED_PIN_ESP32DEV=4 builder/build.sh        # connection LED, same idea
+#   HIL_LED_PIN_ESP32S3=RGB48 builder/build.sh          # RGB (WS2812) activity LED -- docs/rig-hardware.md
 #
 # SC2206: BOARDS / PROFILES are space-separated lists we deliberately word-split.
 # shellcheck disable=SC2206
@@ -43,7 +44,7 @@ while [[ $# -gt 0 ]]; do
 done
 
 # Cap at 18 chars -- past that NimBLE drops the HID service UUID from the advert,
-# then the name (README "How pairing works").
+# then the name (docs/serial-protocol.md "How pairing works").
 if [[ -n "$DEVICE_NAME" ]]; then
   if (( ${#DEVICE_NAME} > 18 )); then
     echo "== warning: --name '$DEVICE_NAME' is ${#DEVICE_NAME} chars; truncating to 18" >&2
@@ -59,10 +60,10 @@ fi
 profile_suffix() { case "$1" in
   default) echo "" ;; specials) echo "-specials" ;;
   minimal) echo "-minimal" ;; maxbtn) echo "-maxbtn" ;;
-  local) echo "-local" ;;
+  local) echo "-local" ;; sinput) echo "-sinput" ;; maxfeat) echo "-maxfeat" ;;
   *) echo "unknown profile: $1" >&2; exit 2 ;; esac; }
 board_chip() { case "$1" in
-  esp32dev) echo esp32 ;; esp32c3) echo esp32c3 ;; esp32s3) echo esp32s3 ;;
+  esp32dev|esp32dev2) echo esp32 ;; esp32c3) echo esp32c3 ;; esp32s3) echo esp32s3 ;;
   esp32c6) echo esp32c6 ;; esp32h2) echo esp32h2 ;;
   *) echo "unknown board: $1" >&2; exit 2 ;; esac; }
 
@@ -86,44 +87,48 @@ LIB_SHA_SHORT=$(git -C "$LIB_DIR" rev-parse --short=8 HEAD 2>/dev/null || echo u
 LIB_SHA_SHORT=${LIB_SHA_SHORT:0:8}
 export PLATFORMIO_BUILD_FLAGS="${PLATFORMIO_BUILD_FLAGS:-} -DHIL_LIB_SHA='\"${LIB_SHA_SHORT}\"'"
 
-# Status LED GPIOs, per board (docs/rig-hardware.md, hil_config.toml
-# [board.*].led_pin/.conn_led_pin comments, README "Rig hardware TODO"):
-# $HIL_LED_PIN_<BOARD> / $HIL_CONN_LED_PIN_<BOARD> (uppercased, e.g.
-# HIL_LED_PIN_ESP32DEV) win over config -- lets a runner set them without
-# touching hil_config.local.toml. Unset -> no -D flag, firmware compiles that
-# LED's support out for that board.
-board_gpio() {  # <board> <config key> <env suffix>
-  local env_var v
-  env_var="HIL_${3}_$(printf '%s' "$1" | tr '[:lower:]' '[:upper:]')"
-  v="${!env_var:-}"
-  [[ -n "$v" ]] && { echo "$v"; return; }
-  cfg "board.$1.$2"
-}
+# Reproducible images: GCC takes __DATE__ / __TIME__ (hil_runner's ID? "built=") from SOURCE_DATE_EPOCH, so the
+# same library + firmware source builds byte-identical -- and tester/flash.py finds it already in a multi-slot
+# board's slots (a re-run, a rig change that doesn't touch firmware/) instead of writing it again. The newer of the
+# library HEAD and the last firmware/ commit here; an explicit $SOURCE_DATE_EPOCH wins.
+if [[ -z "${SOURCE_DATE_EPOCH:-}" ]]; then
+  lib_t=$(git -C "$LIB_DIR" log -1 --format=%ct 2>/dev/null || echo 0)
+  fw_t=$(git log -1 --format=%ct -- firmware/src firmware/include firmware/platformio.ini 2>/dev/null || echo 0)
+  SOURCE_DATE_EPOCH=$(( lib_t > fw_t ? lib_t : fw_t ))
+fi
+export SOURCE_DATE_EPOCH
+echo "== SOURCE_DATE_EPOCH=$SOURCE_DATE_EPOCH ($(date -u -r "$SOURCE_DATE_EPOCH" +%FT%TZ 2>/dev/null || date -u -d "@$SOURCE_DATE_EPOCH" +%FT%TZ))"
+
+# Status LED GPIOs, per board: $HIL_LED_PIN_<BOARD> / $HIL_CONN_LED_PIN_<BOARD> or
+# [board.*].led_pin/.conn_led_pin -- builder/led-pin.sh, docs/rig-hardware.md.
+# Unset -> no -D flag, firmware compiles that LED's support out for that board.
+# shellcheck source=builder/led-pin.sh
+source "$REPO/builder/led-pin.sh"
 
 mkdir -p "$OUT_ROOT"
 for board in "${BOARDS[@]}"; do
   chip=$(board_chip "$board")
   board_flags="${PLATFORMIO_BUILD_FLAGS:-}"
-  led_pin=$(board_gpio "$board" led_pin LED_PIN)
-  if [[ -n "$led_pin" ]]; then
-    board_flags="$board_flags -DHIL_LED_PIN=$led_pin"
-    echo "== $board activity LED: GPIO $led_pin"
-  fi
-  conn_led_pin=$(board_gpio "$board" conn_led_pin CONN_LED_PIN)
-  if [[ -n "$conn_led_pin" ]]; then
-    board_flags="$board_flags -DHIL_CONN_LED_PIN=$conn_led_pin"
-    echo "== $board connection LED: GPIO $conn_led_pin"
-  fi
+  board_leds "$board" || exit 2
+  [[ -n "$LED_GPIO" ]] && board_flags="$board_flags -DHIL_LED_PIN=$LED_GPIO"
+  [[ "$LED_RGB" == 1 ]] && board_flags="$board_flags -DHIL_LED_RGB"
+  [[ -n "$CONN_LED_GPIO" ]] && board_flags="$board_flags -DHIL_CONN_LED_PIN=$CONN_LED_GPIO"
   for profile in "${PROFILES[@]}"; do
     env="${board}$(profile_suffix "$profile")"
     echo "== build $env  (board=$board chip=$chip profile=$profile)"
-    PLATFORMIO_BUILD_FLAGS="$board_flags" "$PIO" run -e "$env" -d "$REPO/firmware"
+    # idedata before the build: on PlatformIO 6.2.1 (macOS) `-t idedata` after the build empties the build dir,
+    # and make_bundle.py then finds no bootloader.bin.
     ide=$(mktemp)
     PLATFORMIO_BUILD_FLAGS="$board_flags" "$PIO" run -e "$env" -d "$REPO/firmware" -t idedata > "$ide" 2>/dev/null
+    PLATFORMIO_BUILD_FLAGS="$board_flags" "$PIO" run -e "$env" -d "$REPO/firmware"
+    # `sinput` bundles are for the SInput / matrix runners (tester/sinput_hil.py, tester/bp32_hil.py), not the
+    # BlueZ pytest suite: they go under matrix/, which test-all.sh skips (no manifest.json at that level).
+    out_root=$OUT_ROOT
+    [[ $profile == sinput ]] && out_root=$OUT_ROOT/matrix
     python3 builder/make_bundle.py \
       --build-dir "$REPO/firmware/.pio/build/$env" \
       --idedata "$ide" --env "$env" --profile "$profile" \
-      --board "$board" --chip "$chip" --lib-dir "$LIB_DIR" --out-root "$OUT_ROOT" \
+      --board "$board" --chip "$chip" --lib-dir "$LIB_DIR" --out-root "$out_root" \
       --device-name "$DEVICE_NAME"
     rm -f "$ide"
   done

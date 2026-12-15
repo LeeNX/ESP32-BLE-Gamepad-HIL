@@ -21,7 +21,7 @@ from pathlib import Path
 
 from hil.config import load
 
-_CHIP = {"esp32dev": "esp32"}
+_CHIP = {"esp32dev": "esp32", "esp32dev2": "esp32"}
 
 
 def _reason(board, cfg, probe):
@@ -36,7 +36,8 @@ def _reason(board, cfg, probe):
     for p in (port, flash):
         if "CHANGE-ME" in p:
             return "port not set (CHANGE-ME)"
-        if not Path(p).exists():
+        # rfc2217://host:port: a board on another rig (tester/rfc2217_serve.py), checked when it's opened
+        if "://" not in p and not Path(p).exists():
             return f"no device at {p}"
     if probe:
         chip = _CHIP.get(board, board)

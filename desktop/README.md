@@ -30,7 +30,7 @@ directly. One repo, one source of truth for the protocol and the goldens.
   in HID **descriptor generation** (`RMAP?` vs the golden), **report sizing**,
   **DIS / PnP**, the **advertised BLE name** (`NAME?`), protocol round-trips. No
   BLE bond — a laptop smoke test.
-- **`-m sdl`** — the DUT as an **SDL joystick** (pygame). SDL's per-OS driver
+- **`-m sdl`** — the DUT as an **SDL joystick** (pygame-ce). SDL's per-OS driver
   (IOKit / RawInput / evdev) does the HID parsing and control numbering, so this
   is **"what a game sees"** — the behavioural layer: buttons one-to-one, axes
   monotonic with correct −1/0/+1 endpoints, all 8 hat directions. Headless, no
@@ -102,7 +102,7 @@ the userspace hidapi read adds its own jitter. 0 dropped over 100 presses.
 
 ## Setup
 
-**Python 3.10–3.13** (pygame has no 3.14 wheel yet) and a USB-serial driver for
+**Python 3.10–3.13** (tested on 3.13) and a USB-serial driver for
 your board's bridge (CP210x / CH34x — usually built into macOS; vendor VCP on
 Windows).
 
@@ -179,6 +179,28 @@ bare path arg pointing outside `desktop/` makes pytest walk up loading
 it with env vars: `HIL_PORT` / `HIL_PROFILE` / `HIL_BUNDLE` / `HIL_FLASH_PORT`
 (all four options fall back to these).
 
+### `-m unity`: what a Unity game sees
+
+`tests/test_unity.py` reads the board through the
+[Unity Input System probe](https://gitea.h.leenx.nz/leenx-foss/unity-inputsystem-probe), a small Unity player that
+writes what Unity makes of the gamepad as JSON lines. It runs the checks from
+[ESP32-BLE-Gamepad#364](https://github.com/lemmingDev/ESP32-BLE-Gamepad/pull/364) (hat switches):
+
+- Unity makes a device at all, with no exception logged. Input System below 1.20 crashes on 8-bit hats.
+- There is one Unity hat per firmware hat, and each reads its own bits. On Windows, hats in one HID collection mirror
+  each other.
+- Each firmware hat moves exactly one Unity hat, to the right direction.
+
+```bash
+.venv/bin/pytest -m unity --no-flash --port=/dev/cu.usbmodem-1101 \
+    --unity-probe=../../unity-inputsystem-probe/dist/unityprobe-6000.0.87f1-is1.19.0-osx/UnityProbe.app
+```
+
+The tests skip without a probe build (`--unity-probe=` or `$HIL_UNITY_PROBE`). The probe opens a small window and
+keeps reading while it's in the background. Its Input System version is in the build name; run one below 1.20 and
+one at 1.20+ to see both sides of the crash. The lane runs on macOS and Windows only: Unity's Linux player reads
+gamepads through SDL, not the HID descriptor.
+
 ### One-time BLE pairing (only for the `PEERINFO?` check, and later steps)
 
 macOS and Windows hand a bonded BLE-HID device to the OS HID stack — an app
@@ -190,12 +212,45 @@ waits for the firmware to see the link (`CONN?` — no host BLE API):
 .venv/bin/python pair-assist.py --port=/dev/cu.usbserial-110
 .venv/bin/python pair-assist.py --port=/dev/cu.usbserial-110 --clear-bonds  # if it won't pair clean
 .venv/bin/python pair-assist.py --port=/dev/cu.usbserial-110 --reconnect    # macOS: after a re-flash
+.venv/bin/python pair-assist.py --port=/dev/cu.usbserial-110 --auto         # macOS: pair with no clicks
 .venv/bin/python pair-assist.py --port=/dev/cu.usbserial-110 --check        # just show state
 ```
 
 - **First pair** — **macOS**: System Settings ▸ Bluetooth ▸ *Connect* next to
   the name `pair-assist.py` prints. **Windows**: Settings ▸ Bluetooth & devices
-  ▸ Add device. (`blueutil` can't do the *first* BLE pair — it can't scan.)
+  ▸ Add device. (`blueutil` can't do the *first* BLE pair: `blueutil --pair`
+  pages over classic Bluetooth and gets "Page Timeout".)
+- **First pair with no clicks (macOS)** — `--auto`. bleak connects to the board,
+  which makes macOS show "Connection Request from: <name>", and
+  `press-connect.applescript` presses **Connect** on that dialog (its window title
+  must match the board's name exactly, so it never accepts another device).
+  One-time setup: Bluetooth access for the venv Python (asked on first use), and
+  **Accessibility** for whatever runs `osascript` (System Settings ▸ Privacy &
+  Security ▸ Accessibility: your terminal or editor, or `/usr/bin/osascript` for
+  a launchd job). Tested on macOS 27.2.1 with an ESP32-C3: paired 1 s after the
+  connect.
+- **The Mac keeps a bond the board dropped.** After `--clear-bonds` (or a wipe),
+  every connect fails with "Peer removed pairing information" until you
+  **Forget This Device** on the Mac, while the board is disconnected (a Forget
+  while connected doesn't stick). `blueutil --unpair` doesn't remove it.
+  `pair-assist.py --forget --auto` does both and re-pairs with no clicks (below).
+- **Forget from a script (macOS):** `pair-assist.py --forget` runs
+  `forget-device.swift`. That presses the (i) button on the board's row in
+  System Settings ▸ Bluetooth, then **Forget This Device…**, then the
+  confirmation, through the Accessibility API. Only names starting with `HIL`
+  are accepted. Meanwhile the board bans the connected host (`BAN CURRENT`), so
+  the Mac can't reconnect mid-Forget and the board drops its side of the bond
+  too. The ban is lifted afterwards. Add `--auto` to pair again straight after.
+  It needs `swiftc` (Xcode command line tools; compiled once into
+  `desktop/.cache/`), the same Accessibility grant as `--auto`, an unlocked
+  screen, and the Settings window on the current Space (Accessibility can't see
+  another Space's windows). On macOS 27 the info sheet's buttons are labelled
+  only in `AXDescription`, which System Events and JXA don't return, hence
+  Swift rather than AppleScript. The pane keeps listing the row for a while
+  after a Forget, so success is checked against the system's paired list
+  (IOBluetooth, as `blueutil --paired`). Tested 2026-12-15, macOS 27.2.1,
+  esp32dev: forgotten, re-paired and bonded again with no clicks.
+  `swift forget-device.swift --list` prints the pane's rows.
 - **After a re-flash that changes the profile** the OS clings to the old bond +
   cached HID descriptor (SDL shows the wrong button/hat count, no input flows).
   On macOS, `--reconnect` fixes it without the GUI: `brew install blueutil`,
@@ -220,6 +275,137 @@ waits for the firmware to see the link (`CONN?` — no host BLE API):
   `python -m serial.tools.miniterm <port> 115200`.
 
 `test_peer_info_when_connected` skips when the board isn't bonded.
+
+## Unattended macOS runs (in progress)
+
+The goal is for the Mac to run the desktop suite by itself while no one is using it. What we know so far (macOS
+27.2.1, ESP32-C3 named `HILmac c3`, 2026-12-15):
+
+- **First pairing: bleak's connect plus one click, and the click can be scripted.** `blueutil --pair` can't pair a
+  BLE gamepad: it pages over classic Bluetooth and gets "Page Timeout". A CoreBluetooth connect (bleak) brings up
+  macOS's "Connection Request from: <name>" dialog, owned by `BluetoothUIServer`. Pressing **Connect** there makes
+  the pairing. `pair-assist.py --auto` does both: it connects with bleak and `press-connect.applescript` presses
+  Connect through System Events (Accessibility granted). It paired the board 1 s after bleak connected, with no one
+  at the Mac.
+- **Reconnects need nothing.** Once paired, macOS reconnected by itself, with no dialog and no blueutil, after a board
+  `REBOOT`, an OTA slot switch (`BOOT 0`, bond kept) and a Bluetooth off/on on the Mac.
+- **SDL on macOS 27: GameController claims the board, then shows nothing.** `GCController.supportsHIDDevice()`
+  returns true for the board (BLE, usage page 1 / usage 5), so SDL's IOKit driver steps aside for its GameController
+  (MFi) driver. But `GCController.controllers()` stays empty, so SDL (2.28, 2.32 and 3.4.22 alike) lists no joystick.
+  With `SDL_JOYSTICK_MFI=0`, IOKit takes it: SDL 2.32 sees 64 buttons, 8 axes, 4 hats on `default` and `-m sdl`
+  passes (12/12, 2026-12-15). `sdlgamepad.py` sets the hint on macOS. pygame's own SDL 2.28 ignores it, hence
+  pygame-ce (SDL 2.32) in `requirements.txt`. A game built on SDL with default hints sees nothing of this gamepad on
+  macOS 27. Full write-up: [docs/macos-sdl.md](../docs/macos-sdl.md).
+- **Keep the pairing on both sides.** If the board loses its bond (`CLEARBONDS`, `WIPE`, `FACTORYRESET`), the Mac
+  keeps its keys and every connect fails with "Peer removed pairing information" (CBError 14). Turning Bluetooth
+  off and on doesn't clear it. Only **Forget This Device** in System Settings does, done while the board is
+  disconnected. A Forget done while connected doesn't stick. `blueutil --unpair` returns 0 but does nothing.
+- **The C3 needs a USB-console build.** The rig's C3 bundles put hil_runner's console on UART0 (GPIO21/20). For a
+  C3 on USB-C only, build with
+  `PLATFORMIO_BUILD_FLAGS="-DARDUINO_USB_MODE=1 -DARDUINO_USB_CDC_ON_BOOT=1 -DHIL_BATTERY_SWEEP_MS=15000" builder/build.sh --boards esp32c3 --name "HILmac c3"`.
+  `HIL_BATTERY_SWEEP_MS` is optional. It steps the battery level 100 → 0 → 100 by 10 every 15 s while connected,
+  so the Mac's Bluetooth menu shows a live link at a glance. `BATTERY <n>` (the GATT tests) pauses it;
+  `BATTERY SWEEP` resumes it.
+
+### Host setup checklist
+
+Each is a one-time step on the Mac, by a person, unless marked otherwise:
+
+| What | Where | Why |
+|---|---|---|
+| A user logged in, and able to log in again after a reboot | FileVault is on, so a reboot waits at the login window for a person | Bluetooth HID, TCC grants and dialogs all live in a logged-in session |
+| System sleep off | `pmset -g` shows `sleep 0` (already so on this Mac) | a sleeping Mac drops the link; a run also holds `caffeinate -i` |
+| Board paired once | bleak connect, then the "Connection Request" dialog's Connect: by hand, or `pair-assist.py --auto` | blueutil can't make a first BLE pairing |
+| **Accessibility** for the process that presses Connect | System Settings > Privacy & Security > Accessibility: add VS Code / Terminal for hand runs, and the launchd agent's program (e.g. `/usr/bin/osascript` or the venv Python) for unattended runs | UI scripting (System Events) can't press another app's buttons without it |
+| **Bluetooth** for the Python that runs bleak | the prompt on first use, or Privacy & Security > Bluetooth | CoreBluetooth connects and GATT reads (`-m gatt`, the pairing trigger) |
+| **Input Monitoring** for that Python | Privacy & Security > Input Monitoring > + `desktop/.venv/bin/python3` | raw HID reports (`-m hid`) |
+| `brew install blueutil` | Homebrew | reconnect a paired board, power-cycle Bluetooth |
+| A launchd agent (LaunchAgent, not LaunchDaemon) to start runs | `unattended/install-agent.sh` (below) | a LaunchAgent runs in the logged-in session, so the grants above apply to it; ssh sessions don't get them |
+| Only run when idle | `ioreg -c IOHIDSystem` `HIDIdleTime`, checked by the run itself | don't press buttons on someone's desktop |
+
+Grants are per program path: a new venv, or a different Python, needs them again.
+
+### Running it
+
+`unattended.py` is one run. The agent starts it every few minutes, and each start decides whether to run:
+
+- **Skip** if another run holds the lock, if the last run started less than `--cooldown` hours ago (default 4), or
+  if the keyboard, mouse or trackpad was used in the last `--idle` minutes (default 15, from `ioreg` `HIDIdleTime`).
+- **Run:** it holds the Mac awake (`caffeinate -i`) and turns Bluetooth on. Then it brings the board's link up:
+  `blueutil --connect` by name, or `pair-assist.py --auto` if the board has no bond. It then runs the suite with
+  `--no-flash` and the board's own profile, with a 30-minute limit.
+- **Results** go to `results/unattended/<UTC time>/`: `pytest.log`, `junit.xml` and `summary.json`.
+  `results/unattended/latest` points at the newest run, and `results/unattended/runs.jsonl` gets one line per run.
+
+```bash
+.venv/bin/python unattended.py --port=/dev/cu.usbmodem11101 --dry-run   # would it run now?
+.venv/bin/python unattended.py --port=/dev/cu.usbmodem11101 --force     # run now, ignoring idle and cooldown
+
+unattended/install-agent.sh --port /dev/cu.usbmodem11101                # load the agent: every 15 min, 15 min idle, 4 h apart
+unattended/install-agent.sh --port ... --unity-probe ~/UnityProbe.app   # with the -m unity lane
+unattended/install-agent.sh --kick                                      # start a run now (the checks still apply)
+unattended/install-agent.sh --kick --now                                # start a run now, skipping idle and cooldown once
+unattended/install-agent.sh --status                                    # launchd's view and the last run
+unattended/install-agent.sh --uninstall
+```
+
+The agent is `~/Library/LaunchAgents/local.esp32-ble-gamepad-hil.desktop.plist`, and it logs to
+`~/Library/Logs/esp32-ble-gamepad-hil/agent.log`. It starts the venv Python directly, so macOS asks about, and
+records grants for, that Python rather than a shell.
+
+`--kick --now` runs under launchd, with the agent's grants and environment, while you're using the Mac. It leaves
+`results/unattended/.force-<port name>` and the next start on that port takes it and runs as `--force`. A start
+that finds another run holding the lock leaves the marker for the one after. Nothing needs focus: SDL, raw HID and
+GATT read the gamepad whichever app is in front. The gamepad's button presses do reach the app in front, though, as
+they would from any gamepad, and a first pairing still shows the "Connection Request" dialog. Settings in the plist become `HIL_PORT`, `HIL_UNITY_PROBE`,
+`HIL_UNATTENDED_IDLE_MIN`, `HIL_UNATTENDED_COOLDOWN_H` and `HIL_UNATTENDED_MARKERS`.
+
+First runs (2026-12-15, ESP32-C3 `default`): forced from a terminal, 29 passed and 20 skipped in 77 s; under launchd
+(agent kicked), the same 29 and 20 in 107 s. The skips were SDL (no joystick, before
+[docs/macos-sdl.md](../docs/macos-sdl.md)'s fix; a terminal run now gives 41 passed, 8 skipped), Unity (no probe
+build yet) and Feature Report (`default` has none). Under launchd, macOS asked once for **Bluetooth** access for the venv's Python
+(needed by bleak's GATT tests); allowing it was the only prompt. Raw HID (`-m hid`) passed with no prompt.
+
+**With the screen locked** (2026-12-15, idle 5 min, every 1 min, no cooldown): 4 runs back to back, each 41 passed and
+8 skipped in about 173 s. SDL, raw HID and GATT all get the gamepad's input on a locked Mac. The gamepad's input wakes
+the display (`bluetoothd` asserts "Bluetooth LE HID Activity"), which stays on the lock screen; it doesn't reset
+`HIDIdleTime`, so the idle check still passes on the next run.
+
+### More than one board
+
+Boards bonded to one Mac share the VID/PID, so the suite picks its board by the advertised name (`NAME?`): hidapi's
+product string and SDL's joystick name both carry it. Give each board a name of its own: hil_runner's
+`NAME <text>` stores one, no rebuild needed (e.g. a release bundle renamed `HILmac esp32dev`, so it doesn't clash
+with the rig's `HILpad esp32dev` nearby). Then one agent per board:
+
+```sh
+unattended/install-agent.sh --board c3 --port /dev/cu.usbmodem11101 [--copy-to <host:dir>]
+unattended/install-agent.sh --board esp32dev --port /dev/cu.usbserial-1130 [--copy-to <host:dir>]
+unattended/install-agent.sh --board esp32dev --status     # --kick / --uninstall take --board too
+```
+
+They share the run lock, so runs take turns; the cooldown is per port, so one board's run doesn't hold the other's
+back.
+
+### What a run records, and where it goes
+
+Each run writes `observations.json` beside `junit.xml` (`desktop/observe.py`; any run can, with
+`--observations=<path>` or `$HIL_OBSERVATIONS`). It holds what the host showed, not only pass/fail:
+
+- `host`: OS and build, machine model, the Bluetooth controller (chipset, firmware), Python and the input libraries'
+  versions. No user names or addresses.
+- `board`: hil_runner's `ID?`, `NAME?` and `CONFIG?`.
+- `observations`: what the fixtures saw, recorded before any skip, for example `sdl.joysticks`, `sdl.hints`,
+  `sdl.dut` (SDL's name, GUID and button / axis / hat counts), `hid.open`, `hid.reports_flow` and
+  `gatt.device_info` (or why it timed out).
+- `outcomes`: every test's result, with the skip or failure reason.
+
+To collect results from several Macs in one place, set `HIL_RESULTS_COPY_TO` (an ssh `host:dir`, or a local dir).
+After each run, `unattended.py` sends every run directory not yet sent to `<dir>/<host id>/` with rsync, plus
+`runs.jsonl`. A run that couldn't go is sent with a later one, or at the next agent check. `HIL_RESULTS_COPY_KEY`
+picks an ssh key; `HIL_RESULTS_HOST_ID` overrides the host's folder name. The destination is never stored in the
+repo: give it to the agent with `install-agent.sh --copy-to <host:dir>` (it goes into the agent's plist), or send
+what's waiting by hand with `HIL_RESULTS_COPY_TO=<host:dir> .venv/bin/python unattended.py --ship-only`.
 
 ## Remote runs
 

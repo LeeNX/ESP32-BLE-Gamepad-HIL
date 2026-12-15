@@ -1,0 +1,13 @@
+# docs/rig-setup.md "Raspberry Pi hosts: keep the writes off the microSD card"; installed by tester/bootstrap-pi-storage.sh.
+[Unit]
+Description=HIL: UPower history (/var/lib/upower) on tmpfs
+Before=upower.service
+
+[Mount]
+What=tmpfs
+Where=/var/lib/upower
+Type=tmpfs
+Options=mode=0755,size=4M,nosuid,nodev,noexec
+
+[Install]
+WantedBy=local-fs.target

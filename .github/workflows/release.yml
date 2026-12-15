@@ -33,17 +33,95 @@ env:
   LIB_REPO: ${{ vars.HIL_LIB_REPO || 'https://github.com/LeeNX/ESP32-BLE-Gamepad.git' }}
   LIB_REF: ${{ inputs.lib_ref || vars.HIL_LIB_REF || 'master' }}
   BOARDS: esp32dev esp32c3 esp32s3
-  # The release ships all 4 CI profiles. Everyday pushes build 3 (minimal is the
-  # bench anchor, weekly-only); a release bundles it too, and the pre-tag
-  # full-matrix hil.yml dispatch (RELEASE.md) is what tests it on hardware.
-  PROFILES: default specials minimal maxbtn
+  # The release ships every profile. Everyday pushes build 3 (minimal and maxfeat
+  # join on the weekly schedule); the pre-tag full-matrix hil.yml dispatch
+  # (RELEASE.md) tests them on hardware. sinput bundles land under matrix/: the
+  # observer matrix (tester/test-matrix.sh) tests them, not test-all.sh.
+  PROFILES: default specials minimal maxbtn maxfeat sinput
 
 jobs:
+  # Two builds in parallel -- they share nothing -- then `release` assembles and publishes:
+  #   firmware   the hil_runner matrix (every board x profile) against the library
+  #   observers  the Bluepad32 observer firmware (firmware/observer, against the Bluepad32 pinned in hil_config.toml),
+  #              via observer.yml, from the release tag. Same boards as BOARDS (`with:` can't read env).
+  observers:
+    if: github.repository == 'LeeNX/ESP32-BLE-Gamepad-HIL' || vars.HIL_RIG_ENABLED == 'true'
+    uses: ./.github/workflows/observer.yml
+    with:
+      boards: esp32dev esp32c3 esp32s3
+      ref: ${{ inputs.tag || github.ref_name }}
+
+  firmware:
+    if: github.repository == 'LeeNX/ESP32-BLE-Gamepad-HIL' || vars.HIL_RIG_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    outputs:
+      lib_sha: ${{ steps.lib.outputs.sha }}
+      lib_describe: ${{ steps.lib.outputs.describe }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.tag || github.ref_name }}
+          fetch-depth: 0  # make_bundle.py records `git describe` as each manifest's rig_describe
+
+      - name: Verify VERSION matches the tag
+        # here too, so a mismatched tag fails before the long build
+        run: |
+          want="${TAG#v}"
+          have="$(cat VERSION)"
+          echo "tag=$TAG  VERSION file=$have"
+          if [ "$want" != "$have" ]; then
+            echo "::error::VERSION ($have) != tag $TAG. Bump VERSION, commit, re-tag."
+            exit 1
+          fi
+          case "$want" in
+            *-*) echo "prerelease=true"  >> "$GITHUB_OUTPUT" ;;
+            *)   echo "prerelease=false" >> "$GITHUB_OUTPUT" ;;
+          esac
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: Install PlatformIO
+        run: pip install --upgrade platformio
+
+      - name: Cache PlatformIO
+        uses: actions/cache@v6
+        with:
+          path: ~/.platformio
+          key: pio-${{ runner.os }}-${{ hashFiles('firmware/platformio.ini') }}
+
+      - name: Checkout the library
+        id: lib
+        run: |
+          git clone --depth 1 --branch "$LIB_REF" "$LIB_REPO" "$HOME/lib" \
+            || git clone "$LIB_REPO" "$HOME/lib"
+          git -C "$HOME/lib" checkout "$LIB_REF"
+          {
+            echo "sha=$(git -C "$HOME/lib" rev-parse HEAD)"
+            echo "describe=$(git -C "$HOME/lib" describe --tags --always)"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Build the firmware matrix
+        run: |
+          cat > hil_config.local.toml <<EOF
+          [rig]
+          lib_dir = "$HOME/lib"
+          pio = "$(command -v pio)"
+          EOF
+          ./builder/build.sh --boards "$BOARDS" --profiles "$PROFILES"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: firmware-bundles
+          path: bundles/
+
   release:
+    needs: [firmware, observers]
     if: github.repository == 'LeeNX/ESP32-BLE-Gamepad-HIL' || vars.HIL_RIG_ENABLED == 'true'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
         with:
           ref: ${{ inputs.tag || github.ref_name }}
 
@@ -62,40 +140,24 @@ jobs:
             *)   echo "prerelease=false" >> "$GITHUB_OUTPUT" ;;
           esac
 
-      - uses: actions/setup-python@v6
+      - name: Fetch the firmware bundles
+        uses: actions/download-artifact@v8
         with:
-          python-version: "3.12"
+          name: firmware-bundles
+          path: bundles/
 
-      - name: Install PlatformIO
-        run: pip install --upgrade platformio
-
-      - name: Cache PlatformIO
-        uses: actions/cache@v5
+      # They ship in the firmware tarball, under firmware-bundles/matrix/.
+      - name: Fetch the observer bundles
+        uses: actions/download-artifact@v8
         with:
-          path: ~/.platformio
-          key: pio-${{ runner.os }}-${{ hashFiles('firmware/platformio.ini') }}
-
-      - name: Checkout the library
-        run: |
-          git clone --depth 1 --branch "$LIB_REF" "$LIB_REPO" "$HOME/lib" \
-            || git clone "$LIB_REPO" "$HOME/lib"
-          git -C "$HOME/lib" checkout "$LIB_REF"
-          {
-            echo "LIB_REPO=$LIB_REPO"
-            echo "LIB_SHA=$(git -C "$HOME/lib" rev-parse HEAD)"
-            echo "LIB_DESCRIBE=$(git -C "$HOME/lib" describe --tags --always)"
-          } >> "$GITHUB_ENV"
-
-      - name: Build the firmware matrix
-        run: |
-          cat > hil_config.local.toml <<EOF
-          [rig]
-          lib_dir = "$HOME/lib"
-          pio = "$(command -v pio)"
-          EOF
-          ./builder/build.sh --boards "$BOARDS" --profiles "$PROFILES"
+          name: observer-bundles
+          path: bundles/matrix/
 
       - name: Assemble release artifacts
+        env:
+          # the library the firmware job built against (make-release-artifacts.sh reads these for index.json)
+          LIB_SHA: ${{ needs.firmware.outputs.lib_sha }}
+          LIB_DESCRIBE: ${{ needs.firmware.outputs.lib_describe }}
         run: scripts/make-release-artifacts.sh "$TAG"
 
       - name: Assemble bench notes
@@ -144,7 +206,7 @@ jobs:
               "${notes_flag[@]}" dist/*.tar.gz dist/SHA256SUMS
           fi
 
-      - uses: actions/upload-artifact@v6
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: release-dist

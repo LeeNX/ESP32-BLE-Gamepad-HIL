@@ -8,11 +8,33 @@ axes / hats / special buttons map correctly, does the Device Information / PnP /
 battery data reach a GATT client, does the generated HID report descriptor
 arrive intact, and how fast do reports get through the air.
 
-The rig is split into two roles so the BLE host can be a small board (a
-Raspberry Pi) that can't build firmware in reasonable time:
+## Built on
+
+This rig exists because of two open-source projects, and it tests both of them:
+
+- **[ESP32-BLE-Gamepad](https://github.com/lemmingDev/ESP32-BLE-Gamepad)** by
+  lemmingDev, the Arduino library that turns an ESP32 into a BLE HID gamepad.
+  It's the code under test: every `hil_runner` bundle is built against it, and
+  the suite checks what it puts on the air. CI builds
+  [LeeNX's fork](https://github.com/LeeNX/ESP32-BLE-Gamepad) by default, where
+  the HIL-driven changes land before going upstream. Any repo/ref can be
+  tested instead (`lib_repo` / `lib_ref`).
+- **[Bluepad32](https://github.com/ricardoquesada/bluepad32)** by Ricardo
+  Quesada, the ESP32 gamepad *host* library. Flashed onto a rig board as the
+  observer, it is the second, independent host, alongside Linux/BlueZ. Every
+  board is checked against it as a gamepad on the `minimal`, `maxfeat` and
+  `sinput` profiles ([Observer matrix](docs/observer-matrix.md)). The matrix's per-profile
+  "gaps" also record what Bluepad32 does and doesn't expose from a generic HID
+  gamepad.
+
+Thanks to both projects and their contributors.
+
+The rig is split into two roles so the BLE host can be a small, cheap Linux
+box (an up-cycled 1-litre PC, or a Raspberry Pi for one or two boards) that
+doesn't need to build firmware:
 
 ```text
- BUILDER (CI runner / dev machine)          TESTER (Raspberry Pi + ESP32 + BLE)
+ BUILDER (CI runner / dev machine)          TESTER (Linux box + ESP32 + BLE)
  ┌────────────────────────────┐   bundle   ┌──────────────────────────────────┐
  │ builder/build.sh:          │  (rsync/   │ tester/test.sh:                  │
  │  pio run  (lib under test) │   CI       │  tester/flash.py  (esptool only) │
@@ -20,6 +42,18 @@ Raspberry Pi) that can't build firmware in reasonable time:
  │     *.bin + manifest.json  │───────────►│         +dbus-fast)              │
  └────────────────────────────┘            │   USB─► ESP32 ─BLE─► /dev/input/ │
                                            │  -> results/ junit + bench + svg │
+                                           └────────────────┬─────────────────┘
+                                    board consoles over the │  tester/rfc2217_serve.py
+                                    network: RFC2217 in ssh │  (ssh -L manual, -R in CI)
+                                                            ▼
+                                           SECOND BLE HOSTS (optional)
+                                           ┌──────────────────────────────────┐
+                                           │ remote-host-check.sh:            │
+                                           │  pytest --no-flash               │
+                                           │    --port rfc2217://localhost:N  │
+                                           │  ESP32 ─BLE─► this host's BlueZ  │
+                                           │ Pi 3B+: CI arm64, own controller │
+                                           │ Pi 4:   dev box, its own board   │
                                            └──────────────────────────────────┘
 ```
 
@@ -27,10 +61,21 @@ Raspberry Pi) that can't build firmware in reasonable time:
   against the library under test and writes a **bundle**: the flashable `.bin`
   parts + `manifest.json` (chip, flash offsets, sha256s, lib git sha).
 - **tester** needs only `esptool` + the pytest deps (all pure-Python /
-  lightweight — fine on a Pi). `tester/test.sh` flashes a bundle and runs the
+  lightweight — fine on a Pi or a small PC). `tester/test.sh` flashes a bundle and runs the
   suite.
 - Command injection is over USB serial, **not** BLE — an independent channel,
   so the harness never depends on the thing under test being up.
+- **Second BLE hosts** (optional) test the same boards with a different
+  controller, kernel and BlueZ: the rig keeps flashing them and serves their
+  consoles over RFC2217 through ssh. CI's arm64 target is one (a Raspberry Pi
+  3B+); see [`docs/remote-ble-host.md`](docs/remote-ble-host.md).
+
+BlueZ on the tester is one host. The **observer matrix** adds a second: another rig
+ESP32 running [Bluepad32](https://github.com/ricardoquesada/bluepad32), the
+controller library many ESP32 projects use as their host, pairs with a gamepad
+board and reports what it parsed. Each board takes turns as that observer, so
+every board is checked by both hosts — see
+[Observer matrix](docs/observer-matrix.md).
 
 The library repo drives this end to end with its `scripts/hil.sh` (build,
 push to the tester, run, pull results). One box can be both roles
@@ -42,35 +87,47 @@ push to the tester, run, pull results). One box can be both roles
 |---|---|
 | `firmware/` | PlatformIO project — `hil_runner` serial-command firmware, `hil_profile.h` layout profiles (see below) |
 | `builder/build.sh` `builder/make_bundle.py` | compile → firmware bundle(s) → optional `--push` rsync to the tester. Library path comes from `$HIL_LIB_DIR` (exported from `rig.lib_dir`) |
-| `tester/bootstrap-host.sh` (root) `tester/bootstrap.sh` (user) | tester provisioning, split: privileged half (apt / bluetooth / groups / udev) vs unprivileged half (venv / config / health check) |
-| `tester/flash.py` `tester/test.sh` | flash a bundle with esptool, run the suite + benchmark, write `results/`; SKIPs a board the tester doesn't have |
+| `firmware/observer/` | the Bluepad32 **observer** firmware — an ESP-IDF project whose `observer.c` prints what Bluepad32 parsed as `HIL ...` lines; Bluepad32 itself stays outside the repo (see [Observer matrix](docs/observer-matrix.md)) |
+| `builder/build-observers.sh` `builder/fetch-bluepad32.sh` | build the observer bundles (`bundles/matrix/<board>-bp32obs-*`) against the Bluepad32 pinned in `[observer]`, fetching it when no checkout of your own is configured |
+| `tester/bootstrap-host.sh` (root) `tester/bootstrap.sh` (user) | tester provisioning, split: privileged half (apt / bluetooth / groups / udev / `HIL_BT_ADAPTER`) vs unprivileged half (venv / config / health check); see [`docs/rig-setup.md`](docs/rig-setup.md) |
+| `tester/bootstrap-sinput.sh` `-sdl3.sh` `-watchdog.sh` `-pi-storage.sh` `-remote-ssh.sh` `-soak-timer.sh` | optional extras: the SInput driver, the SDL3 probe, a USB watchdog, Raspberry Pi microSD care (`tester/pi-storage/`), the ssh link to a second BLE host, the idle soak timer |
+| `tester/flash.py` `tester/test.sh` | flash a bundle (multi-slot: boot it from the board's OTA slot cache when it's already there, else write just the app — `docs/multislot-ota.md`), run the suite + benchmark, write `results/`; SKIPs a board the tester doesn't have |
+| `tester/slot.py` | list / verify / switch a board's OTA slots over its console |
 | `tester/test-all.sh` | loop `tester/test.sh` over every bundle in `~/hil-bundles`, retrying a failed bundle up to `$HIL_RETRY_COUNT` times (default 3, doubling `$HIL_RETRY_PAUSE`-second pause between each, default 15s — both overridable); a solo/sequential retry (including `--bench`) also restarts the BT adapter first (unsafe during `--by-board`'s parallel phase 2, so that path skips it — see `recover_adapter` in the script); `--by-board` runs the boards as parallel lanes (functional only, what CI runs by default); `--bench` is the sequential sweep (weekly + at release) |
-| `tester/rig-lock.sh` `tester/rig-status.sh` `tester/rig-kill.sh` `host/hil/riglock.py` | one-rig `flock` + run-status file — serialise CI and local runs; `rig-status.sh` shows who/what is running, `rig-kill.sh` aborts it (see [CI](#rig-lock--status)) |
-| `host/conftest.py` `host/hil/` `host/tests/` | the pytest suite. Helpers: `serialdev`, `evdev_utils`, `bluetooth`, `gatt` (DIS/PnP/battery over BlueZ D-Bus), `hidraw` (Feature/Output reports + descriptor), `latency`+`bench`, `sysinfo`, `detect` (present boards), `charts`, `summarize` |
+| `tester/test-matrix.sh` | the observer matrix: rotations of one observer + two gamepads, BlueZ and Bluepad32 lanes, USB health guards per step; writes `results/matrix-verdicts.md` |
+| `tester/sinput_hil.py` `tester/bp32_hil.py` | the `sinput` profile under hid-generic and under the `sinput` kernel driver (`--latency` times every input path); what a Bluepad32 observer parses from a gamepad |
+| `tester/sdl3_compare.py` `tester/bootstrap-sdl3.sh` | what an SDL3 app sees of the `sinput` profile: SDL's HIDAPI driver vs its evdev path, under both kernel drivers (report-only); installs the pinned `sdl3probe` |
+| `tester/rfc2217_serve.py` `tester/remote-host-check.sh` `tester/ci-arm64.sh` | test the rig's boards from a second BLE host: the rig serves the board consoles over RFC2217 through ssh, and the remote host runs the suite plus kept-bond reconnect rounds; by hand, or as CI's arm64 target (`ci-arm64.sh`); see [`docs/remote-ble-host.md`](docs/remote-ble-host.md) |
+| `tester/idle-soak.sh` `tester/soak-scheduler.sh` `host/soak/` `host/hil/soak.py` | idle soak: long runs of one board while the rig is idle (leaks, drift, reconnects), started by a timer (`tester/bootstrap-soak-timer.sh`) and giving the rig up within a minute when a run asks; see [`docs/TODO.md`](docs/TODO.md) "Idle soak" |
+| `tester/rig-lock.sh` `tester/rig-status.sh` `tester/rig-kill.sh` `host/hil/riglock.py` | one-rig `flock` + run-status file — serialise CI and local runs; `rig-status.sh` shows who/what is running, `rig-kill.sh` aborts it (see [CI](docs/ci.md#rig-lock--status)) |
+| `host/conftest.py` `host/hil/` `host/tests/` | the pytest suite. Helpers: `serialdev`, `evdev_utils`, `bluetooth`, `gatt` (DIS/PnP/battery over BlueZ D-Bus), `hidraw` (Feature/Output reports + descriptor), `latency`+`bench`, `pathlatency` (one report timed on several input paths), `sysinfo`, `detect` (present boards), `usbhealth` (USB bus guard), `names` (exact board-name matching), `charts`, `summarize`, `matrixsummary`, `healthsummary` (rig health for the job summary) |
 | `hil_config.toml` (+ gitignored `hil_config.local.toml`) | per-machine ports, ssh host, builder board/profile matrix, per-board `enabled` |
 | `run.sh` | one-box: build all bundles then flash+test each |
 | `scripts/release.sh` `scripts/make-release-artifacts.sh` | cut a rig release (`VERSION` + `CHANGELOG.md` → tag → `release.yml`); see [RELEASE.md](RELEASE.md) |
 | `scripts/update-goldens.py` | rebuild + reflash a board per profile, read `RMAP?` over serial, rewrite `firmware/golden/<profile>.hiddesc` — after an intentional descriptor change |
-| `.github/workflows/hil.yml` `release.yml` | CI: build → SSH-to-tester test; tag → firmware/suite release |
+| `.github/workflows/hil.yml` `release.yml` `observer.yml` | CI: build the firmware and the observers in parallel → SSH-to-tester suite + observer matrix; tag → firmware/suite release; `observer.yml` also builds the observers on its own whenever their sources change |
 | [`docs/TODO.md`](docs/TODO.md) | parking lot for coverage gaps + infra ideas — nothing planned, pick up if the data's wanted |
 
 ### Compile profiles (`firmware/include/hil_profile.h`)
 
 | Profile | Layout | Why it's there | In CI |
 |---|---|---|---|
-| `default` | 64 btn, 4 hat, 8 axis (0..32767) | what most people run — the known-good baseline (mirrors `TestAll.ino`) | every push |
-| `specials` | 16 btn, X/Y axis (**−32767..32767**), 8 special buttons, **Output + Feature reports** | the fragile, least-exercised surface in one flash: special usages, signed axes (`test_ranges` negative rail), and the O/F report plumbing (`setEnable{Output,Feature}Report`) | every push |
-| `maxbtn` | 128 btn, no hats/axes | the largest layout the HID transport currently supports — the library's 128-button ceiling | every push |
-| `minimal` | 2 btn, X/Y axis | smallest input report — the latency-curve low-end anchor, and nothing else depends on it | weekly + release |
+| `default` | 64 btn, 4 hat, 8 axis (0..32767) | what most people run — the known-good baseline (mirrors `TestAll.ino`) | release |
+| `specials` | 16 btn, X/Y axis (**−32767..32767**), 8 special buttons, **Output + Feature reports** | the fragile, least-exercised surface in one flash: special usages, signed axes (`test_ranges` negative rail), and the O/F report plumbing (`setEnable{Output,Feature}Report`) | weekly + release |
+| `maxbtn` | 128 btn, no hats/axes | the largest layout the HID transport currently supports — the library's 128-button ceiling | release |
+| `minimal` | 2 btn, X/Y axis | smallest input report — the latency-curve low-end anchor | every push |
+| `maxfeat` | 16 btn, 1 hat, 6 axis (x/y/z/rx/ry/rz), accelerator + brake, home + back | max *features* rather than max buttons: everything Bluepad32's generic HID parser maps, in one descriptor (button 16 is the first it drops). The observer matrix's "max" profile; `maxbtn` still pins the library's 128-button ceiling | every push |
+| `sinput` | SInput mode: 25 btn, 1 hat, sticks x/y + z/rz, triggers rx/ry, start/select/home, IMU, RGB, rumble, touchpad; VID/PID `2E8A:10C6` | for SInput-aware observers (SDL3 with the SInput hint, Bluepad32). Drives the SInput-only commands (`MOTION`, `TOUCH`, `RUMBLE?`, `RGB?`, `PLED?`). Needs a library with `GamepadMode::SInput` (0.8.0+). The pytest suite doesn't run it: [`tester/sinput_hil.py`](docs/sinput.md) and the observer matrix do | every push (quick observer matrix) |
 | `local` | 4 btn, 1 hat, 2 axis | **ad-hoc, not built by CI** — for local developer smoke tests ([`desktop/`](desktop/)). Advertises as `HILdev <board>`, not `HILpad <board>`, so a dev board doesn't clash with the rig | never |
 
-Four CI profiles, each folding in more than one concern so a matrix run stays
-small. `default`, `specials`, `maxbtn` run on every push/PR (3 flashes per
-board); `minimal` joins them on the weekly `schedule` and at release. `specials`
-absorbed the old `signed-axes` and `reports` profiles (signed range + O/F reports
-cost descriptor bytes, not input-report bytes) and is trimmed to X/Y with no hat
-to stay clear of the fixed 150-byte descriptor buffer. `local` is a fifth,
-developer-only profile — never built by CI or a release.
+Every push runs `minimal` and `maxfeat` through the suite and `sinput` through
+a quick observer matrix; the weekly `schedule` adds `specials` (plus the bench
+and the full matrix); `default` and `maxbtn` are built at release, which ships
+every profile and validates them all first ([RELEASE.md](RELEASE.md)).
+`specials` absorbed the old `signed-axes` and `reports` profiles (signed range +
+O/F reports cost descriptor bytes, not input-report bytes) and is trimmed to X/Y
+with no hat to stay clear of the fixed 150-byte descriptor buffer. `local` is
+developer-only — never built by CI or a release.
 
 Each profile is a distinct HID report descriptor; the host caches the descriptor
 at bond time, so switching profiles on a board makes the old bond stale and the
@@ -79,64 +136,29 @@ harness re-pairs automatically (it records `{mac, profile}` per device in
 
 ## Setup
 
-### Builder (has PlatformIO)
-
-```bash
-git clone https://github.com/LeeNX/ESP32-BLE-Gamepad-HIL ~/src/ESP32-BLE-Gamepad-HIL
-git clone https://github.com/LeeNX/ESP32-BLE-Gamepad     ~/src/ESP32-BLE-Gamepad
-python3 -m venv ~/.venvs/pio && ~/.venvs/pio/bin/pip install platformio
-```
-
-`hil_config.local.toml` on the builder only needs `[rig] lib_dir` / `pio` if
-they differ from the template, plus `[tester] ssh_host` / `ssh_user` for
-`--push`.
-
-### Tester (has the ESP32 + a BLE adapter)
-
-Bootstrap is split so the CI / test user never needs root:
+Each machine's tools, services and setup scripts are in
+[`docs/rig-setup.md`](docs/rig-setup.md). The short version, for a tester:
 
 ```bash
 git clone https://github.com/LeeNX/ESP32-BLE-Gamepad-HIL ~/ESP32-BLE-Gamepad-HIL
+cd ~/ESP32-BLE-Gamepad-HIL
 
 # once, by a host admin -- the only step that touches root:
-sudo ~/ESP32-BLE-Gamepad-HIL/tester/bootstrap-host.sh --user <ci-user>
+sudo tester/bootstrap-host.sh --user <ci-user> --bt-adapter <controller BD address>
 
 # then as that user, NO sudo -- re-run freely after a requirements.txt change:
 tester/bootstrap.sh
 ```
 
-- `tester/bootstrap-host.sh` (root): apt deps (`bluez` + `rfkill` + `upower` +
-  build tools), system locale, the `bluetooth` service + rfkill unblock, adds
-  `--user` to `dialout` / `input` / `plugdev`, installs the udev rule for the
-  DUT's `/dev/hidraw*` node.
-- `tester/bootstrap.sh` (unprivileged): the `~/.venvs/hil` venv from
-  `tester/requirements.txt`, the `hil_config.local.toml` stub, a health check.
-  It **preflights** the privileged bits and points at `bootstrap-host.sh` if
-  they're missing. `--with-host` runs the root half via `sudo` first (handy on
-  a dev box); `--skip-preflight` bypasses the check.
+Then plug the boards into a **powered USB hub** and set their ports in
+`hil_config.local.toml` (`ls -l /dev/serial/by-id/`). A builder needs
+PlatformIO and the library checkout; one Linux box can be both
+(`./run.sh`). Pick a host with [`docs/rig-build.md`](docs/rig-build.md) and
+[`docs/rig-host-selection.md`](docs/rig-host-selection.md).
 
-Still manual:
-
-- **Power**: a Pi 3B+ can't reliably power an ESP32 doing BLE off its own USB —
-  brownouts show up as a reset loop that never advertises. Use a **powered USB
-  hub** for the ESP32.
-- BLE: a built-in Pi adapter works; a USB BT dongle is steadier for a rig.
-- `hil_config.local.toml` sets the real `[board.<b>].port`
-  (`ls -l /dev/serial/by-id/`).
-
-First run pairs the device automatically (`NoInputNoOutput` agent, Just Works).
-To pair by hand: `bluetoothctl` → `scan on`, wait for `HILpad <board>`, then
-`pair` / `trust` / `connect` and answer the agent prompt `yes`.
-
-### Local (one box)
-
-Do **both** the Builder and Tester setup on one Linux machine, plug in the
-ESP32 (via a powered hub), and `./run.sh` builds, flashes and tests in one go.
-
-**The full suite needs a Linux tester box** — it asserts on `/dev/input/event*`
-via `evdev` and pairs through BlueZ `bluetoothctl`. On macOS, `builder/build.sh
---push` sends bundles to a Linux tester; the portable slice of the suite also
-runs there directly — see [Desktop tester (macOS / Windows)](#desktop-tester-macos--windows).
+**The full suite needs a Linux tester box**: it asserts on
+`/dev/input/event*` via `evdev` and pairs through BlueZ. The portable slice
+runs on macOS / Windows, see [Desktop tester](#desktop-tester-macos--windows).
 
 ## Running
 
@@ -158,14 +180,15 @@ tester/test.sh ~/hil-bundles/esp32dev-default-<sha>/ --bench
 Useful pytest options: `--bundle <dir>` (flash a bundle via esptool),
 `--no-flash`, `--no-pair`, `--repair` (drop bond + pair fresh), `--profile`,
 `--bench` (latency / throughput sweep), `--update-golden` (rewrite the HID
-descriptor golden files).
+descriptor golden files), `--device-name` (the advertised name, for a board
+built with a name override and tested with `--no-flash`).
 
 After an **intentional descriptor change** (a new profile, a changed layout),
 regenerate the goldens with [`scripts/update-goldens.py`](scripts/update-goldens.py) —
 it builds, flashes one board, reads the descriptor back over serial (`RMAP?` —
 no BLE, no Linux), and writes `firmware/golden/<profile>.hiddesc`, refusing any
 that overruns the 150-byte buffer. Runs on any dev box with PlatformIO + a wired
-board (the Pi rig can't build):
+board (the tester has no PlatformIO; it only flashes prebuilt bundles):
 
 ```bash
 desktop/.venv/bin/python scripts/update-goldens.py specials minimal
@@ -183,194 +206,21 @@ git add firmware/golden/ && git commit
 | HID descriptor | the descriptor the library generated (`getHidReportDescriptor()`) == its reported size == the copy the **kernel received over GATT** == a checked-in golden per profile |
 | Device Information | model / serial / fw / hw / sw revision + manufacturer, read over GATT, match the firmware config |
 | PnP ID | `0x2A50` vendor / product / version match `setVid` / `setPid` / `setGuidVersion` |
-| Battery | `setBatteryLevel()` via raw `0x2A19`, BlueZ `Battery1` D-Bus, and `upower` where installed; nothing in `/sys/class/power_supply` (BLE Battery Service, not a HID battery usage). `setPowerStateAll()` bitfield via `0x2A1A` |
+| Battery | `setBatteryLevel()` via raw `0x2A19`, BlueZ `Battery1` D-Bus, and `upower` where installed; nothing in `/sys/class/power_supply` (BLE Battery Service, not a HID battery usage). `setPowerStateAll()` bitfield via `0x2A1A` (required; `[rig] require_power_state = false` skips it for a library without it) |
 | Feature / Output reports | `specials` profile — Feature Report both directions (`setFeatureBuffer` ↔ `HIDIOCGFEATURE`, `HIDIOCSFEATURE` ↔ `getFeatureBuffer`); Output Report host→device via `write(/dev/hidraw*)` → `getOutputBuffer` |
 | Latency / throughput | `--bench`, see below |
 
-## Benchmarking (`--bench`)
+Beyond the BlueZ suite:
 
-`test_latency.py` runs one sweep per flashed profile via `host/hil/bench.py`,
-recording a JSON blob with an environment fingerprint (distro / kernel / arch /
-BlueZ version, load average + CPU temp/freq sampled around the measurement):
-
-- `ping_rtt` — serial PING/PONG baseline (USB-serial + parse overhead).
-- `input_latency` — per-event latency for button / axis / hat, host-side, split
-  into `t_evdev − t_serial_reply` (BLE + host stack) and `t_evdev − t_serial_write`
-  (end to end). p50 / p90 / p99 / max, plus a dropped count.
-- `clean_rate` — fastest paced rate at which **every** distinct state change
-  still reaches the host (≥95% delivery).
-- `burst` — `BURST` a few hundred toggles at decreasing gaps; shows where
-  NimBLE's TX queue overflows and the ESP32 starts dropping before air.
-- `PEERINFO?` connection interval + MTU, `RSIZE?` sizes.
-
-`tester/test.sh` then runs `python -m hil.charts results/` → `bench-table.md`
-plus three SVGs (latency vs report size, clean rate per profile, latency
-distribution). The pytest gates are deliberately loose — the recorded JSON is
-the deliverable. A committed snapshot lives in [`docs/bench/`](docs/bench/).
-
-`--bench-quick` (with `--bench`) runs a shorter sweep — n=40, 3 gap values,
-~2 min vs ~6 — for a fast check.
-
-The `bench-table.md` **links** column is how many BLE connections the adapter
-was carrying during that sweep (normally `1`); `bench.py` records it as
-`adapter_links` so a number taken while another bond lingered isn't mistaken
-for a clean solo measurement.
-
-### Findings (all 3 boards × 6 profiles, Raspberry Pi 3B+, kernel 6.18, BlueZ 5.82)
-
-- Single button press → host in **~18.6 ms** median on **every board and
-  profile** — `esp32dev`, `esp32c3`, `esp32s3` are indistinguishable at p50.
-  **0 dropped** across 200 paced presses per profile.
-- **Latency is flat vs HID report size** (3–28 B) and vs chip. p99 (~20–68 ms)
-  is just connection-interval jitter — one 48.75 ms interval — and swings run
-  to run with where the sample lands; p50 is the signal.
-- **Connection interval 48.75 ms, MTU 255** on every board/profile — the
-  library doesn't request a fast one. It bounds *latency*, not paced *rate*:
-  NimBLE sends several packets per connection event, so paced input delivers
-  ~100% at **80–133 Hz** (here it's the serial / bridge channel, not BLE, that
-  runs out first).
-- **Unpaced `sendReport()` bursts overflow and drop silently** — at gap=0 only
-  ~2% of a 500-report burst survives. Don't call `sendReport()` faster than you
-  can transmit.
-- **Feature Report off-by-one**: the last byte of `setFeatureReportLength()`
-  doesn't round-trip (host reads back length−1 data + a trailing zero) — pinned
-  as a strict xfail (`test_feature_full_length_roundtrips`).
-- **Rig note**: the C3/S3 external USB-UART bridges drop a byte occasionally
-  under the burst sweep — ~1 `--bench` run in 5 needed a retry (`SerialDev`
-  retries `command()` once; CI retries a failed `--bench`). The functional
-  suite is solid on all three.
-
-## Serial protocol (`firmware/src/hil_runner.cpp`)
-
-115200 8N1, one `\n`-terminated command per line, one reply line each. The boot
-banner and any debug lines are skipped by the host.
-
-| Command | Reply |
-|---|---|
-| `PING` | `PONG` |
-| `ID?` | `ID hil_runner profile=… board=… built=…` |
-| `NAME?` | `NAME <advertised BLE name>` — `getDeviceName()`; `HILpad <board>`, or `HILdev <board>` / a `-D HIL_DEVICE_NAME` override for the `local` profile |
-| `CONFIG?` | `CONFIG buttons=… hats=… axes=… special=… axesMin=… axesMax=… vid=… pid=… ver=… reportId=… feat=… out=… profile=… libsha=…` — `libsha` is the ESP32-BLE-Gamepad commit this build embeds (`-D HIL_LIB_SHA`, set by `builder/build.sh`; `"unknown"` for a from-source dev build). `conftest.py`'s `dut` fixture checks it against the flashed bundle's `manifest.json` `lib_sha` to catch a stale/wrong flash — same board/profile/layout can still be the wrong build |
-| `DIS?` | `DIS model=… serial=… fw=… hw=… sw=… mfr=…` — the DIS strings the firmware configured |
-| `PNP?` | `PNP vidsrc=1 vid=… pid=… ver=…` |
-| `RSIZE?` | `RSIZE report=<n> descriptor=<n>` |
-| `RMAP?` | `RMAP <len> <hex>` — the generated HID report descriptor bytes |
-| `PEERINFO?` | `PEER interval=<1.25ms units> latency=<n> timeout=<10ms units> mtu=<n>` / `ERR notconnected` |
-| `BEGIN` | `OK` — handshake only; `bleGamepad.begin()` already ran in `setup()` |
-| `CONN?` | `CONN 0` / `CONN 1` |
-| `BONDS?` | `BONDS <n> [<mac> …]` — peers this board has a stored bond for |
-| `CLEARBONDS` | `OK cleared=<n> remaining=<n> rc=<n>` — `ble_store_clear()`; drop stale bonds (also "forget" the device host-side) |
-| `PRESS <n>` / `RELEASE <n>` | `OK` / `ERR range` |
-| `TPRESS <n>` / `TRELEASE <n>` | `T <micros>` — like PRESS/RELEASE, replies `micros()` captured just before `sendReport()` |
-| `BURST <btn> <count> <gap_us>` | `BURST OK <count> <elapsed_us>` — `count` ≤ 2000 |
-| `SPECIAL PRESS\|RELEASE <0..7>` | `OK` / `ERR disabled` |
-| `AXIS <x\|y\|z\|rx\|ry\|rz\|s1\|s2> <int16>` | `OK` / `ERR disabled` |
-| `HAT <1..4> <0..8>` | `OK` / `ERR disabled` |
-| `BATTERY <0..100>` | `OK` |
-| `POWERSTATE <info> <discharging> <charging> <level>` | `OK` — 2-bit fields for `setPowerStateAll()` |
-| `FEATURE?` | `FEATURE recv=0\|1 <hex>` — `isFeatureReceived()` + `getFeatureBuffer()` |
-| `FEATURE SET <hex>` | `OK` — `setFeatureBuffer()` |
-| `OUTPUT?` | `OUTPUT recv=0\|1 <hex>` — `isOutputReceived()` + `getOutputBuffer()` |
-| `RESET` | `OK` — zero buttons, axes, hats |
-| `TEMP?` | `TEMP <celsius>` — on-die temp sensor via `temperatureRead()`, all 3 boards (the classic esp32 goes through an undocumented ROM function and reads uncalibrated/high — trend indicator, not a precise value) |
-| `LED ON\|OFF` | `OK` / `ERR unsupported` — explicit override of the activity LED; `ERR unsupported` until `HIL_LED_PIN` is wired + set for that board (see "Rig hardware TODO") |
-
-Every command also pulses the same LED for ~30ms as a received-activity
-indicator (non-blocking — see `ledPulse()`/`ledService()` in
-`hil_runner.cpp`), so a healthy board visibly flickers while a test run talks
-to it and goes dark if the link dies mid-run. A second, independent LED
-(`HIL_CONN_LED_PIN`, no serial command — it just mirrors `CONN?`) stays
-steady on while BLE-connected. Wiring guide for both: `docs/rig-hardware.md`.
-
-`begin()` runs in `setup()` (like `TestAll.ino`): calling it lazily from
-`loop()` on the BEGIN command wedged the NimBLE server task on the classic
-ESP32. So the firmware always advertises once booted; each board carries a
-distinct name (`HILpad esp32dev` / `esp32c3` / `esp32s3`) so the harness bonds
-the right one. The name is set at build time (`HIL_DEVICE_NAME` in
-`hil_profile.h`) and reported live over serial (`NAME?`). Keep it **≤ 18
-chars**: it shares the 31-byte legacy advertising packet with the flags,
-appearance and HID service UUID, and NimBLE drops the service UUID (then the
-name) once it overruns. The `local` profile defaults to `HILdev <board>`;
-override it per box with `$HIL_DEVICE_NAME` or `builder/build.sh --name "…"` —
-so a developer's board never collides with the rig, or with another dev, in a
-shared BLE space.
-
-Hand-test: `python3 -m serial.tools.miniterm <port> 115200`, type `PING`,
-`CONFIG?`, `CONN?`, `PRESS 5`, `AXIS x 16000`, `HAT 4 3`.
-
-## How pairing works
-
-BlueZ needs a registered agent to confirm even a no-MITM "Just Works" pairing,
-and an agent only lives as long as the `bluetoothctl` that registered it. BlueZ
-5.82 additionally drops discovered-but-unconnected devices the moment scanning
-stops, and its `NoInputNoOutput` agent still prompts `[agent] Accept pairing
-(yes/no)`. So `host/hil/bluetooth.py` keeps one long-lived `bluetoothctl`
-session (`BtCtl`) open for the whole run: it holds the agent, keeps discovery
-running, auto-answers any `(yes/no)` prompt with `yes`, and drops any bond it
-has no state record for (unknown provenance → re-pair).
-
-## ESP32-C3 serial bridge
-
-`hil_runner` writes the command protocol to `Serial`, and on the C3 with this
-rig's build (`ARDUINO_USB_CDC_ON_BOOT` unset → `0`) `Serial` is **UART0**
-(`GPIO21` TX / `GPIO20` RX), *not* the USB-C port. The USB-C connector on a C3 is
-the native USB-Serial/JTAG peripheral — great for flashing, but it carries no
-`hil_runner` I/O in this build, and even with CDC-on-boot it re-enumerates on
-every chip reset and `serial.Serial()` can wedge on the half-open handle.
-
-So the C3 wants **two interfaces**: flash over USB-C, talk over an external
-3.3 V USB-UART bridge on UART0. The harness supports a `flash_port` distinct
-from `port`:
-
-```toml
-[board.esp32c3]
-port       = "/dev/serial/by-id/usb-<CP2102-or-CH340-bridge>-if00-port0"   # UART0
-flash_port = "/dev/serial/by-id/usb-Espressif_USB_JTAG_serial_debug_unit_…-if00"  # USB-C
-```
-
-(`flash_port` defaults to `port`; `--flash-port` / `HIL_FLASH_PORT` override.)
-
-### Wiring — ESP32-C3 SuperMini
-
-The SuperMini has **no onboard USB-UART chip**, so an external adapter set to
-**3.3 V logic** (the C3 is not 5 V tolerant) is mandatory:
-
-| USB-UART adapter | C3 SuperMini | |
-|---|---|---|
-| `GND` | `GND` | common ground is required |
-| `TX` (adapter → C3) | `GPIO20` (U0RXD) | pin nearest the USB-C shell, one side |
-| `RX` (adapter ← C3) | `GPIO21` (U0TXD) | pin nearest the USB-C shell, other side |
-| `VCC` | **leave unconnected** | board is powered + flashed via USB-C |
-
-## ESP32-S3 dual-USB-C setup
-
-Same underlying story as the C3 — `esp32-s3-devkitc-1` sets `ARDUINO_USB_MODE=1`
-but not `ARDUINO_USB_CDC_ON_BOOT`, so `Serial` (hil_runner's command protocol)
-is **UART0**, not the native USB port — but boards like the **ESP32-S3-DevKitC-1**
-that expose **two USB-C connectors** already have the UART-bridge half of that
-story built in, no soldering required:
-
-| Port (silkscreen) | Interface | Use as |
-|---|---|---|
-| **"USB"** | native USB-OTG (the S3's built-in USB peripheral) | `flash_port` |
-| **"UART"** | onboard CP2102/CH340 bridge → UART0 | `port` |
-
-```toml
-[board.esp32s3]
-port       = "/dev/serial/by-id/usb-<CP2102-or-CH340-bridge>-if00-port0"  # "UART" port
-flash_port = "/dev/serial/by-id/usb-Espressif…-if00"                     # "USB" port
-```
-
-Plug **both** cables into the powered hub, `ls -l /dev/serial/by-id/` to tell
-them apart (the native port identifies as an Espressif device; the bridge as a
-Silicon Labs/CP210x or CH340), fill in both paths, and it behaves exactly like
-`esp32dev` — no `flash_port`/`port` juggling caveats beyond setting them once.
-Native-USB flashing is still capped at 115200 (same flakiness as the C3 —
-`tester/flash.py`'s `SLOW_CHIPS`).
-
-A single-USB-C S3 board (no separate UART bridge) is the C3 situation: it needs
-an external 3.3 V USB-UART adapter on UART0 — check your board's pinout for the
-`U0TXD`/`U0RXD` pins (not necessarily GPIO43/44; that's DevKitC-1-specific).
+- **SInput** (`sinput` profile): the raw reports under hid-generic, the
+  `hid-sinput` kernel driver, and what an SDL3 app sees, in
+  [`docs/sinput.md`](docs/sinput.md).
+- **Bluepad32 as a second host**: every board is checked by an ESP32 running
+  Bluepad32, in [`docs/observer-matrix.md`](docs/observer-matrix.md).
+- **A second Linux BLE host**: the suite plus kept-bond reconnect rounds from
+  another controller, kernel and BlueZ, in
+  [`docs/remote-ble-host.md`](docs/remote-ble-host.md).
+- **Latency / throughput** (`--bench`): [`docs/benchmarking.md`](docs/benchmarking.md).
 
 ## Known mapping quirks the tests pin down
 
@@ -388,280 +238,13 @@ an external 3.3 V USB-UART adapter on UART0 — check your board's pinout for th
 
 ## CI
 
-Two workflows:
-
-- **`.github/workflows/lint.yml`** — formatting + linting (ruff, shellcheck,
-  markdownlint, taplo, actionlint) via `pre-commit`. Runs on every push and PR,
-  no hardware. See [CONTRIBUTING.md](CONTRIBUTING.md).
-- **`.github/workflows/hil.yml`** — the hardware suite, below.
-
-`.github/workflows/hil.yml` runs entirely on **GitHub-hosted runners** — no
-self-hosted runner, no inbound ports on your network:
-
-- **build** — `pip install platformio`, `builder/build.sh`, upload the bundles.
-  All 3 boards (`esp32dev` + `esp32c3` + `esp32s3`) × the profiles for this
-  trigger: `default specials maxbtn` on a push, `+ minimal` on the weekly
-  schedule, or whatever a `profiles` dispatch input asks for.
-- **hil-test** — brings up an **ephemeral Tailscale node** for the job
-  (`tailscale/github-action`), `rsync`s the bundles to the tester over the
-  tailnet, `ssh`es in to **`git reset --hard`** the tester's own checkout to the
-  rig commit under test (`git clean -ffdx` keeps only the gitignored
-  `hil_config.local.toml`, so the checkout never drifts), runs the test batch,
-  pulls `results/` back (even on failure), and publishes the report.
-
-The **run page's Summary tab** gets a rolled-up view
-(`host/hil/summarize.py results/junit-*.xml`): a board × profile matrix with
-per-bundle test time, **test time per MCU**, a per-feature-area
-pass/fail/skip table across every bundle, failures inline, and the skips that
-look like a real gap (missing golden, unreadable hidraw, absent dep) — the
-routine "this profile has no rz axis" skips are counted, not listed. Times are
-the pytest phase only (the flash + first pair, in `tester/test.sh`, aren't in
-them). `dorny/test-reporter` still creates the per-test check that gates the job.
-
-**Two run modes.** Push, `repository_dispatch` (the library's correctness gate),
-and a plain `workflow_dispatch` run `tester/test-all.sh --by-board` — the parallel
-functional matrix, ~15 min. The sequential `--bench` latency/throughput sweep
-(~40 min, solo) runs only on the **weekly `schedule`** (Mondays 02:00 UTC /
-04:00 SAST) and on a `workflow_dispatch` with `bench: true` — its gates are
-loose, so gating every push on it wasn't worth the rig time. Regenerate
-`docs/bench/bench-table.md` from a bench run's `results/` at release time (see
-[RELEASE.md](RELEASE.md)).
-
-### Focused re-runs
-
-`workflow_dispatch` (Actions tab → **HIL** → Run workflow) takes, besides
-`lib_repo` / `lib_ref`:
-
-| input | effect |
-|---|---|
-| `boards` | space-separated subset to build + test (blank = all three) |
-| `profiles` | space-separated profile subset (blank = `default specials maxbtn`; the weekly schedule also builds `minimal`) |
-| `test_filter` | a pytest `-k` expression, e.g. `feature_report` or `battery or descriptor` (blank = whole suite) |
-| `bench` | run the sequential `--bench` sweep instead of the parallel functional matrix (~40 min) |
-
-Narrowing `boards` / `profiles` narrows the build matrix, and only the built
-bundles are pushed, so the flash + test set shrinks with it. So
-`boards=esp32s3`, `profiles=specials`, `test_filter=feature_report` flashes one
-bundle and runs a handful of tests (~10 min) — the fast path for chasing a single
-red test. Locally the same:
-`HIL_TEST_FILTER='battery or descriptor' tester/test-all.sh`, or just
-`tester/test.sh <bundle> -k battery`.
-
-### Parallel functional runs (`--by-board`)
-
-`tester/test-all.sh --by-board` runs one **lane per board** concurrently — each
-lane flashes + tests its own profiles sequentially, but the boards overlap. On
-the 3-board reference rig the old 18-bundle functional matrix ran in **~12 min**
-(measured, `-k "buttons or descriptor"`) versus ~35 min sequential — about 3x,
-bounded by the slowest board's lane. Every push now builds 3 profiles (9
-bundles), so it's quicker still.
-
-Only the timing-insensitive checks parallelise. `--by-board` **refuses
-`--bench`**: the latency / throughput sweep stays sequential and as close to solo
-as possible (with peers connected `clean_rate` drops ~25% — the `bench-table.md`
-**links** column flags it). Bench runs as its own pass — the weekly `schedule`
-and `workflow_dispatch -f bench=true` (see above).
-
-Why it's safe: the boards have independent serial channels and evdev nodes, and
-one BLE adapter carries three concurrent *functional* HID streams with zero
-dropped events (a 25-iteration 3-board soak, ~3900 button cycles, was clean).
-`conftest.py` serialises the two adapter-global operations with an `flock`:
-`state.json` writes, and pairing — the `BtCtl` session (one `bluetoothctl` agent)
-lives entirely inside the pair lock, so lanes never run two agents at once.
-
-This is the default `hil.yml` path (push, `repository_dispatch`). Locally:
-`tester/rig-lock.sh -- tester/test-all.sh --by-board`.
-
-### Rig lock / status
-
-One physical rig, so every run — CI **and** local (`run.sh`, `tester/test.sh`,
-`tester/test-all.sh`) — takes an `flock` on
-`~/.cache/esp32-hil/rig.lock` first. A second run **waits up to ~45 min**, then
-fails with the current holder's identity (who / what / commit / CI run URL). CI
-also keeps its `concurrency: hil-rig` group (a cheap CI-vs-CI guard); the lock is
-what stops CI and a local run from stomping each other (the `git reset --hard` on
-the tester checkout is the real hazard).
-
-```sh
-ssh <tester> ESP32-BLE-Gamepad-HIL/tester/rig-status.sh      # who/what is running now
-ssh <tester> ESP32-BLE-Gamepad-HIL/tester/rig-status.sh -f   # + the live log (blocks; Ctrl-C to stop)
-ssh <tester> ESP32-BLE-Gamepad-HIL/tester/rig-kill.sh        # abort whatever's running (asks first)
-ssh <tester> ESP32-BLE-Gamepad-HIL/tester/rig-kill.sh -y     # same, no prompt (scripts)
-tester/test.sh <bundle> --no-wait                          # fail immediately if busy
-tester/test.sh <bundle> --wait 300                         # give up after 5 min
-```
-
-`-f` (or `-v`) tails whatever's actually growing: all `results/lane-<board>.log`
-together under `--by-board`, or the one stamped `results/log-<board>-<profile>-
-<stamp>.txt` for a lone `tester/test.sh` run. Rig idle — no run in progress —
-just prints the last log's tail instead of blocking.
-
-`rig-kill.sh` sends `SIGTERM` to the *whole process group* of the recorded
-`HIL_RUN_PID` (falling back to `SIGKILL` after 15s) — non-interactive shells
-run with job control off, so every `&` background job test-all.sh spawns
-(`--by-board` lanes, the live tail, pytest, esptool) shares that one process
-group rather than getting its own, so one signal reaches all of it. It also
-folds the killed run into `rig-status.json`'s `last` (`rc=143`/`137`) so a
-follow-up `rig-status.sh` reads clean instead of a stale `BUSY`/`DEAD`.
-
-flock releases automatically when the holder dies — there's no stale lockfile. If
-a holder wedged and `rig-status.sh` shows its pid `DEAD` (already dead, no live
-process to signal), `rig-kill.sh` detects that and just clears the status; or
-clear the lock directly with `rm ~/.cache/esp32-hil/rig.lock` (or `flock -u`).
-
-### Rig hardware TODO
-
-Ideas from the 2026-09-11 rig-crash investigation (see project memory
-`hil-rig-usb-bus-crash-sep11`), not yet built — the activity LED / `TEMP?`
-above are the software half; these are physical additions:
-
-- **Per-MCU status LEDs**: firmware support landed for both — activity
-  (`LED ON\|OFF` + the automatic pulse-on-command) and connection (steady on
-  while BLE-connected), see "Serial protocol" above. Still needs actually
-  wiring an LED+resistor per board/per LED — full parts list, resistor
-  sizing, a pluggable move-between-boards approach, and per-board GPIO
-  conflicts to avoid: **`docs/rig-hardware.md`**. Once wired, set
-  `[board.<name>].led_pin`/`.conn_led_pin` in `hil_config.local.toml`, or
-  export `$HIL_LED_PIN_<BOARD>`/`$HIL_CONN_LED_PIN_<BOARD>` before building
-  (wins, no config edit — handy from a CI runner). Picked up by both
-  `builder/build.sh` (the bundle path CI/the tester use) and `conftest.py`'s
-  direct-from-source build.
-- **Ambient box temperature/humidity sensor** (e.g. BME280/SHT31 on I2C to
-  the Pi): cheap, and drops straight into `tester/rig-lock.sh`'s
-  `health-timeline-*.csv` sampler as one more column.
-- **Clean power-off button**: `dtoverlay=gpio-shutdown` in the Pi's
-  `config.txt` + a momentary switch on GPIO3/GND — no code, built into
-  Raspberry Pi OS, does a proper clean shutdown.
-- **Hard reset/power-cycle button**: no native reset line on the Pi, so this
-  means a relay or smart-plug cutting 5V. Pair it with `gpio-shutdown` (press
-  = clean shutdown first) rather than a raw kill switch — cutting power to a
-  live system is the same risk as the crash that prompted this list.
-
-#### Wish list
-
-Not committed purchases: the budget is limited, so these are ordered by how
-much they unlock per dollar, and found or reused parts come first. They are
-for combining this rig with the Bluepad32 HIL rig (a Bluepad32 ESP32 as a
-second observer next to BlueZ/SDL).
-
-- **Powered USB hub with per-port power switching**: one that
-  [`uhubctl`](https://github.com/mvp/uhubctl) can control port by port (check
-  its supported-hubs list; many hubs only switch all ports together, or not
-  at all). It replaces the current powered hub for the MCU boards; the
-  FTDI/serial bridges still go straight into the Pi (`docs/rig-build.md`).
-  It gives the rig:
-  - a real power cycle of one board, for disconnect/reconnect tests (a
-    serial RTS reset is not enough: an ESP32-C3 that is already connected
-    ignores it);
-  - recovery of a wedged board without touching the Pi or the other boards;
-  - idle boards powered off between runs, which also cuts wear.
-- **One more classic ESP32 dev board** (ESP32-D0WD, BR/EDR + BLE): the
-  Bluepad32 observer on the Pi, or a spare. Classic, not C3/S3, because
-  Bluepad32's BR/EDR paths need it. Cheapest item here; look for a spare one
-  before buying.
-
-**Rotate boards between roles** (gamepad under test, observer, spare) rather
-than keeping one board in one role for good. Every run reflashes the board
-under test, so rotating spreads flash erase cycles and USB-connector wear
-across boards, and keeps the spare known-good. Record which board is in which
-role in `hil_config.local.toml`.
-
-### Which boards run
-
-The build matrix is fixed, but a tester only flashes the boards it actually has.
-`host/hil/detect.py` decides: a board runs when it's `enabled` (default true;
-`[board.<b>] enabled = false` opts out), its `port` / `flash_port` are set (not
-`CHANGE-ME`), and the device node exists. `tester/test.sh` **SKIPs** a bundle
-whose board isn't present — a `SKIP` line in `results/run-verdicts.md`, exit 0,
-not a failure. So `esp32c3` and `esp32s3` ship with their ports still
-`CHANGE-ME` (build in CI, skip on a tester until you fill in a real board's —
-see [ESP32-C3 serial bridge](#esp32-c3-serial-bridge) /
-[ESP32-S3 dual-USB-C setup](#esp32-s3-dual-usb-c-setup)), and a newly-wired
-board starts running with no CI change. All three are verified green on the
-reference rig (Raspberry Pi 3B+ — photos and what it takes to run all three
-concurrently: `docs/rig-build.md`).
-
-```bash
-PYTHONPATH=host python3 -m hil.detect            # table of present / absent + why
-PYTHONPATH=host python3 -m hil.detect --json
-```
-
-The tester is a plain **SSH target** on the tailnet, not a runner — nothing
-untrusted executes on it directly, and its own `hil_config.local.toml` (real
-serial ports) is never overwritten.
-
-### Setup
-
-1. **Tailscale on the tester**: `tester/bootstrap-host.sh` installs it; then
-   `sudo tailscale up` (tag it, e.g. `--advertise-tags=tag:hil-rig`). Note its
-   MagicDNS name.
-2. **Tailscale ACL**: allow `tag:ci` → the tester on `tcp:22`, e.g.
-
-   ```jsonc
-   "acls": [
-     { "action": "accept", "src": ["tag:ci"], "dst": ["tag:hil-rig:22"] }
-   ],
-   "tagOwners": { "tag:ci": ["autogroup:admin"], "tag:hil-rig": ["autogroup:admin"] }
-   ```
-
-3. **OAuth client** (Tailscale admin → Settings → OAuth clients): scope
-   *Auth Keys* (write), tag `tag:ci`. → `TS_OAUTH_CLIENT_ID` / `TS_OAUTH_SECRET`.
-4. **Repo secrets**: `TS_OAUTH_CLIENT_ID`, `TS_OAUTH_SECRET`, `HIL_TESTER_HOST`
-   (the MagicDNS name), `HIL_TESTER_USER`, `HIL_TESTER_SSH_KEY` (a
-   passphrase-less key in the tester user's `~/.ssh/authorized_keys`).
-5. **Forks only** — set repo **variable** `HIL_RIG_ENABLED=true`. `hil.yml` /
-   `release.yml` run unconditionally in `LeeNX/ESP32-BLE-Gamepad-HIL`; in a fork
-   they skip until this is set, so a fork with no tester wired shows a clean
-   skipped run rather than a red one on the missing Tailscale secret.
-6. **Dispatch token** — this lives on the repo that *triggers* your rig, not the
-   rig repo. See [The dispatch token](#the-dispatch-token) below.
-
-#### The dispatch token
-
-`hil.yml` / `release.yml` here are driven by a `repository_dispatch` (or a manual
-dispatch) from a **library** repo — a fork of `ESP32-BLE-Gamepad` running its
-`.github/workflows/hil.yml`. That repo authenticates with a **`HIL_DISPATCH_TOKEN`**
-secret it holds: a PAT for **your** rig repo with **Contents: write** (POST the
-dispatch) + **Actions: read** (poll the run).
-
-Create it — fine-grained PAT, by someone with write on the rig repo:
-
-1. github.com → your avatar → **Settings** → **Developer settings** → **Personal
-   access tokens** → **Fine-grained tokens** → **Generate new token**
-2. **Resource owner**: your rig repo's owner (if an org, approve the token in its
-   settings afterwards)
-3. **Repository access** → *Only select repositories* → your
-   `ESP32-BLE-Gamepad-HIL` fork
-4. **Permissions → Repository permissions**: **Contents** → *Read and write*;
-   **Actions** → *Read-only* (*Metadata: Read-only* is added automatically)
-5. Set an **expiration** you'll rotate before — an expired token fails the
-   library's dispatch step with `HIL_DISPATCH_TOKEN … is not set`
-6. **Generate token**, copy it
-
-Add it as an **Actions secret** named `HIL_DISPATCH_TOKEN` on the library repo
-(its Settings → Secrets and variables → Actions → Secrets). Classic-PAT
-alternative: **Generate new token (classic)** with the `repo` scope — broader
-than needed; prefer fine-grained.
-
-The library's `hil.yml` hardcodes the rig it dispatches to
-(`RIG_REPO: LeeNX/ESP32-BLE-Gamepad-HIL`) — point that at your fork. `release.yml`'s
-firmware-attach job already reads `vars.HIL_RIG_REPO` / `HIL_RIG_REF`.
-
-**Which library ref gets built** — `hil.yml` and `release.yml` resolve it in this
-order: an explicit `lib_repo` / `lib_ref` dispatch input → the
-`repository_dispatch` payload (the library repo passes the ref under test) →
-repo **variables** `HIL_LIB_REPO` / `HIL_LIB_REF` → the built-in
-`LeeNX/ESP32-BLE-Gamepad` @ `master`. The variables are an escape hatch for
-pinning a fork/branch — e.g. while a library change `hil_runner` needs is still
-unmerged.
-
-Triggers: push to `main` / `hil-*`, manual dispatch (with `lib_repo` / `lib_ref`
-inputs), or `repository_dispatch` type `hil` from the library repo. A
-`concurrency` group serialises runs — there's one physical rig.
-
-**Untrusted code**: the build job compiles whatever library ref it's handed and
-the test job flashes it to hardware. Keep the triggers to same-repo pushes +
-manual dispatch; don't run it automatically on PRs from forks.
+`hil.yml` builds the firmware on GitHub-hosted runners and reaches the rig over
+an ephemeral Tailscale node (no self-hosted runner, no inbound ports). Three
+test targets run one after another on the shared boards: **x64** (the rig as
+BLE host), **bp32** (the observer matrix) and **arm64** (a Raspberry Pi as a
+second BLE host). A push that only changes docs doesn't take the rig. Run
+modes, focused re-runs, the rig lock, and how to wire up your own rig and
+library repo: [`docs/ci.md`](docs/ci.md).
 
 ## Releases
 
@@ -669,8 +252,9 @@ The rig is versioned independently of the library — [SemVer](https://semver.or
 tags, a [CHANGELOG](CHANGELOG.md), and a GitHub Release per tag carrying:
 
 - **`…-firmware-vX.Y.Z.tar.gz`** — the whole `board × profile` bundle set
-  (prebuilt `.bin`s + manifests), `golden/*.hiddesc`, and `index.json` (rig +
-  library commit). Flash it and run the suite with no PlatformIO — see
+  (prebuilt `.bin`s + manifests), the Bluepad32 observer bundles
+  (`firmware-bundles/matrix/`), `golden/*.hiddesc`, and `index.json` (rig,
+  library and Bluepad32 commits). Flash it and run the suite with no PlatformIO — see
   [REPRODUCE.md](REPRODUCE.md).
 - **`…-suite-vX.Y.Z.tar.gz`** — a standalone copy of the pytest suite.
 
@@ -682,51 +266,30 @@ HIL-validated with.
 
 ## Desktop tester (macOS / Windows)
 
-The Linux rig asserts against `evdev` / BlueZ / `hidraw` — Linux-only. The
-**portable slice** of it lives in [`desktop/`](desktop/): the checks that ride
-the `hil_runner` USB-serial channel, plus a behavioural layer read through SDL
-and hidapi, which are cross-platform. It is not a fork — it imports the rig's
-`hil.serialdev` / `hil.hidraw` and reuses `firmware/golden/` directly.
-[`desktop/README.md`](desktop/README.md) is the full setup and rationale; the
-short version:
+The Linux rig asserts against `evdev` / BlueZ / `hidraw`. The **portable
+slice** lives in [`desktop/`](desktop/): the checks that ride the `hil_runner`
+USB-serial channel, plus what a game sees through SDL and hidapi. It imports
+the rig's own `hil.serialdev` / `hil.hidraw` and `firmware/golden/`.
+Green on macOS, not yet run on Windows; the first BLE pair is a one-time click
+(`desktop/pair-assist.py`). Setup and status: [`desktop/README.md`](desktop/README.md).
 
-| Marker | Reads | Needs |
-|---|---|---|
-| `-m serial_only` | the `hil_runner` serial channel — descriptor generation (`RMAP?` vs golden), report sizing, DIS / PnP, advertised name (`NAME?`), protocol round-trips | `pyserial` + a flashed board. No BLE. |
-| `-m sdl` | the DUT as an SDL joystick (pygame) — buttons one-to-one, axes monotonic with −1/0/+1 endpoints, all 8 hat directions. "What a game sees." | board bonded to this host |
-| `-m hid` | raw HID input reports off the device (hidapi), decoded against the report layout — pins firmware + descriptor + transport | board bonded to this host |
-| `-m latency` (opt-in) | `TPRESS` → timed hidapi read; p50 / p90 / p99 for BLE-air and end-to-end | board bonded to this host |
+## Docs
 
-**Platform status:**
-
-- **macOS** — all four levels run green against a wired board (developed on
-  macOS 26 / `esp32dev`). SDL is actually a *cleaner* view than the rig's
-  evdev: every hat surfaces (evdev only makes `ABS_HAT0`), all 8 axis slots
-  respond, all 64 buttons enumerate one-to-one — with the library's
-  reversed-hat quirk pinned (firmware hat `h` = SDL hat `n − h`).
-- **Windows** — the deps are cross-platform wheels and the code paths are
-  `sys.platform`-neutral, but **it has not been run on Windows yet**. `COM*`
-  ports, `Get-PnpDevice -Class Ports`, and *Settings ▸ Bluetooth ▸ Add device*
-  for the first pair are the expected substitutions.
-
-**Still manual / not done:**
-
-- **The first BLE bond.** macOS and Windows hand a bonded BLE-HID device to the
-  OS HID stack, so an app can't cleanly initiate pairing — it's a one-time
-  click in System Settings / Windows Bluetooth. `desktop/pair-assist.py` reads
-  the board over serial, names the exact entry to click, and waits on `CONN?`;
-  `--clear-bonds`, and (macOS) `--reconnect` to refresh a stale bond after a
-  re-flash.
-- **GATT reads** (Device Info / PnP / Battery over CoreBluetooth / WinRT) — the
-  rig does these over BlueZ D-Bus; no host-native backend on the desktop side
-  yet, so DIS / PnP are checked over the serial channel instead.
-- **CI.** A hosted Mac / Windows runner needs a logged-in GUI session for BLE
-  and, on macOS, a pre-provisioned Input Monitoring grant — more friction than
-  the Linux path. For now the desktop tester is run by hand before a release;
-  `lint.yml`'s `desktop-collect` job only guards that the imports and fixtures
-  still resolve on Linux.
-
-Latency numbers from `-m latency` are **not directly comparable** to the rig's
-— the rig times off the kernel evdev timestamp, the desktop path off a
-userspace hidapi read, so it runs a few ms high and jittier. Good for same-box
-regression, not absolute air-time.
+| Page | What |
+|---|---|
+| [`docs/rig-setup.md`](docs/rig-setup.md) | setting up each host: tools, services, the bootstrap scripts, Raspberry Pi microSD care |
+| [`docs/rig-build.md`](docs/rig-build.md) | the reference rig, photos, minimum specs, a Pi build |
+| [`docs/rig-host-selection.md`](docs/rig-host-selection.md) | buyer's guide: host, USB hubs, Bluetooth, power, tracking down USB resets |
+| [`docs/hardware-tested.md`](docs/hardware-tested.md) | every part tried on the rig, what didn't work and why |
+| [`docs/rig-hardware.md`](docs/rig-hardware.md) | wiring the status LEDs |
+| [`docs/boards.md`](docs/boards.md) | the ESP32-C3 serial bridge and the ESP32-S3's two USB-C ports |
+| [`docs/serial-protocol.md`](docs/serial-protocol.md) | every `hil_runner` command, and how pairing works |
+| [`docs/sinput.md`](docs/sinput.md) | the `sinput` profile: hid-generic, the kernel driver, SDL3 |
+| [`docs/observer-matrix.md`](docs/observer-matrix.md) | Bluepad32 as a second host |
+| [`docs/remote-ble-host.md`](docs/remote-ble-host.md) | testing from a second Linux BLE host, by hand and as CI's arm64 target |
+| [`docs/benchmarking.md`](docs/benchmarking.md) | `--bench`: what it measures, findings; snapshot in [`docs/bench/`](docs/bench/) |
+| [`docs/ci.md`](docs/ci.md) | the workflows, run modes, rig lock, wiring CI to your own rig |
+| [`docs/multislot-ota.md`](docs/multislot-ota.md) | OTA slots: flashing without a full write |
+| [`docs/bluez-cache-fsync.md`](docs/bluez-cache-fsync.md) | the BlueZ input stall on slow storage, root-caused |
+| [`docs/TODO.md`](docs/TODO.md) | coverage gaps and ideas, easiest first |
+| [`RELEASE.md`](RELEASE.md), [`REPRODUCE.md`](REPRODUCE.md), [`CONTRIBUTING.md`](CONTRIBUTING.md) | cutting a release, re-running one, contributing |

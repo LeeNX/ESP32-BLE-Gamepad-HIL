@@ -9,6 +9,7 @@ import fcntl
 import json
 import os
 import pathlib
+import re
 import subprocess
 import sys
 import time
@@ -18,12 +19,20 @@ import pytest
 
 REPO = pathlib.Path(__file__).resolve().parent
 sys.path.insert(0, str(REPO / "host"))
-from hil import bluetooth  # noqa: E402
+from hil import bluetooth, hidraw, identity  # noqa: E402
 from hil.config import load as load_config  # noqa: E402
 from hil.evdev_utils import Capture, find_all_nodes, find_gamepad  # noqa: E402
-from hil.serialdev import SerialDev  # noqa: E402
+from hil.mcustats import McuLog  # noqa: E402
+from hil.rssilog import RssiLog  # noqa: E402
+from hil.serialdev import SerialDev, SerialError  # noqa: E402
 
-STATE = pathlib.Path.home() / ".cache" / "esp32-hil" / "state.json"
+# $XDG_CACHE_HOME like the rig lock and the slot cache (tester/rig-lock.sh, tester/flash.py), so a run that moves the
+# cache (tester/idle-soak.sh --ram-cache, to keep an SD card out of it) moves this with it.
+STATE = (
+    pathlib.Path(os.environ.get("XDG_CACHE_HOME") or (pathlib.Path.home() / ".cache"))
+    / "esp32-hil"
+    / "state.json"
+)
 
 # pytest.exit() returncode for a firmware/bundle libsha MISMATCH (dut fixture,
 # --bench only). A value distinct from pytest's own exit codes (0-5) and
@@ -62,6 +71,13 @@ def pytest_addoption(parser):
     )
     parser.addoption("--repair", action="store_true", help="drop the existing bond and pair fresh")
     parser.addoption(
+        "--device-name",
+        default=None,
+        help="the name the board advertises, when it was built with a --name / $HIL_DEVICE_NAME "
+        "override and --no-flash leaves no bundle manifest to say so (tester/remote-host-check.sh "
+        "passes what the board reports with NAME?)",
+    )
+    parser.addoption(
         "--bench",
         action="store_true",
         help="run the slow latency/throughput benchmark tests "
@@ -97,7 +113,7 @@ def rigcfg(pytestconfig):
         b["profile"] = pytestconfig.getoption("profile")
     # flash_port defaults to the command port -- only boards whose flash channel
     # and command channel are physically different interfaces set it (esp32-c3
-    # with an external UART bridge; see README "ESP32-C3 serial bridge").
+    # with an external UART bridge; see docs/boards.md "ESP32-C3 serial bridge").
     b["flash_port"] = pytestconfig.getoption("flash_port") or b.get("flash_port") or b["port"]
     # The name the firmware advertises with no --name / $HIL_DEVICE_NAME override:
     # "<rig.device_name> <board>", except the `local` dev profile which uses
@@ -105,7 +121,16 @@ def rigcfg(pytestconfig):
     # actual override is carried in the bundle manifest -- see the `manifest`
     # fixture and test_connection.py::test_advertised_name.
     prefix = "HILdev" if b.get("profile") == "local" else cfg["rig"]["device_name"]
-    b["device_name"] = f"{prefix} {board}"
+    # [board.<b>] ble_name: the name this host gives the board (hil/identity.py sets it on the board at setup), so
+    # two boards of one kind in range of each other don't share one.
+    # Trimmed: the firmware trims the NAME argument, so " pad " would be stored and advertised as "pad".
+    if b.get("ble_name"):
+        b["ble_name"] = b["ble_name"].strip()
+    b["device_name"] = (
+        (pytestconfig.getoption("device_name") or "").strip()
+        or b.get("ble_name")
+        or f"{prefix} {board}"
+    )
     for key in ("port", "flash_port"):
         if "CHANGE-ME" in b[key]:
             pytest.exit(
@@ -121,15 +146,20 @@ PROFILE_ENV_SUFFIX = {
     "specials": "-specials",
     "minimal": "-minimal",
     "maxbtn": "-maxbtn",
+    "maxfeat": "-maxfeat",
+    "sinput": "-sinput",
     "local": "-local",  # ad-hoc dev profile -- not in CI; see firmware/include/hil_profile.h
 }
 
 
-def _flash_bundle(bundle_dir, port):
-    """TESTER path: flash a prebuilt bundle with esptool (no PlatformIO)."""
+def _flash_bundle(bundle_dir, port, console_port=""):
+    """TESTER path: flash a prebuilt bundle with esptool (no PlatformIO) -- or, on a multi-slot board already
+    holding its app, switch to it over the console (tester/flash.py)."""
     bundle = pathlib.Path(bundle_dir)
     manifest = json.loads((bundle / "manifest.json").read_text())
     cmd = [sys.executable, str(REPO / "tester" / "flash.py"), str(bundle), "--port", port]
+    if console_port:
+        cmd += ["--console-port", console_port]
     print(
         f"\n[firmware] bundle {bundle.name}  ({manifest['lib_describe']}, "
         f"profile={manifest['profile']})"
@@ -149,7 +179,7 @@ def firmware(rigcfg, pytestconfig):
         return env_name  # --no-flash wins over everything
 
     if bundle:
-        manifest = _flash_bundle(bundle, rigcfg["flash_port"])
+        manifest = _flash_bundle(bundle, rigcfg["flash_port"], rigcfg["port"])
         if manifest["board"] != rigcfg["name"] or manifest["profile"] != rigcfg["profile"]:
             pytest.exit(
                 f"bundle is {manifest['board']}/{manifest['profile']}, "
@@ -173,19 +203,28 @@ def firmware(rigcfg, pytestconfig):
     ]
     # platformio.ini resolves the library-under-test via symlink://${sysenv.HIL_LIB_DIR}
     env = {**os.environ, "HIL_LIB_DIR": rigcfg["rig"].get("lib_dir", "")}
-    # Status LED GPIOs (docs/rig-hardware.md, README "Rig hardware TODO"):
+    # Status LED GPIOs (docs/rig-hardware.md, docs/TODO.md "Rig hardware"):
     # $HIL_LED_PIN_<BOARD> / $HIL_CONN_LED_PIN_<BOARD> win over hil_config.toml
     # [board.*].led_pin/.conn_led_pin -- same precedence as builder/build.sh,
     # for parity between the bundle-build path (used on the tester) and this
     # direct-from-source one.
     board_upper = rigcfg["name"].upper()
     led_flags = []
-    led_pin = os.environ.get(f"HIL_LED_PIN_{board_upper}") or rigcfg.get("led_pin")
-    if led_pin:
-        led_flags.append(f"-DHIL_LED_PIN={led_pin}")
+    led_pin = str(os.environ.get(f"HIL_LED_PIN_{board_upper}") or rigcfg.get("led_pin") or "")
+    # `RGB<gpio>` (RGB48 / rgb:48) = a WS2812-style RGB LED (builder/build.sh has the same rule).
+    rgb = re.fullmatch(r"rgb:?(\d+)", led_pin, re.IGNORECASE)
+    # int(): emit decimal, so "RGB010" is GPIO10, not the C octal literal 010 (= 8). Same as builder/led-pin.sh.
+    if rgb:
+        led_flags += [f"-DHIL_LED_PIN={int(rgb.group(1))}", "-DHIL_LED_RGB"]
+    elif led_pin.isdigit():
+        led_flags.append(f"-DHIL_LED_PIN={int(led_pin)}")
+    elif led_pin:
+        raise ValueError(f"led_pin {led_pin!r} for {board_upper} is neither <gpio> nor RGB<gpio>")
     conn_led_pin = os.environ.get(f"HIL_CONN_LED_PIN_{board_upper}") or rigcfg.get("conn_led_pin")
     if conn_led_pin:
-        led_flags.append(f"-DHIL_CONN_LED_PIN={conn_led_pin}")
+        if not str(conn_led_pin).isdigit():
+            raise ValueError(f"conn_led_pin {conn_led_pin!r} for {board_upper} is not a <gpio>")
+        led_flags.append(f"-DHIL_CONN_LED_PIN={int(conn_led_pin)}")
     if led_flags:
         env["PLATFORMIO_BUILD_FLAGS"] = (
             f"{env.get('PLATFORMIO_BUILD_FLAGS', '')} {' '.join(led_flags)}".strip()
@@ -203,6 +242,16 @@ def firmware(rigcfg, pytestconfig):
         pytest.exit(f"firmware build/upload failed:\n{r.stdout[-4000:]}\n{r.stderr[-2000:]}")
     time.sleep(2)  # let the board reboot into the new image
     return env_name
+
+
+@pytest.fixture(scope="session")
+def expected_name(rigcfg, manifest, pytestconfig):
+    """The name the board should advertise: a name set for this run (--device-name, or [board.<b>] ble_name -- the
+    harness stores it on the board at setup, hil/identity.py), else the bundle's build-time override (--name, in its
+    manifest), else the firmware's built-in name."""
+    if pytestconfig.getoption("device_name") or rigcfg.get("ble_name"):
+        return rigcfg["device_name"]
+    return manifest.get("device_name") or rigcfg["device_name"]
 
 
 @pytest.fixture(scope="session")
@@ -263,7 +312,29 @@ def dut(rigcfg, firmware, manifest, pytestconfig):
             d.close()
             pytest.exit(f"[dut] MISMATCH: {msg}", returncode=HIL_MISMATCH_EXIT)
         print(f"[dut] WARNING: {msg}")
+    # The name the board advertises and the hosts it accepts (hil/identity.py): ble_name (or the built-in name), and
+    # this host's adapter only -- before anything pairs, so no other host can take the board, and this host can't
+    # take another board of the same kind by name. rig.ble_allow = false lets any host connect.
+    identity.prepare(
+        d,
+        # --device-name names the board for this run: set the board to it (and look for it), rather than clear it.
+        name=rigcfg["device_name"]
+        if pytestconfig.getoption("device_name")
+        else rigcfg.get("ble_name"),
+        allow=identity.NOT_SET if rigcfg["rig"].get("ble_allow", True) else (),
+    )
+    # MCU health log (hil/mcustats.py): a "boot" sample now, before BEGIN and pairing -- the board is only
+    # advertising -- then one before every test (_mcu_sample) and an "end" sample plus a TASKS? snapshot here.
+    d.mcu = McuLog(REPO / "results" / f"mcu-{rigcfg['name']}-{want}.csv", rigcfg["name"], want)
+    d.mcu.sample(d, "boot")
     yield d
+    d.mcu.sample(d, "end")
+    d.mcu.tasks(d)
+    if d.junk_bytes or d.failed_attempts:
+        # Recovered from, or the run would have failed -- but a serial path that needs it is worth knowing about.
+        print(
+            f"\n[dut] serial path: {d.failed_attempts} failed command attempts, {d.junk_bytes} junk bytes dropped"
+        )
     d.close()
 
 
@@ -310,6 +381,65 @@ def _merge_state(name, entry):
         STATE.write_text(json.dumps(s, indent=2))
 
 
+def _reconnect_bond(name, mac, connected_dut, timeout=90):
+    """--no-pair (phase 2 of a --by-board run) trusts the link phase 1 left
+    up. If it dropped in between -- seen on mimir-u26: the Intel controller
+    wedging during another lane's pairing ("hci0: Controller not accepting
+    commands anymore" -> injected hardware error -> every LE link reset),
+    after which BlueZ's trusted-bond auto-reconnect brought some boards back
+    but not all -- nothing in phase 2 would ever reconnect it, so every
+    retry of the bundle failed identically at the evdev wait. Reconnect the
+    existing bond instead (never re-pair: --no-pair lanes run in parallel,
+    and a fresh pair is phase 1's job). A no-op when the link is up."""
+    if bluetooth.is_connected(mac):
+        return
+    if not bluetooth.is_bonded(mac):
+        raise RuntimeError(
+            f"--no-pair: {name} ({mac}) has no bond any more -- nothing to reconnect; "
+            "re-run without --no-pair to pair it fresh"
+        )
+    print(f"\n[bt] {name} ({mac}) not connected -- reconnecting the existing bond")
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        # short-lived BtCtl under the lock -- one agent at a time (see bt_mac)
+        with _flock("pair.lock"), bluetooth.BtCtl() as btctl:
+            if not bluetooth.is_connected(mac):
+                btctl.connect(mac)
+            if bluetooth.is_connected(mac):
+                # re-trust so _recover_link's mid-run auto-reconnect works too
+                btctl.send(f"trust {mac}")
+        if bluetooth.is_connected(mac) and bluetooth.wait_services_resolved(mac):
+            try:
+                connected_dut.wait_connected(timeout=5)
+            except Exception:  # noqa: BLE001 -- the evdev wait below is the real check
+                pass
+            try:
+                find_gamepad(name, timeout=15).close()
+            except TimeoutError:
+                continue
+            print(f"[bt] {name} reconnected")
+            return
+        time.sleep(2)
+    raise RuntimeError(
+        f"--no-pair: {name} ({mac}) dropped its link and did not reconnect within {timeout}s "
+        f"(DUT reports {'connected' if connected_dut.connected() else 'not connected'})"
+    )
+
+
+def _stale_descriptor(mac, dut):
+    """How the kernel's HID descriptor for `mac` differs from the one the firmware generated (`RMAP?`), as a short
+    string -- or None when they match, or when either side can't be read (test_descriptor says why)."""
+    node = hidraw.find_node(mac=mac)
+    if not node:
+        return None
+    try:
+        kern = hidraw.descriptor_via_sysfs(node)
+        fw = dut.report_descriptor()
+    except (OSError, SerialError):
+        return None
+    return None if kern == fw else f"kernel {len(kern)}B, firmware {len(fw)}B"
+
+
 @pytest.fixture(scope="session")
 def bt_mac(rigcfg, connected_dut, pytestconfig):
     name = rigcfg["device_name"]
@@ -322,10 +452,26 @@ def bt_mac(rigcfg, connected_dut, pytestconfig):
     want_fresh = pytestconfig.getoption("repair") or (
         bool(prev) and prev.get("profile") != rigcfg["profile"]
     )
+    # The board's advertising RSSI on this host before every connect and after the teardown disconnect
+    # (hil/rssilog.py; BtCtl records it). Best effort: no adapter here means pairing fails below anyway.
+    try:
+        adapter_addr = bluetooth.adapter()[1]
+    except Exception:  # noqa: BLE001
+        adapter_addr = ""
+    bluetooth.rssi_recorder = RssiLog(
+        REPO / "results" / f"rssi-{rigcfg['name']}-{rigcfg['profile']}.csv",
+        rigcfg["name"],
+        rigcfg["profile"],
+        adapter_addr,
+    )
 
     if pytestconfig.getoption("no_pair") and prev.get("mac") and not want_fresh:
-        yield prev["mac"]  # no BtCtl at all -- lets --by-board lanes stay independent
-        return  # didn't touch the link this session -- not ours to disconnect
+        # Normally no BtCtl at all -- lets --by-board lanes stay independent.
+        # Only if the link phase 1 left up has since dropped does this touch
+        # the adapter (see _reconnect_bond).
+        _reconnect_bond(name, prev["mac"], connected_dut)
+        yield prev["mac"]
+        return  # phase 1 owns this link's teardown -- not ours to disconnect
 
     # One board pairs at a time: `remove`/`pair` and BlueZ discovery are
     # adapter-global, and a second bluetoothctl agent confuses bluetoothd
@@ -359,6 +505,41 @@ def bt_mac(rigcfg, connected_dut, pytestconfig):
     # no wait of its own, so block here until the node genuinely exists --
     # otherwise it's only ever phase 1 (here) racing it, not phase 2 too.
     find_gamepad(name, timeout=30).close()
+
+    # The kernel must hold the descriptor this firmware generates, and nothing later in the run can fix it if it
+    # doesn't: phase 2 and its retries all reuse this link. The one case seen (mimir 2026-12-01) was a stale UHID
+    # device bluetoothd left behind, which hidraw.find_node now steps around; a mismatch on the newest device has no
+    # known cause, so re-pair from scratch once and say so. Best effort: if the re-pair itself fails, carry on and let
+    # test_descriptor's test_kernel_received_intact (and whatever else breaks) report it.
+    nodes = hidraw.find_nodes(mac=mac)
+    if len(nodes) > 1:
+        print(
+            f"[bt] {name}: {len(nodes)} HID devices for {mac} ({', '.join(nodes)}): bluetoothd left a stale "
+            f"one behind; using the newest, {nodes[0]}. `sudo systemctl restart bluetooth` clears it."
+        )
+    stale = _stale_descriptor(mac, connected_dut)
+    if stale:
+        print(
+            f"[bt] {name}: the kernel holds a stale HID descriptor ({stale}); re-pairing from scratch"
+        )
+        try:
+            with _flock("pair.lock"):
+                with bluetooth.BtCtl() as btctl:
+                    mac = bluetooth.ensure_paired(btctl, name, known_mac=None, want_fresh=True)
+                    connected_dut.wait_connected()
+            find_gamepad(name, timeout=30).close()
+        # SerialError is a RuntimeError; a hung busctl in forget/remove is a TimeoutExpired
+        except (RuntimeError, TimeoutError, subprocess.TimeoutExpired) as e:
+            print(
+                f"[bt] {name}: the re-pair failed ({e}); carrying on, the tests will report the state"
+            )
+        else:
+            stale = _stale_descriptor(mac, connected_dut)
+            print(
+                f"[bt] {name}: after the re-pair: "
+                + (f"still stale ({stale})" if stale else "descriptor OK")
+            )
+
     _merge_state(name, {"mac": mac, "profile": rigcfg["profile"]})
     print(f"[bt] {name} -> {mac}")
     yield mac
@@ -388,6 +569,9 @@ def bt_mac(rigcfg, connected_dut, pytestconfig):
         with _flock("pair.lock"):
             bluetooth.untrust(mac)
             bluetooth.disconnect(mac)
+            # Back to advertising: what the host hears from it now (a short scan, so under the lock too).
+            with bluetooth.BtCtl() as btctl:
+                btctl.note_rssi_after_disconnect(mac)
         print(f"[bt] disconnected {mac} (bond kept, untrusted)")
     except Exception as e:  # noqa: BLE001
         print(f"[bt] WARNING: failed to disconnect {mac} after the run: {e}")
@@ -490,4 +674,17 @@ def _reset(request):
             )
         dut.reset()
         cap.drain()
+    yield
+
+
+# --- MCU health sample per test ----------------------------------------------
+@pytest.fixture(autouse=True)
+def _mcu_sample(request):
+    """One STATS? before every test that talks to the board (hil/mcustats.py): temperature, CPU and BLE load,
+    heap. Taken before the test body, so its ~5 ms on the MCU never lands inside a timed measurement."""
+    if "dut" in request.fixturenames:
+        dut = request.getfixturevalue("dut")
+        mcu = getattr(dut, "mcu", None)
+        if mcu is not None:
+            mcu.sample(dut, "test", request.node.name)
     yield

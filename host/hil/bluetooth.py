@@ -14,12 +14,24 @@ session (`BtCtl`):
    issued after `scan off` fails with "not available". `BtCtl` therefore keeps
    discovery running for its whole lifetime and only stops it in `close()`.
 
-Read-only queries (`info`, `devices`) still shell out one-shot.
+One-shot queries and actions (bonded? connected? trust, disconnect, remove)
+go straight to BlueZ's D-Bus objects via `busctl`, addressed under the chosen
+adapter's object path -- a one-shot `bluetoothctl info` / `devices` can only
+ever see bluetoothd's *default* controller.
 
-Manual equivalent: `bluetoothctl` -> `scan on` / `pair` / `trust` / `connect`
-(answer the pairing prompt `yes`); see README "Setup / Tester".
+**Which adapter.** `HIL_BT_ADAPTER` (env) picks the controller: an hci name
+(`hci1`) or, better, its BD address (`18:69:45:F3:4C:D3`) -- the address
+survives re-enumeration, the index doesn't. Unset: the only controller if
+there's just one, else `hci0` (with a warning). `python -m hil.bluetooth
+adapter` prints what that resolves to. See docs/rig-setup.md "Bluetooth adapter".
+
+Manual equivalent: `bluetoothctl` -> `select <addr>` / `scan on` / `pair` /
+`trust` / `connect` (answer the pairing prompt `yes`); see docs/rig-setup.md
+"Tester".
 """
 
+import functools
+import json
 import os
 import re
 import subprocess
@@ -28,28 +40,247 @@ import threading
 import time
 from collections import deque
 
+from hil.names import name_matches
+
 _ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
+
+ADAPTER_ENV = "HIL_BT_ADAPTER"
+_BLUEZ = "org.bluez"
+_HCI_PATH = re.compile(r"^/org/bluez/(hci\d+)$")
+_MAC = re.compile(r"^[0-9A-Fa-f]{2}(:[0-9A-Fa-f]{2}){5}$")
 
 
 def _run(args, timeout=15):
     return subprocess.run(args, capture_output=True, text=True, timeout=timeout)
 
 
-def info(mac):
-    return _run(["bluetoothctl", "info", mac]).stdout
+def _busctl_value(out):
+    """`busctl get-property` prints `s "18:69:.."` / `b true` -- the value part."""
+    v = out.strip().split(" ", 1)[-1]
+    return v[1:-1] if v.startswith('"') and v.endswith('"') else v
+
+
+def _get_prop(path, iface, prop):
+    """One D-Bus property as busctl's text value, or None if the object (or the
+    property) doesn't exist -- e.g. a device BlueZ has never seen."""
+    r = _run(["busctl", "get-property", _BLUEZ, path, iface, prop])
+    return _busctl_value(r.stdout) if r.returncode == 0 else None
+
+
+def adapters():
+    """{hciN: BD address} for every controller bluetoothd has registered."""
+    r = _run(["busctl", "--list", "tree", _BLUEZ])
+    found = {}
+    for line in r.stdout.splitlines():
+        m = _HCI_PATH.match(line.strip())
+        if m:
+            found[m.group(1)] = _get_prop(line.strip(), "org.bluez.Adapter1", "Address")
+    return found
+
+
+@functools.lru_cache(maxsize=1)
+def adapter():
+    """(hci name, BD address) of the controller every helper here uses -- see
+    the module docstring. Cached for the process: restart_adapter() clears it,
+    since that's the one place a controller can come back under a new index."""
+    found = adapters()
+    want = os.environ.get(ADAPTER_ENV, "").strip()
+    if want:
+        for name, addr in found.items():
+            if want.lower() in (name.lower(), (addr or "").lower()):
+                return name, addr
+        kind = "address" if _MAC.match(want) else "name"
+        raise RuntimeError(
+            f"{ADAPTER_ENV}={want!r} matches no bluetooth controller by {kind} "
+            f"(bluetoothd has: {found or 'none'}) -- adapter unplugged or disabled?"
+        )
+    if not found:
+        raise RuntimeError(
+            "no bluetooth controller registered with bluetoothd "
+            "(adapter attached? bluetooth.service running? `bluetoothctl list`)"
+        )
+    if len(found) == 1:
+        return next(iter(found.items()))
+    name = "hci0" if "hci0" in found else sorted(found)[0]
+    print(
+        f"[bt] WARNING: {len(found)} controllers ({found}) and {ADAPTER_ENV} unset "
+        f"-- using {name}; set {ADAPTER_ENV} to the BD address of the one to test with",
+        file=sys.stderr,
+    )
+    return name, found[name]
+
+
+def adapter_path():
+    return f"/org/bluez/{adapter()[0]}"
+
+
+def device_path(mac):
+    return f"{adapter_path()}/dev_{mac.upper().replace(':', '_')}"
+
+
+def _device_prop(mac, prop):
+    return _get_prop(device_path(mac), "org.bluez.Device1", prop)
 
 
 def is_bonded(mac):
-    t = info(mac)
-    return "Paired: yes" in t or "Bonded: yes" in t
+    # Bonded (BlueZ >= 5.67) is the real "keys stored" flag; older BlueZ only
+    # has Paired -- either one true means there's a bond to reconnect.
+    return "true" in (_device_prop(mac, "Paired"), _device_prop(mac, "Bonded"))
 
 
 def is_connected(mac):
-    return "Connected: yes" in info(mac)
+    return _device_prop(mac, "Connected") == "true"
 
 
-def _device_path(mac):
-    return "/org/bluez/hci0/dev_" + mac.replace(":", "_")
+# The host's view of a board's signal (hil/rssilog.py): when set, BtCtl calls it as rssi_recorder(phase, mac, dbm)
+# with the board's advertising RSSI just before every connect/pair ("pre-connect") and from note_rssi_after_disconnect()
+# ("post-disconnect"); dbm is None when the board wasn't heard. conftest.py and tester/remote-host-check.sh set it.
+rssi_recorder = None
+
+
+def adv_rssi(mac, wait=3.0):
+    """The board's advertising RSSI on this adapter, in dBm, or None if not heard within `wait` seconds.
+
+    Needs discovery running (a BtCtl keeps it on). BlueZ drops Device1.RSSI when discovery stops and has none while
+    the board is connected (it doesn't advertise then), so a value is from this scan. It only republishes a change of
+    8 dB or more, so treat it as coarse. Each query gets 2 s (not _get_prop's 15): a stalled one counts as not
+    heard, so a reading can't hold up the connect it precedes."""
+    deadline = time.monotonic() + wait
+    while True:
+        try:
+            r = _run(
+                ["busctl", "get-property", _BLUEZ, device_path(mac), "org.bluez.Device1", "RSSI"],
+                timeout=2,
+            )
+        except subprocess.TimeoutExpired:
+            return None
+        v = _busctl_value(r.stdout) if r.returncode == 0 else None
+        if v is not None:
+            try:
+                return int(v)
+            except ValueError:
+                return None
+        if time.monotonic() >= deadline:
+            return None
+        time.sleep(0.25)
+
+
+def _rssi_absent(mac):
+    """True only when BlueZ answers that the device has no RSSI property: a failed or hung query proves nothing."""
+    try:
+        r = _run(
+            ["busctl", "get-property", _BLUEZ, device_path(mac), "org.bluez.Device1", "RSSI"],
+            timeout=2,
+        )
+    except subprocess.TimeoutExpired:
+        return False
+    return r.returncode != 0 and "No such property" in r.stderr
+
+
+def _record_rssi(phase, mac, wait, stale=False):
+    """One reading to rssi_recorder, if set; `stale`: record "not heard" without reading (the value can't be trusted).
+    Returns the seconds it took, so a caller timing a connect can leave it out."""
+    if rssi_recorder is None:
+        return 0.0
+    t = time.monotonic()
+    try:
+        rssi_recorder(phase, mac, None if stale else adv_rssi(mac, wait))
+    except Exception as e:  # noqa: BLE001 -- diagnostics must never fail a connect
+        print(f"[bt] RSSI reading for {mac} failed: {e}", flush=True)
+    return time.monotonic() - t
+
+
+def _devices():
+    """{mac: Device1 properties} for every device under the chosen adapter.
+    Raises RuntimeError if BlueZ can't be enumerated -- an empty dict means
+    "no devices", never "couldn't ask" (remove_matching relies on that)."""
+    r = _run(
+        [
+            "busctl",
+            "--json=short",
+            "call",
+            _BLUEZ,
+            "/",
+            "org.freedesktop.DBus.ObjectManager",
+            "GetManagedObjects",
+        ]
+    )
+    prefix = adapter_path() + "/dev_"
+    if r.returncode != 0:
+        return _devices_one_by_one(prefix, (r.stdout + r.stderr).strip())
+    out = {}
+    for path, ifaces in json.loads(r.stdout)["data"][0].items():
+        dev = ifaces.get("org.bluez.Device1")
+        if dev and path.startswith(prefix) and "/" not in path[len(prefix) :]:
+            props = {k: v.get("data") for k, v in dev.items()}
+            out[props.get("Address", "")] = props
+    return out
+
+
+def _devices_one_by_one(prefix, why):
+    """_devices() without GetManagedObjects: systemd 257's busctl (Debian 13 / Raspberry Pi OS trixie) can't
+    render BlueZ's reply as JSON ("Failed to create new json object: Invalid argument"; 259 can), though a single
+    object's Properties.GetAll works. So list the device objects and ask each one."""
+    r = _run(["busctl", "--list", "tree", _BLUEZ])
+    if r.returncode != 0:
+        raise RuntimeError(f"can't enumerate BlueZ devices: {why}")
+    out, failed = {}, []
+    for path in (ln.strip() for ln in r.stdout.splitlines()):
+        if not path.startswith(prefix) or "/" in path[len(prefix) :]:
+            continue
+        g = _run(
+            [
+                "busctl",
+                "--json=short",
+                "call",
+                _BLUEZ,
+                path,
+                "org.freedesktop.DBus.Properties",
+                "GetAll",
+                "s",
+                "org.bluez.Device1",
+            ]
+        )
+        try:
+            if g.returncode != 0:
+                raise ValueError((g.stdout + g.stderr).strip())
+            props = {k: v.get("data") for k, v in json.loads(g.stdout)["data"][0].items()}
+        except (ValueError, KeyError, IndexError, AttributeError):
+            # The same busctl bug hits GetAll for some devices too (nearby phones / TVs with manufacturer
+            # data): read just the properties callers use, each a plain type busctl can render.
+            try:
+                props = _device_props_basic(path)
+            except (ValueError, KeyError, AttributeError) as e:
+                failed.append((path, str(e)[:120]))
+                continue
+        out[props.get("Address", "")] = props
+    if failed:
+        # Only a device removed since the listing may be skipped: an empty or partial answer must mean "not
+        # there", never "couldn't ask" (remove_matching relies on it to clear bonds).
+        now = _run(["busctl", "--list", "tree", _BLUEZ])
+        still = {ln.strip() for ln in now.stdout.splitlines()} if now.returncode == 0 else None
+        lost = [(p, e) for p, e in failed if still is None or p in still]
+        if lost:
+            raise RuntimeError(
+                f"can't read BlueZ device {lost[0][0]}: {lost[0][1]} ({len(lost)} unreadable; {why})"
+            )
+    return out
+
+
+_BASIC_PROPS = ("Address", "Alias", "Connected")  # what known_devices() / connected_devices() read
+
+
+def _device_props_basic(path):
+    """{prop: value} for _BASIC_PROPS of one device, via get-property (one JSON line per property)."""
+    g = _run(
+        ["busctl", "--json=short", "get-property", _BLUEZ, path, "org.bluez.Device1", *_BASIC_PROPS]
+    )
+    if g.returncode != 0:
+        raise ValueError((g.stdout + g.stderr).strip())
+    values = [json.loads(ln)["data"] for ln in g.stdout.splitlines() if ln.strip()]
+    if len(values) != len(_BASIC_PROPS):
+        raise ValueError(f"expected {len(_BASIC_PROPS)} properties, got {len(values)}")
+    return dict(zip(_BASIC_PROPS, values))
 
 
 def is_services_resolved(mac):
@@ -63,17 +294,7 @@ def is_services_resolved(mac):
     line at all (checked live against a fully-resolved device), even though
     the property itself -- what `[CHG] ... ServicesResolved: yes` in an
     interactive session is sourced from -- is right there and correct."""
-    r = _run(
-        [
-            "busctl",
-            "get-property",
-            "org.bluez",
-            _device_path(mac),
-            "org.bluez.Device1",
-            "ServicesResolved",
-        ]
-    )
-    return r.returncode == 0 and "true" in r.stdout
+    return _device_prop(mac, "ServicesResolved") == "true"
 
 
 def wait_services_resolved(mac, timeout=20):
@@ -86,22 +307,136 @@ def wait_services_resolved(mac, timeout=20):
 
 
 def known_devices():
-    devs = {}
-    for line in _run(["bluetoothctl", "devices"]).stdout.splitlines():
-        m = re.match(r"Device ([0-9A-F:]{17}) (.+)", line.strip())
-        if m:
-            devs[m.group(1)] = m.group(2)
-    return devs
+    """{mac: name} -- what `bluetoothctl devices` lists, for this adapter only.
+    Alias falls back to the address when a device never sent a name, as
+    bluetoothctl's own listing does."""
+    return {mac: p.get("Alias") or p.get("Name") or mac for mac, p in _devices().items() if mac}
+
+
+def _device_call(mac, method, timeout=20):
+    r = _run(["busctl", "call", _BLUEZ, device_path(mac), "org.bluez.Device1", method], timeout)
+    return (r.stdout + r.stderr).strip()
+
+
+def _set_trusted(mac, on, timeout=10):
+    r = _run(
+        [
+            "busctl",
+            "set-property",
+            _BLUEZ,
+            device_path(mac),
+            "org.bluez.Device1",
+            "Trusted",
+            "b",
+            "true" if on else "false",
+        ],
+        timeout,
+    )
+    return (r.stdout + r.stderr).strip()
 
 
 def disconnect(mac):
     """One-shot: drop the live link but keep the bond, so the next session
     gets a fast reconnect instead of a full re-pair."""
-    return _run(["bluetoothctl", "disconnect", mac], timeout=20).stdout
+    return _device_call(mac, "Disconnect")
 
 
 def trust(mac):
-    return _run(["bluetoothctl", "trust", mac], timeout=10).stdout
+    return _set_trusted(mac, True)
+
+
+def remove(mac):
+    """One-shot: forget the device (bond included) -- `bluetoothctl remove`.
+    Raises RuntimeError with BlueZ's reason if it refuses."""
+    r = _run(
+        [
+            "busctl",
+            "call",
+            _BLUEZ,
+            adapter_path(),
+            "org.bluez.Adapter1",
+            "RemoveDevice",
+            "o",
+            device_path(mac),
+        ],
+        timeout=20,
+    )
+    if r.returncode != 0:
+        raise RuntimeError(f"RemoveDevice {mac} failed: {(r.stdout + r.stderr).strip()}")
+
+
+def _bond_state(mac):
+    """True (bonded) / False (no bond) from an answer BlueZ actually gave, else None (couldn't tell).
+
+    Unlike is_bonded(), a failed read is never "not bonded": `_get_prop` returns None both for a device
+    that's gone and for a query that failed (bus timeout, bluetoothd restarting). Absence comes from a
+    listing that worked (`_devices()` raises when BlueZ can't be enumerated); otherwise a readable
+    Paired/Bonded flag decides. The one-by-one listing (systemd 257) carries no flags, so ask the object."""
+    try:
+        props = _devices().get(mac.upper())
+        if props is None:
+            return False  # no device object, so no bond
+        flags = [props.get(k) for k in ("Paired", "Bonded")]
+        if not any(isinstance(f, bool) for f in flags):
+            flags = [
+                {"true": True, "false": False}.get(_device_prop(mac, k))
+                for k in ("Paired", "Bonded")
+            ]
+    except (RuntimeError, subprocess.TimeoutExpired):
+        return None
+    if True in flags:
+        return True
+    return False if False in flags else None
+
+
+def forget(btctl, mac, timeout=5.0):
+    """Drop `mac`'s bond for a fresh pair, and make sure it's really gone.
+
+    `btctl.remove` only types `remove` into bluetoothctl, which doesn't say whether BlueZ did it. A bond left
+    behind turns the "fresh" pair (a profile switch) into a reconnect on the old keys: `pair` reports
+    AlreadyExists, which counts as success. So check, then try RemoveDevice over D-Bus, which reports BlueZ's
+    reason; raise if the bond still stands, or if BlueZ can't say (a failed read never counts as removed)."""
+
+    def settle(deadline):  # the first True/False BlueZ gives by `deadline`, else None
+        while True:
+            state = _bond_state(mac)
+            if state is not None or time.time() > deadline:
+                return state
+            time.sleep(0.5)
+
+    btctl.remove(mac)
+    state = settle(time.time() + timeout)
+    if state is False:
+        return
+    if state is None:
+        raise RuntimeError(f"can't tell whether {mac}'s bond is gone -- BlueZ didn't answer")
+    print(f"[bt] {mac} still bonded after `bluetoothctl remove` -- RemoveDevice over D-Bus")
+    remove(mac)  # raises with BlueZ's reason
+    deadline = time.time() + timeout
+    while (state := _bond_state(mac)) is not False:
+        if time.time() > deadline:
+            what = "still bonded" if state else "in an unknown state (BlueZ didn't answer)"
+            raise RuntimeError(
+                f"{mac} is {what} after RemoveDevice -- a fresh pair could reuse the old bond"
+            )
+        time.sleep(0.5)
+
+
+def remove_matching(name_contains):
+    """Remove every device under this adapter whose name contains
+    `name_contains` (test-matrix.sh / bp32_swap.sh's unbond). Returns the MACs
+    removed. Tries every match, then raises RuntimeError naming any that
+    failed -- a bond left behind is exactly what the unbond is there to clear."""
+    gone, failed = [], []
+    for m in [m for m, n in known_devices().items() if name_contains in n]:
+        try:
+            remove(m)
+            gone.append(m)
+        except RuntimeError as e:
+            failed.append(str(e))
+    if failed:
+        raise RuntimeError(f"removed {gone or 'none'}; " + "; ".join(failed))
+    return gone
 
 
 def untrust(mac):
@@ -111,19 +446,27 @@ def untrust(mac):
     disconnect() (and recreate the /dev/input/js* node) unless untrusted
     first. A plain `connect()` at the start of the next run doesn't need
     Trusted, so this is safe to leave off until ensure_paired() re-trusts."""
-    return _run(["bluetoothctl", "untrust", mac], timeout=10).stdout
+    return _set_trusted(mac, False)
 
 
 def connected_devices():
-    """MACs with a live link on the adapter right now (BlueZ >= 5.65's
-    `devices Connected`) -- lets a bench sweep record how many gamepads were
-    actually on the air, not just how many it was driving. Best-effort: an
-    older bluetoothctl that rejects the filter just yields an empty list."""
+    """MACs with a live link on the adapter right now -- lets a bench sweep
+    record how many gamepads were actually on the air, not just how many it
+    was driving. Best-effort: any failure just yields an empty list."""
     try:
-        out = _run(["bluetoothctl", "devices", "Connected"]).stdout
+        return [m for m, p in _devices().items() if m and p.get("Connected")]
     except Exception:
         return []
-    return re.findall(r"Device ([0-9A-F:]{17})", out)
+
+
+def _adapter_powered():
+    """Is the chosen controller back and powered? Re-resolves it (cache
+    cleared) -- the index it comes back under is what matters from here on."""
+    adapter.cache_clear()
+    try:
+        return _get_prop(adapter_path(), "org.bluez.Adapter1", "Powered") == "true"
+    except RuntimeError:  # not re-registered yet
+        return False
 
 
 def restart_adapter(timeout=30):
@@ -160,10 +503,7 @@ def restart_adapter(timeout=30):
     deadline = time.time() + timeout
     while time.time() < deadline:
         active = _run(["systemctl", "is-active", "bluetooth"], timeout=5).stdout.strip()
-        if (
-            active == "active"
-            and "Powered: yes" in _run(["bluetoothctl", "show"], timeout=5).stdout
-        ):
+        if active == "active" and _adapter_powered():
             return
         time.sleep(1)
     raise RuntimeError("bluetooth service restarted but the adapter did not come back up in time")
@@ -174,6 +514,7 @@ class BtCtl:
     discovery running, and auto-confirms pairing prompts."""
 
     def __init__(self):
+        addr = adapter()[1]  # resolve first -- a bad HIL_BT_ADAPTER raises before spawning anything
         self.p = subprocess.Popen(
             ["bluetoothctl"],
             stdin=subprocess.PIPE,
@@ -182,23 +523,37 @@ class BtCtl:
             bufsize=0,
         )
         self._buf = deque(maxlen=8000)
+        # Lines ever buffered: keeps counting once the deque is full and len() stops moving.
+        self._seen = 0
+        # Seconds spent on RSSI readings (rssi_recorder): a caller timing a connect subtracts it.
+        self.rssi_secs = 0.0
         self._lock = threading.Lock()
         self._io = threading.Lock()
         self._reader = threading.Thread(target=self._pump, daemon=True)
         self._reader.start()
+        # Pin this session to the chosen controller first -- every command
+        # below (scan, pair, connect, remove) acts on the selected one.
+        self.send(f"select {addr}")
+        time.sleep(0.3)
         for cmd in ("power on", "agent NoInputNoOutput", "default-agent"):
             self.send(cmd)
             time.sleep(0.3)
         self._scan(True)  # stays on until close() -- see module docstring
         time.sleep(1.5)
+        # `select` is silent on success; on failure bluetoothctl prints this and
+        # carries on with its default controller -- the wrong radio, quietly.
+        if f"Controller {addr} not available" in self._tail(self._buf.maxlen):
+            self.close()
+            raise RuntimeError(
+                f"bluetoothctl can't select controller {addr} -- gone since it was resolved?"
+            )
 
     def _scan(self, on):
         self.send("scan on" if on else "scan off")
 
     def _ensure_scanning(self):
         """BlueZ discovery can stop on its own; re-arm it if it has."""
-        out = _run(["bluetoothctl", "show"]).stdout
-        if "Discovering: yes" not in out:
+        if _get_prop(adapter_path(), "org.bluez.Adapter1", "Discovering") != "true":
             self._scan(True)
             time.sleep(2)
 
@@ -221,6 +576,7 @@ class BtCtl:
             pending = lines.pop()
             with self._lock:
                 self._buf.extend(s.rstrip("\r") for s in lines)
+                self._seen += len(lines)
 
     def _write(self, cmd):
         with self._io:
@@ -237,19 +593,48 @@ class BtCtl:
         with self._lock:
             return "\n".join(list(self._buf)[-n:])
 
+    def _mark(self):
+        with self._lock:
+            return self._seen
+
+    def _since(self, mark):
+        """The lines buffered after _mark() returned `mark` (those still in the buffer)."""
+        with self._lock:
+            new = min(self._seen - mark, len(self._buf))
+            return list(self._buf)[len(self._buf) - new :] if new > 0 else []
+
     def wait_for(self, needles, timeout):
         """Return the first needle seen in new output, or None on timeout."""
-        with self._lock:
-            start_len = len(self._buf)
+        mark = self._mark()
         deadline = time.time() + timeout
         while time.time() < deadline:
-            with self._lock:
-                recent = "\n".join(list(self._buf)[start_len:])
+            recent = "\n".join(self._since(mark))
             for nd in needles:
                 if nd in recent:
                     return nd
             time.sleep(0.3)
         return None
+
+    def connect_error(self, mac, timeout=20):
+        """`connect <mac>`, like connect(), but returns what went wrong: None once it connected,
+        else bluetoothctl's "Failed to connect: org.bluez.Error.Failed le-connection-..." line,
+        or "" when neither showed up within `timeout`.
+
+        The code doesn't say why the link failed: on the Pi 3B+ (BlueZ 5.82) a connection that never
+        got established (HCI 0x3e) and a dropped link both come back as le-connection-abort-by-local.
+        It's for the record (a test's failure message), not for deciding what to do."""
+        self.rssi_secs += _record_rssi("pre-connect", mac, 2.0)
+        mark = self._mark()
+        self.send(f"connect {mac}")
+        deadline = time.time() + timeout
+        while time.time() < deadline:
+            for line in self._since(mark):
+                if "Connection successful" in line or "ServicesResolved: yes" in line:
+                    return None
+                if "Failed to connect" in line:
+                    return line[line.index("Failed to connect") :].strip()
+            time.sleep(0.3)
+        return ""
 
     def scan_find(self, name_contains, timeout=70):
         """Wait until `bluetoothctl devices` lists a match, re-arming discovery
@@ -257,8 +642,12 @@ class BtCtl:
         deadline = time.time() + timeout
         last_kick = 0.0
         while time.time() < deadline:
-            for mac, nm in known_devices().items():
-                if name_contains in nm:
+            try:
+                devs = known_devices()
+            except RuntimeError:  # bluetoothd busy for a moment -- just look again
+                devs = {}
+            for mac, nm in devs.items():
+                if name_matches(nm, name_contains):
                     return mac
             if time.time() - last_kick > 10:
                 self._ensure_scanning()
@@ -270,6 +659,7 @@ class BtCtl:
         """Bond + connect. Discovery stays on so the device object survives;
         the reader thread answers the pairing prompt."""
         hit = None
+        self.rssi_secs += _record_rssi("pre-connect", mac, 2.0)
         for attempt in range(4):
             self.send(f"pair {mac}")
             hit = self.wait_for(
@@ -295,6 +685,7 @@ class BtCtl:
         return hit
 
     def connect(self, mac, timeout=20):
+        self.rssi_secs += _record_rssi("pre-connect", mac, 2.0)
         self.send(f"connect {mac}")
         return self.wait_for(
             ["Connection successful", "ServicesResolved: yes", "Failed to connect"], timeout
@@ -311,6 +702,38 @@ class BtCtl:
         time.sleep(0.5)
         self._scan(True)
         time.sleep(2.0)
+
+    def note_rssi_after_disconnect(self, mac, wait=5.0):
+        """Record the board's advertising RSSI once it's back to advertising after a disconnect (rssi_recorder, if
+        set). Restarts discovery first: BlueZ may still hold the RSSI it read before the connect. Stopping discovery
+        clears it only when this session was the last discovery client; if the value survives, another client keeps
+        discovery running, a reading can't be told from the cached one, and "not heard" is recorded instead."""
+        if rssi_recorder is None:
+            return
+        t = time.monotonic()
+        cleared = False
+        try:
+            self._scan(False)
+            deadline = (
+                time.monotonic() + 1.0
+            )  # BlueZ clears it within ~0.1 s; a hung query costs at most 2 s more
+            while time.monotonic() < deadline:
+                time.sleep(0.1)
+                if _rssi_absent(mac):
+                    cleared = True
+                    break
+        except Exception as e:  # noqa: BLE001 -- a diagnostic: never in the way of the reconnect it precedes
+            print(f"[bt] {mac}: RSSI check failed: {e}", flush=True)
+        finally:
+            self._scan(True)
+        if not cleared:
+            print(
+                f"[bt] {mac}: RSSI not seen cleared by `scan off` (another discovery client, or the query failed); "
+                "not recording a possibly cached value",
+                flush=True,
+            )
+        _record_rssi("post-disconnect", mac, wait, stale=not cleared)
+        self.rssi_secs += time.monotonic() - t  # the scan restart, the clear check and the reading
 
     def close(self):
         try:
@@ -336,18 +759,18 @@ def ensure_paired(btctl, name_contains, known_mac=None, want_fresh=False):
     mac = known_mac
     if mac is None:
         for m, n in known_devices().items():
-            if name_contains in n:
+            if name_matches(n, name_contains):
                 mac = m
                 break
 
     if mac and want_fresh:
-        btctl.remove(mac)
+        forget(btctl, mac)
         mac = None
 
     # A bond we have no state record for (known_mac is None) is untrusted -- it
     # may be from a different profile / HID descriptor. Drop it and re-pair.
     if mac and known_mac is None and is_bonded(mac):
-        btctl.remove(mac)
+        forget(btctl, mac)
         mac = None
 
     if mac and is_bonded(mac):
@@ -425,17 +848,36 @@ def ensure_paired(btctl, name_contains, known_mac=None, want_fresh=False):
     raise RuntimeError(f"{mac} bonded but never connected")
 
 
+_USAGE = "usage: python -m hil.bluetooth {adapter | restart-adapter | remove-matching <name>}"
+
+
 def main(argv):
-    """`python -m hil.bluetooth restart-adapter` -- lets tester/test-all.sh
-    call restart_adapter() as a retry-recovery step without a Python one-liner
-    in bash. Only ever invoked where the caller already knows the adapter is
-    exclusively theirs right now (phase 1 / a solo run) -- see
-    tester/test-all.sh's retry_run/round_barrier comments for why a
-    concurrent --by-board phase 2 lane must never do this."""
-    if len(argv) == 1 and argv[0] == "restart-adapter":
-        restart_adapter()
-        return 0
-    print("usage: python -m hil.bluetooth restart-adapter", file=sys.stderr)
+    """CLI for the shell scripts:
+
+    - `adapter` -- print the controller HIL_BT_ADAPTER resolves to
+      (`hci0 18:69:45:F3:4C:D3`); exits 1 with the reason if it can't.
+    - `restart-adapter` -- tester/test-all.sh's retry recovery. Only ever
+      invoked where the caller already knows the adapter is exclusively
+      theirs right now (phase 1 / a solo run) -- see tester/test-all.sh's
+      retry_run/round_barrier comments for why a concurrent --by-board
+      phase 2 lane must never do this.
+    - `remove-matching <name>` -- forget every device whose name contains
+      <name> (test-matrix.sh / bp32_swap.sh's unbond)."""
+    try:
+        if argv == ["adapter"]:
+            print(*adapter())
+            return 0
+        if argv == ["restart-adapter"]:
+            restart_adapter()
+            return 0
+        if len(argv) == 2 and argv[0] == "remove-matching":
+            for m in remove_matching(argv[1]):
+                print(f"removed {m}")
+            return 0
+    except RuntimeError as e:
+        print(f"hil.bluetooth: {e}", file=sys.stderr)
+        return 1
+    print(_USAGE, file=sys.stderr)
     return 2
 
 

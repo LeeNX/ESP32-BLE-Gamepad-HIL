@@ -145,7 +145,7 @@ all_bundles() {
 # this run, in results/retries-<board>-<profile>.txt (read by summarize.py's
 # "retries" column). A board that's slower than its neighbors is often just a
 # board that had to retry -- a flaky pairing or a dropped byte on the C3/S3
-# UART bridge (README "Rig note") -- and that's invisible in the final junit
+# UART bridge (docs/benchmarking.md "Rig note") -- and that's invisible in the final junit
 # (a retry's failed first attempt isn't in it) unless something records it
 # separately. Accumulates across phase1 and phase2 within one run; callers
 # don't need to know the other phase's count.
@@ -428,7 +428,9 @@ phase1_turn() {
     # --by-board header comment) and starts the moment this session ends, so
     # conftest.py's bt_mac must leave the link connected+trusted instead of
     # its normal end-of-session disconnect+untrust -- otherwise phase 2
-    # inherits a dead link with nothing left to reconnect it.
+    # inherits a dead link. (If the link drops anyway -- e.g. the adapter
+    # resetting during another lane's pairing -- bt_mac's --no-pair path
+    # reconnects the existing bond under pair.lock; it never re-pairs.)
     retry_run "$bundle" --recover env HIL_TEST_PATH="$CONN_TEST" HIL_JUNIT_TAG=phase1 \
       HIL_KEEP_LINK=1 ./tester/test.sh "$bundle"
   ) 210>"$PHASE1_LOCK" || rc=$?
@@ -480,7 +482,8 @@ run_lane() {  # <board> <pytest-args...> ; loop its bundles. rc 1 on any failure
 # would make this run's report claim a retry that actually happened last time.
 mkdir -p results
 rm -f results/junit-*.phase1.xml results/retries-*.txt \
-      results/flash-seconds-*.txt results/pytest-seconds-*.txt results/overhead-*.txt
+      results/flash-seconds-*.txt results/pytest-seconds-*.txt results/overhead-*.txt \
+      results/flash-*.json results/flash-log.jsonl
 
 if [ "$BY_BOARD" = 1 ]; then
   for a in "$@"; do
@@ -561,7 +564,7 @@ while IFS= read -r b; do
   # each retry (test_bundle_recoverable -- safe here: this loop is solo, no
   # concurrent lane shares the adapter, unlike --by-board's phase 2 above):
   # the C3/S3 external UART bridges drop a byte under load now and then
-  # (README "Benchmarking / Rig note").
+  # (docs/benchmarking.md "Rig note").
   test_bundle_recoverable "$b" "$@" || trc=$?
 done < <(all_bundles)
 summarize_all

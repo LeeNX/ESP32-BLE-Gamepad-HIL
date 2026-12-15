@@ -10,7 +10,19 @@ link. No host BLE API, no permissions.
     python pair-assist.py --port COM5                    # Windows
     python pair-assist.py --port ... --clear-bonds       # drop stale bonds first
     python pair-assist.py --port ... --reconnect         # macOS: blueutil re-link (after a re-flash)
+    python pair-assist.py --port ... --auto              # macOS: pair with no clicks (bleak + Accessibility)
+    python pair-assist.py --port ... --forget --auto     # macOS: Forget it on this Mac first, then re-pair
     python pair-assist.py --port ... --check             # just print state, don't wait
+
+--auto (macOS) pairs unattended: bleak connects to the board, which makes macOS show its "Connection Request from:
+<name>" dialog, and press-connect.applescript presses Connect on that dialog only. Needs bleak, Bluetooth access
+for this Python and Accessibility for the program running osascript (see README "Unattended macOS runs").
+
+--forget (macOS) removes the board from this Mac with forget-device.swift (System Settings > Bluetooth > (i) >
+Forget This Device, pressed through Accessibility -- blueutil --unpair does nothing on current macOS). The board
+bans this Mac while it happens, so the Mac can't reconnect mid-Forget and the board drops its side of the bond too;
+the ban is lifted afterwards. Needs Xcode's command line tools (swiftc), Accessibility as for --auto, an unlocked
+screen and the Settings window on the current Space.
 
 Falls back to $HIL_PORT for --port.
 """
@@ -57,6 +69,145 @@ def macos_reconnect(name):
     return True
 
 
+CLICKER = pathlib.Path(__file__).resolve().with_name("press-connect.applescript")
+FORGETTER = pathlib.Path(__file__).resolve().with_name("forget-device.swift")
+
+
+def forget_tool():
+    """forget-device.swift compiled into .cache/ (again when the source is newer); None without swiftc."""
+    exe = FORGETTER.with_name(".cache") / "forget-device"
+    if exe.exists() and exe.stat().st_mtime >= FORGETTER.stat().st_mtime:
+        return exe
+    if not shutil.which("swiftc"):
+        print("  (--forget needs swiftc: xcode-select --install)")
+        return None
+    exe.parent.mkdir(exist_ok=True)
+    r = subprocess.run(
+        ["swiftc", "-O", "-o", str(exe), str(FORGETTER)], capture_output=True, text=True
+    )
+    if r.returncode != 0:
+        print(f"  swiftc failed:\n{r.stderr.strip()}")
+        return None
+    return exe
+
+
+def macos_forget(name, d):
+    """macOS: Forget `name` on this Mac. While it runs the board bans the connected host (this Mac), which drops
+    the link and the board's side of the bond and keeps the Mac from reconnecting; the ban is lifted afterwards.
+    Returns True once macOS no longer lists the board as paired."""
+    if platform.system() != "Darwin":
+        print("  (--forget is macOS only)")
+        return False
+    if shutil.which("blueutil") and not macos_paired(
+        name
+    ):  # without blueutil, the tool's own check (exit 4)
+        print(f"forget: {name!r} isn't paired with this Mac")
+        return True
+    exe = forget_tool()
+    if exe is None:
+        return False
+    added = []
+    try:
+        if d.connected():
+            try:
+                before = set((d.ident() or {}).get("ban") or [])
+                added = sorted(set(d.ban("CURRENT")) - before)
+            except SerialError as e:  # firmware without BAN: Forget anyway
+                print(f"  (board can't ban: {e})")
+            end = time.time() + 10
+            while d.connected() and time.time() < end:
+                time.sleep(0.5)
+        r = subprocess.run([str(exe), name], capture_output=True, text=True)
+        out = (r.stdout + r.stderr).strip()
+        print("\n".join(f"  forget: {line}" for line in out.splitlines()))
+        if r.returncode == 3:
+            print("  give Accessibility to this terminal/editor (or the launchd agent's binary)")
+        return r.returncode in (0, 4)  # 4: not paired, nothing to forget
+    finally:
+        for a in added:
+            try:
+                d.unban(a)
+            except SerialError as e:  # don't hide the Forget's result; say what's still banned
+                print(
+                    f"  !! couldn't lift the ban on {a} ({e}): send UNBAN {a} to the board, or BAN? to check"
+                )
+
+
+def macos_paired(name):
+    """macOS lists a paired device named `name` (blueutil; False without it)."""
+    if not shutil.which("blueutil"):
+        return False
+    paired = subprocess.run(["blueutil", "--paired"], capture_output=True, text=True).stdout
+    return re.search(rf'paired, name: "{re.escape(name)}"', paired) is not None
+
+
+def macos_auto_pair(name, d, timeout=60.0):
+    """macOS: pair with no one at the screen. bleak's connect raises the "Connection Request from: <name>" dialog;
+    press-connect.applescript, running alongside, presses Connect on it. Then the system HID link carries on by
+    itself. Returns True once the board reports a link and either a bond it didn't have before or macOS lists the
+    board as paired (a re-pairing replaces a stale bond under the same address). A bond for another host, or
+    bleak's own unpaired link, isn't this pairing."""
+    if platform.system() != "Darwin":
+        print("  (--auto is macOS only)")
+        return False
+    try:
+        import asyncio
+
+        from bleak import BleakClient, BleakScanner
+    except ImportError:
+        print("  (--auto needs bleak: pip install bleak)")
+        return False
+
+    clicker = subprocess.Popen(
+        ["osascript", str(CLICKER), name, str(int(timeout))],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+    )
+
+    async def connect_until_bonded():
+        loop = asyncio.get_running_loop()
+        try:  # the scan too: Bluetooth off or no Bluetooth access fails here, not at the connect
+            dev = await BleakScanner.find_device_by_name(name, timeout=20)
+            if dev is None:
+                print(f"  bleak: {name!r} not advertising")
+                return False
+            before = set(await loop.run_in_executor(None, d.bonds))
+            async with BleakClient(dev, timeout=20):
+                print("  bleak: connected; waiting for the pairing dialog to be answered ...")
+                end = time.time() + timeout
+                while time.time() < end:
+                    await asyncio.sleep(1)
+                    new = set(await loop.run_in_executor(None, d.bonds)) - before
+                    paired = new or await loop.run_in_executor(None, macos_paired, name)
+                    if paired and await loop.run_in_executor(None, d.connected):
+                        await asyncio.sleep(3)  # let macOS finish setting up the HID link
+                        return True
+        except Exception as e:  # bleak raises BleakError and OS-specific errors
+            print(f"  bleak: {e}")
+            if "Peer removed pairing information" in str(e):
+                print(
+                    "  macOS still has keys for an old bond the board dropped: Forget the device in System Settings"
+                    " > Bluetooth (while it's disconnected), then run --auto again"
+                )
+        return False
+
+    try:
+        ok = asyncio.run(connect_until_bonded())
+    finally:
+        if clicker.poll() is None:
+            clicker.terminate()
+        out = (clicker.communicate()[0] or "").strip()
+    if "not allowed assistive access" in out:
+        print(
+            "  clicker: no Accessibility access -- System Settings > Privacy & Security > Accessibility,"
+            " for this terminal (or /usr/bin/osascript under launchd)"
+        )
+    elif out:
+        print(f"  clicker: {out}")
+    return ok
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
@@ -69,6 +220,16 @@ def main(argv=None):
         "--reconnect",
         action="store_true",
         help="macOS: blueutil BT power-cycle + reconnect (refreshes a stale bond after a re-flash)",
+    )
+    ap.add_argument(
+        "--auto",
+        action="store_true",
+        help="macOS: pair unattended -- bleak connects, press-connect.applescript presses Connect",
+    )
+    ap.add_argument(
+        "--forget",
+        action="store_true",
+        help="macOS: Forget the board on this Mac first (forget-device.swift); with --auto, re-pairs it",
     )
     ap.add_argument("--check", action="store_true", help="print board state and exit (don't wait)")
     ap.add_argument(
@@ -99,6 +260,12 @@ def main(argv=None):
             f"profile   : {cfg.get('profile')}  ({cfg.get('buttons')} btn / {cfg.get('hats')} hat / {cfg.get('axes')})"
         )
         print(f"advertises : {name}   <-- pair with THIS")
+        # A board that last ran on the rig only accepts the rig's host (`ALLOW`, host/hil/identity.py): open it to
+        # any host, or this computer can't connect.
+        ident = d.ident()
+        if ident and ident["allow"]:
+            d.set_allow([])
+            print(f"accepted hosts were {', '.join(ident['allow'])}: now any host")
         print(f"stored bonds: {len(bonds)}{' ' + ', '.join(bonds) if bonds else ''}")
 
         if args.clear_bonds and bonds:
@@ -112,7 +279,14 @@ def main(argv=None):
             )
             print("  Windows: Settings > Bluetooth & devices > device > Remove device")
 
-        if d.connected():
+        if args.forget:
+            print()
+            if not macos_forget(name, d):
+                print("forget failed; not pairing")
+                return 1
+
+        # A link isn't a pairing: an app's plain BLE connect (bleak) also makes CONN 1. Paired means a bond too.
+        if d.connected() and d.bonds():
             peer = d.peer_info()
             print(f"\nalready connected: interval {peer['interval_ms']:.1f} ms, MTU {peer['mtu']}")
             return 0
@@ -124,21 +298,29 @@ def main(argv=None):
             print()
             macos_reconnect(name)
 
-        print()
-        print(f"Now pair '{name}' in your OS Bluetooth settings.")
-        print("  Ignore 'HILpad esp32dev / esp32c3 / esp32s3'  -- that's the reference rig.")
-        print(
-            "  Ignore 'ESP32 BLE Gamepad'                    -- a board on stock library firmware."
-        )
-        print(
-            f"  If '{name}' isn't listed: unplug/replug the board, or wait for the scan to refresh."
-        )
-        print()
+        auto_ok = False
+        if args.auto:
+            print()
+            auto_ok = macos_auto_pair(name, d, timeout=min(args.timeout, 90.0))
+            if auto_ok:
+                print(f"auto: {name!r} bonded; waiting for the HID link")
+
+        if not auto_ok:
+            print()
+            print(f"Now pair '{name}' in your OS Bluetooth settings.")
+            print("  Ignore 'HILpad esp32dev / esp32c3 / esp32s3'  -- that's the reference rig.")
+            print(
+                "  Ignore 'ESP32 BLE Gamepad'                    -- a board on stock library firmware."
+            )
+            print(
+                f"  If '{name}' isn't listed: unplug/replug the board, or wait for the scan to refresh."
+            )
+            print()
 
         deadline = time.time() + args.timeout
         while time.time() < deadline:
             try:
-                if d.connected():
+                if d.connected() and d.bonds():
                     peer = d.peer_info()
                     print(
                         f"\npaired. interval {peer['interval_ms']:.1f} ms, latency {peer['latency']}, MTU {peer['mtu']}"

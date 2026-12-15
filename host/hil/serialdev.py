@@ -14,6 +14,9 @@ REPLY_PREFIXES = (
     "CONN",
     "ID",
     "NAME",
+    "IDENT",
+    "SETTINGS",
+    "BAN",
     "BONDS",
     "CONFIG",
     "DIS",
@@ -26,7 +29,16 @@ REPLY_PREFIXES = (
     "FEATURE",
     "OUTPUT",
     "TEMP",
+    "SLOTS",
+    "STATS",
+    "TASKS",
+    "LED",
 )
+
+
+def _addrs(v):
+    """ "AA:..,BB:.." -> [..]; "-" or None -> []."""
+    return [] if v in (None, "", "-") else v.split(",")
 
 
 class SerialError(RuntimeError):
@@ -44,6 +56,11 @@ class SerialDev:
     def __init__(self, port, baud=115200, boot_wait=2.0):
         self.port = port
         self.baud = baud
+        # Serial-path trouble this session, for the run log (conftest prints it at teardown): bytes outside
+        # printable ASCII that _readline() threw away, and command replies that never arrived.
+        self.junk_bytes = 0
+        # Command attempts that raised SerialError: a lost reply, a timeout, a port drop.
+        self.failed_attempts = 0
         self.ser = self._open()
         # Opening the port resets the ESP32; give it time to boot before we talk.
         time.sleep(boot_wait)
@@ -55,25 +72,45 @@ class SerialDev:
         and a half-open one can make serial.Serial() *block* rather than raise --
         so each attempt runs in a thread with a hard timeout."""
         last = ["never returned"]
-        result = [None]
+        # The first attempt to open wins; any other that opens later (after its join timed out) closes its port.
+        # A leaked rfc2217:// session would keep tester/rfc2217_serve.py's one client slot for that board.
+        mu = threading.Lock()
+        won = {"port": None, "open": True}
 
         def attempt():
             try:
                 # dsrdtr/rtscts off so opening a USB-CDC port doesn't block on
                 # modem lines and doesn't pulse a UART-bridge board into reset.
-                result[0] = serial.Serial(
+                # serial_for_url: a device path, or rfc2217://host:port for a
+                # board on another rig (tester/rfc2217_serve.py).
+                s = serial.serial_for_url(
                     self.port, self.baud, timeout=0.2, dsrdtr=False, rtscts=False
                 )
             except (serial.SerialException, OSError) as e:  # noqa: BLE001
                 last[0] = repr(e)
+                return
+            with mu:
+                if won["open"] and won["port"] is None:
+                    won["port"] = s
+                    return
+            try:
+                s.close()
+            except (serial.SerialException, OSError):
+                pass
 
         for _ in range(20):
             t = threading.Thread(target=attempt, daemon=True)
             t.start()
             t.join(timeout=4.0)
-            if result[0] is not None:
-                return result[0]
+            with mu:
+                if won["port"] is not None:
+                    won["open"] = False
+                    return won["port"]
             time.sleep(1.0)
+        with mu:
+            won["open"] = False
+            if won["port"] is not None:  # opened in the last moment: use it after all
+                return won["port"]
         raise SerialError(f"could not open {self.port}: {last[0]}")
 
     def _reopen(self):
@@ -111,37 +148,67 @@ class SerialDev:
             if not b:
                 continue
             if b == b"\n":
-                return buf.decode("ascii", "replace").strip()
-            if b != b"\r":
+                return buf.decode("ascii").strip()
+            # The protocol is printable ASCII only. Anything else is line noise -- the esp32dev's CP2102 has been
+            # seen to deliver a 64-byte packet of 0xFF ahead of the next reply under BLE load -- and kept, it
+            # would hide that reply's prefix from reply(), turning one lost line into a run of timeouts.
+            if 0x20 <= b[0] < 0x7F or b == b"\t":
                 buf += b
+            elif b != b"\r":
+                self.junk_bytes += 1
         raise SerialError("timeout waiting for a reply line")
 
-    def command(self, cmd, timeout=6.0, prefixes=REPLY_PREFIXES, retries=1):
+    def command(self, cmd, timeout=6.0, prefixes=REPLY_PREFIXES, retries=1, replay=True):
         """Send one command line, return the first reply line matching a known
         prefix. Stray lines (boot banner, debug) are skipped.
 
         Retries once by default: the cheap USB-UART bridges on the C3/S3 (an
         external PL2303 / CH340) drop a byte here and there under the `--bench`
-        burst load, so a lone missed reply shouldn't fail the run."""
+        burst load, so a lone missed reply shouldn't fail the run. For a command
+        that must not run twice, pass retries=0 and replay=False (see send())."""
         last = None
         for attempt in range(retries + 1):
             try:
-                return self._command_once(cmd, timeout, prefixes)
+                return self._command_once(cmd, timeout, prefixes, replay)
             except SerialError as e:
                 last = e
+                self.failed_attempts += 1
                 if attempt < retries:
                     self.drain()
                     time.sleep(0.2)
         raise last
 
-    def _command_once(self, cmd, timeout, prefixes):
+    def _command_once(self, cmd, timeout, prefixes, replay=True):
+        self.send(cmd, replay=replay)
+        return self.reply(cmd, timeout, prefixes)
+
+    def send(self, cmd, flush=True, replay=True):
+        """Write one command line without waiting for its reply; read that with reply(). For timing an effect of the
+        command: a serial bridge can hold the reply back -- an FTDI's latency timer, up to 16 ms -- well after the
+        effect itself has happened. Time with flush=False too: flush() is tcdrain(), which blocks until the bridge
+        has taken the bytes (~8 ms on the esp32c3's FTDI) -- the bytes go out just the same without it.
+
+        A write that fails is re-sent once on a reopened port, unless replay=False: then the port is reopened and
+        SerialError raised, since the first write may already have reached the firmware.
+
+        The protocol is one command per line, so a CR or LF inside `cmd` (a configured name, say) would send the rest
+        as a second command: refused with ValueError before anything is written."""
+        if "\n" in cmd or "\r" in cmd:
+            raise ValueError(f"serial command must be one line: {cmd!r}")
         try:
             self.ser.write((cmd + "\n").encode("ascii"))
-            self.ser.flush()
-        except (serial.SerialException, OSError):
+            if flush:
+                self.ser.flush()
+        except (serial.SerialException, OSError) as e:
             self._reopen()
+            if not replay:
+                raise SerialError(f"write of {cmd!r} failed, not re-sent: {e}") from e
             self.ser.write((cmd + "\n").encode("ascii"))
-            self.ser.flush()
+            if flush:
+                self.ser.flush()
+
+    def reply(self, cmd="", timeout=6.0, prefixes=REPLY_PREFIXES):
+        """The reply to the command last sent with send(): the first line with a known prefix."""
         deadline = time.time() + timeout
         while time.time() < deadline:
             line = self._readline(timeout=max(0.1, deadline - time.time()))
@@ -177,6 +244,96 @@ class SerialDev:
         r = self.command("NAME?")
         return r.split(" ", 1)[1] if r.startswith("NAME ") else ""
 
+    def ident(self):
+        """`IDENT?` -> {"stored": bool, "allow": [addr, ...], "ban": [addr, ...]}: whether a name is stored in NVS (else
+        the built-in one is advertised), the host accept list (empty = any host) and the banned hosts. None from
+        firmware without it (ERR unknown)."""
+        r = self.command("IDENT?")
+        if not r.startswith("IDENT "):
+            return None
+        kv = self._kv(r)
+        return {
+            "stored": kv.get("stored") == "1",
+            "allow": _addrs(kv.get("allow")),
+            "ban": _addrs(kv.get("ban")),
+        }
+
+    def set_name(self, name, timeout=15.0):
+        """`NAME <name>` (`None`/"" -> `NAME -`, back to the built-in name). The board stores it and restarts when it
+        changes; this waits for it to answer again. Returns the name it advertises."""
+        r = self.command(f"NAME {name or '-'}", timeout=4.0, retries=0, replay=False)
+        if not r.startswith("OK"):
+            raise SerialError(f"NAME {name or '-'} -> {r!r}")
+        if r.endswith("restarting"):
+            time.sleep(1.5)
+            self.drain()
+            self.wait_ready(timeout=timeout)
+        return self.device_name()
+
+    def settings(self):
+        """`SETTINGS?` -> {"board", "profile", "slot", "bonds", "allow": [...], "ban": [...], "stored", "name"}: every
+        setting in one line; the name is the rest of the line after "name=" (it may contain spaces). None from
+        firmware without it."""
+        r = self.command("SETTINGS?")
+        if not r.startswith("SETTINGS ") or " name=" not in r:
+            return None
+        head, name = r.split(" name=", 1)
+        kv = self._kv(head)
+        return {
+            "board": kv.get("board"),
+            "profile": kv.get("profile"),
+            "slot": int(kv.get("slot", -1)),
+            "bonds": int(kv.get("bonds", 0)),
+            "allow": _addrs(kv.get("allow")),
+            "ban": _addrs(kv.get("ban")),
+            "stored": kv.get("stored") == "1",
+            "name": name,
+        }
+
+    def factory_reset(self, timeout=15.0):
+        """`FACTORYRESET`: the board erases NVS (stored name, host accept list, bonds) and restarts on its built-in
+        defaults; this waits for it to answer again. Returns settings() afterwards."""
+        r = self.command("FACTORYRESET", timeout=4.0, retries=0, replay=False)
+        if r != "OK factoryreset restarting":
+            raise SerialError(f"FACTORYRESET -> {r!r}")
+        time.sleep(1.5)
+        self.drain()
+        self.wait_ready(timeout=timeout)
+        return self.settings()
+
+    def ban(self, addr):
+        """`BAN <addr>` (or "CURRENT": the connected host, by identity address; "-": clear every ban). A banned host is
+        disconnected as soon as it connects and its bond dropped. Returns the ban list.
+
+        `BAN CURRENT` is sent once, never retried or replayed: a resend after a lost reply could ban whichever host is
+        connected by then. An explicit address is the same target on a retry."""
+        if str(addr).upper() == "CURRENT":
+            r = self.command("BAN CURRENT", retries=0, replay=False)
+        else:
+            r = self.command(f"BAN {addr}")
+        return self._ban_reply(r, f"BAN {addr}")
+
+    def unban(self, addr):
+        """`UNBAN <addr>`; returns the ban list."""
+        return self._ban_reply(self.command(f"UNBAN {addr}"), f"UNBAN {addr}")
+
+    @staticmethod
+    def _ban_reply(r, sent):
+        if not r.startswith("OK ban="):
+            raise SerialError(f"{sent} -> {r!r}")
+        return _addrs(r.split("=", 1)[1])
+
+    def set_allow(self, addrs):
+        """`ALLOW <a,b,...>` (empty -> `ALLOW -`, any host): only these hosts may connect. Returns the list the board
+        stored. With no host connected it's applied at once; with one connected, a host the list leaves out is
+        disconnected and the list goes into the controller once nothing is connected."""
+        v = ",".join(a.upper() for a in addrs) or "-"
+        r = self.command(f"ALLOW {v}")
+        if not r.startswith("OK allow="):
+            raise SerialError(f"ALLOW {v} -> {r!r}")
+        got = r.split("=", 1)[1]
+        return [] if got == "-" else got.split(",")
+
     def temp_c(self):
         """`TEMP?` -> on-die temp in Celsius (all 3 boards support it, via
         Arduino's temperatureRead() -- see hil_runner.cpp), or None if the
@@ -191,6 +348,18 @@ class SerialDev:
         configured for this board (firmware replies ERR unsupported)."""
         r = self.command(f"LED {'ON' if on else 'OFF'}")
         return r == "OK"
+
+    def led_kind(self):
+        """`LED?` -> ("rgb"|"mono", gpio), or (None, None) when no activity LED is
+        configured (`LED none`, or an older firmware that replies ERR unknown)."""
+        parts = self.command("LED?").split()
+        if len(parts) == 3 and parts[0] == "LED" and parts[1] in ("rgb", "mono"):
+            return parts[1], int(parts[2])
+        return None, None
+
+    def led_rgb(self, r, g, b):
+        """`LED <r> <g> <b>` -> True if applied (RGB builds only; held until the next non-LED command)."""
+        return self.command(f"LED {r} {g} {b}") == "OK"
 
     def bonds(self):
         """`BONDS?` -> list of bonded peer MACs the firmware has stored."""
@@ -335,8 +504,25 @@ class SerialDev:
 
     def burst(self, button, count, gap_us=0, timeout=30.0):
         """Fire <count> toggles of <button>, <gap_us> apart. Returns
-        (count, elapsed_us) from the firmware's own clock."""
-        r = self.command(f"BURST {button} {count} {gap_us}", timeout=timeout)
+        (count, elapsed_us) from the firmware's own clock -- elapsed_us is None
+        when the burst was sent but its reply line got lost on the way back.
+
+        Never re-sent, neither after a lost reply nor after a failed write: the
+        burst may well have run (on the CP2102 board its late `BURST OK` turned
+        up behind the junk), and running it twice would double what the host
+        counts. Resynchronise on a PING instead, whose PONG-only prefix also
+        skips a late `BURST OK`; only a board that doesn't answer that is an
+        error. elapsed_us=None means "not confirmed": a caller that needs the
+        load to have happened must check for its effect (the thermal test
+        counts evdev events)."""
+        cmd = f"BURST {button} {count} {gap_us}"
+        try:
+            r = self.command(cmd, timeout=timeout, retries=0, replay=False)
+        except SerialError:
+            self.drain()
+            if self.command("PING", prefixes=("PONG",)) != "PONG":
+                raise
+            return count, None
         parts = r.split()
         if len(parts) != 4 or parts[:2] != ["BURST", "OK"]:
             raise SerialError(f"BURST -> {r!r}")

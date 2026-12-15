@@ -16,6 +16,8 @@ import asyncio
 import re
 import subprocess
 
+from hil.bluetooth import device_path as _dev_path
+
 BLUEZ = "org.bluez"
 
 
@@ -65,10 +67,6 @@ def _decode_power_state(raw):
         **vals,
         **{f"{f}_meaning": _POWER_MEANING[f][vals[f]] for f in _POWER_FIELDS},
     }
-
-
-def _dev_path(mac):
-    return f"/org/bluez/hci0/dev_{mac.upper().replace(':', '_')}"
 
 
 async def _char_paths(bus, dev_path):
@@ -151,6 +149,20 @@ def read_battery_level(mac):
 def read_power_state(mac):
     raw = asyncio.run(_read_uuids(mac, [POWER_STATE_UUID]))[POWER_STATE_UUID.lower()]
     return _decode_power_state(raw)
+
+
+async def _has_char(mac, uuid):
+    bus = await _connect_bus()
+    try:
+        return uuid.lower() in await _char_paths(bus, _dev_path(mac))
+    finally:
+        bus.disconnect()
+
+
+def has_characteristic(mac, uuid):
+    """Is uuid in the device's GATT database as BlueZ discovered it? No read -- so a read that
+    failed (a BlueZ error, an empty value) can be told apart from a characteristic that isn't there."""
+    return asyncio.run(_has_char(mac, uuid))
 
 
 async def _battery1(mac):

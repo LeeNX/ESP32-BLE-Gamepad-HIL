@@ -6,6 +6,7 @@ be checked against 'the box was loaded / throttling at the time'.
 the benchmark (before + after).
 """
 
+import datetime
 import functools
 import glob
 import os
@@ -57,10 +58,22 @@ def _bluez_version():
 
 
 def _adapter():
-    out = _cmd(["bluetoothctl", "show"])
+    """The controller the suite actually used (HIL_BT_ADAPTER, else the
+    default -- hil.bluetooth.adapter()), not just bluetoothd's default one."""
+    try:
+        from hil.bluetooth import adapter
+
+        hci, addr = adapter()
+    except Exception:  # noqa: BLE001 -- no BlueZ / no adapter: report what we can
+        hci, addr = None, None
+    out = _cmd(["bluetoothctl", "show", addr] if addr else ["bluetoothctl", "show"])
     name = re.search(r"Name:\s*(.+)", out)
-    mfr = re.search(r"Manufacturer:.*\((\d+)\)", _cmd(["hciconfig", "-a"]))
+    mfr = re.search(
+        r"Manufacturer:.*\((\d+)\)", _cmd(["hciconfig", "-a", hci] if hci else ["hciconfig", "-a"])
+    )
     return {
+        "hci": hci,
+        "address": addr,
         "name": name.group(1).strip() if name else None,
         "manufacturer_id": int(mfr.group(1)) if mfr else None,
     }
@@ -102,8 +115,20 @@ def _loadavg():
         return None
 
 
+# The zone that is the CPU itself: x86 package sensor (coretemp), the Pi's SoC sensor. ACPI zones
+# (acpitz) on a PC are board/chassis sensors that sit ~25 degC below the CPU -- the fallback only.
+_CPU_ZONES = ("x86_pkg_temp", "cpu-thermal", "cpu_thermal", "soc_thermal")
+
+
 def _cpu_temp_c():
-    for p in glob.glob("/sys/class/thermal/thermal_zone*/temp"):
+    zones = []
+    for z in sorted(glob.glob("/sys/class/thermal/thermal_zone*")):
+        try:
+            zones.append((open(f"{z}/type").read().strip(), f"{z}/temp"))
+        except Exception:
+            pass
+    zones.sort(key=lambda t: t[0] not in _CPU_ZONES)  # stable: CPU zones first, else glob order
+    for _, p in zones:
         try:
             return round(int(open(p).read()) / 1000, 1)
         except Exception:
@@ -142,9 +167,92 @@ def _undervoltage_now():
     return None
 
 
+def _uptime_s():
+    try:
+        return round(float(open("/proc/uptime").read().split()[0]))
+    except Exception:
+        return None
+
+
+def _boot_id():
+    """Changes on every boot -- how a report tells a reboot between two samples for sure."""
+    try:
+        return open("/proc/sys/kernel/random/boot_id").read().strip()
+    except Exception:
+        return None
+
+
+def _dwc_warnings():
+    """dwc_otg dequeue timeouts in the kernel log since boot (hil.usbhealth's count), or None -- also
+    None on a host with no dwc_otg controller (anything but a Pi <= 3), where the count is always a
+    meaningless 0. A non-zero count is always reported."""
+    try:
+        from hil.usbhealth import dwc_warnings
+
+        n = dwc_warnings()
+    except Exception:
+        return None
+    if n == 0 and not os.path.isdir("/sys/bus/platform/drivers/dwc_otg"):
+        return None
+    return n
+
+
+# One line per Bluetooth controller wedge: the controller stops taking HCI commands, the kernel resets
+# it and every LE link on it drops. mimir's Intel 8087:07da does it during esp32dev pairing
+# (hil-phase2-link-drop memory); a run's failures in that window are the adapter, not the firmware.
+# The kernel logs it as "hciN: hardware error 0x.." (hci_core, as on mimir) or, when the driver installs
+# its own handler (btintel on newer Intel parts), "hciN: Hardware error 0x.." -- one or the other per
+# event, never both, so matching either case can't double-count. ("Injecting HCI hardware error event"
+# and "Controller not accepting commands" accompany it but don't match.)
+_BT_HW_ERROR = re.compile(r"\bhci\d+: hardware error\b", re.IGNORECASE)
+
+
+def count_bt_hw_errors(log):
+    """Bluetooth controller hardware-error lines in kernel-log text."""
+    return sum(bool(_BT_HW_ERROR.search(ln)) for ln in log.splitlines())
+
+
+def _bt_hw_errors():
+    """Bluetooth controller hardware errors in the kernel log since boot, or None if it can't be read.
+
+    From the journal (this boot's kernel messages) when it's readable, else dmesg. The dmesg ring buffer is too small
+    to hold a whole boot on a busy host: on mimir, Wi-Fi deauth churn pushed old lines out, so the count dropped
+    between a run's two samples (9 -> 8) and the run had no delta. Reading the journal needs the systemd-journal
+    group (or root); without it journalctl prints nothing from the kernel, which falls through to dmesg.
+    """
+    for args in (["journalctl", "-k", "-b", "-q", "--no-pager", "-o", "cat"], ["dmesg"]):
+        try:
+            r = subprocess.run(args, capture_output=True, text=True, timeout=8)
+        except Exception:
+            continue
+        # a kernel log since boot is never empty: empty output means no access, not "no errors"
+        if r.returncode == 0 and r.stdout.strip():
+            return count_bt_hw_errors(r.stdout)
+    return None
+
+
+def _dwc_burst():
+    """The tester's effective [rig] health_dwc_burst (hil_config.local.toml applied), or None --
+    recorded so a report rendered elsewhere (the CI runner) warns at the tester's threshold."""
+    try:
+        from hil.config import load
+
+        return int(load().get("rig", {}).get("health_dwc_burst", 12))
+    except Exception:
+        return None
+
+
 def dynamic():
-    """A one-shot sample of everything that could skew a timing measurement."""
+    """A one-shot sample of everything that could skew a timing measurement, plus the host's
+    uptime, its dwc_otg warning count (a Pi USB bus degrading since the last reboot) and its
+    Bluetooth controller hardware-error count. Pi-only fields are None elsewhere."""
     return {
+        "sampled_at": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds"),
+        "uptime_s": _uptime_s(),
+        "boot_id": _boot_id(),
+        "dwc_otg_warnings": _dwc_warnings(),
+        "dwc_otg_burst": _dwc_burst(),
+        "bt_hw_errors": _bt_hw_errors(),
         "loadavg": _loadavg(),
         "cpu_temp_c": _cpu_temp_c(),
         "cpu_freq_mhz": _cpu_freq_mhz(),

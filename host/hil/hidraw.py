@@ -37,14 +37,22 @@ def _hidiocgfeature(length):
 
 
 # --- node discovery ---------------------------------------------------
-def find_node(vid=HIL_VID, pid=HIL_PID, mac=None):
-    """/dev/hidrawN for the DUT, or None. Matches HID_ID (VID/PID) in the sysfs
-    uevent (HID_ID=0005:00001D34:00008010); when `mac` is given, also HID_UNIQ,
-    so the right node is picked when several DUTs (all sharing this VID/PID) are
-    bonded to the same adapter -- which is normal on a multi-board tester."""
+def hid_seq(sysfs_device):
+    """The kernel's HID device sequence number, from a sysfs HID device path ending in `0005:1D34:8010.04C0`
+    (hex after the dot), or -1. It only ever grows, so the highest is the most recently created device."""
+    _, dot, seq = os.path.basename(os.path.realpath(sysfs_device)).rpartition(".")
+    try:
+        return int(seq, 16) if dot else -1
+    except ValueError:
+        return -1
+
+
+def find_nodes(vid=HIL_VID, pid=HIL_PID, mac=None):
+    """Every /dev/hidrawN matching, newest HID device first (see find_node)."""
     want_id = f"{vid:08X}:{pid:08X}".upper()
     want_uniq = f"HID_UNIQ={mac}".upper() if mac else None
-    for p in sorted(glob.glob("/sys/class/hidraw/hidraw*")):
+    found = []
+    for p in glob.glob("/sys/class/hidraw/hidraw*"):
         try:
             ue = pathlib.Path(p, "device/uevent").read_text().upper()
         except OSError:
@@ -53,8 +61,22 @@ def find_node(vid=HIL_VID, pid=HIL_PID, mac=None):
             continue
         if want_uniq and want_uniq not in ue:
             continue
-        return "/dev/" + os.path.basename(p)
-    return None
+        found.append((hid_seq(os.path.join(p, "device")), "/dev/" + os.path.basename(p)))
+    return [node for _, node in sorted(found, reverse=True)]
+
+
+def find_node(vid=HIL_VID, pid=HIL_PID, mac=None):
+    """/dev/hidrawN for the DUT, or None. Matches HID_ID (VID/PID) in the sysfs
+    uevent (HID_ID=0005:00001D34:00008010); when `mac` is given, also HID_UNIQ,
+    so the right node is picked when several DUTs (all sharing this VID/PID) are
+    bonded to the same adapter -- which is normal on a multi-board tester.
+
+    Several matches for one MAC happen: bluetoothd can leave a UHID device behind
+    (mimir 2026-12-01: one from 14:02 UTC kept the esp32c3's maxfeat descriptor
+    through every later connection, until bluetoothd restarted). The live link's
+    device is the newest, so that's the one returned -- not the lowest hidrawN."""
+    nodes = find_nodes(vid, pid, mac)
+    return nodes[0] if nodes else None
 
 
 def descriptor_via_sysfs(node):

@@ -24,7 +24,7 @@ BUNDLE=$(cd "$BUNDLE" && pwd)
 read -r BOARD PROFILE < <(python3 -c "import json;m=json.load(open('$BUNDLE/manifest.json'));print(m['board'],m['profile'])")
 PORT=$(python3 host/hil/config.py "board.$BOARD.port")
 # flash_port defaults to port; esp32-c3 with an external UART bridge flashes on
-# its native USB and talks on the bridge (README "ESP32-C3 serial bridge").
+# its native USB and talks on the bridge (docs/boards.md "ESP32-C3 serial bridge").
 FLASH_PORT=$(python3 host/hil/config.py "board.$BOARD.flash_port")
 [[ -n "$FLASH_PORT" ]] || FLASH_PORT=$PORT
 
@@ -84,11 +84,17 @@ export HIL_RUN_WHAT="${HIL_RUN_WHAT:-$what}"
 rig_lock_acquire "${LOCK_ARGS[@]}" || exit $?
 
 mkdir -p results
+# Every flash of the run -- this script's, conftest.py's (pytest flashes the bundle again), a retry's -- appended to one
+# log for the summary's flash totals (hil.summarize).
+export HIL_FLASH_LOG="${HIL_FLASH_LOG:-$PWD/results/flash-log.jsonl}"
 flash_elapsed=0
 if [[ $FLASH == 1 ]]; then
   say "flash (esptool)"
   flash_start=$(date +%s)
-  "$VENV/bin/python" tester/flash.py "$BUNDLE" --port "$FLASH_PORT"
+  # --console-port: a multi-slot board whose slots already hold this app switches over the console -- no esptool.
+  # HIL_FLASH_RECORD: what flash.py did (slot, action, bytes written), for the run summary (hil.summarize).
+  HIL_FLASH_RECORD="results/flash-${BOARD}-${PROFILE}.json" \
+    "$VENV/bin/python" tester/flash.py "$BUNDLE" --port "$FLASH_PORT" --console-port "$PORT"
   flash_elapsed=$(( $(date +%s) - flash_start ))
 fi
 # Overwritten every attempt -- test-all.sh's retry_run reads these right after
@@ -127,7 +133,7 @@ PYTHONPATH=host "$VENV/bin/python" -m hil.sysinfo --dynamic-only \
 # best-effort: needs persistent journald storage + a readable journal (see
 # hil-rig-usb-bus-crash-sep11 memory) -- silently empty otherwise, non-fatal.
 journalctl --since "$since_iso" --no-pager 2>/dev/null \
-  | grep -aiE 'dwc_otg|ftdi_sio|usb[0-9].*(reset|error)|bluetoothd|hci0' \
+  | grep -aiE 'dwc_otg|ftdi_sio|usb[0-9].*(reset|error)|bluetoothd|hci[0-9]' \
   > "results/usb-bt-${tag}.txt" || true
 
 "$VENV/bin/python" host/hil/summarize.py "$xml" --out "results/summary-${tag}.md" >/dev/null || true
