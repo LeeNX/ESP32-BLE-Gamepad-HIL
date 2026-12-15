@@ -39,6 +39,16 @@ What a bump means:
   `soak.py tidy <root>` does the same by hand. With `--copy-to`, copies during the session go to
   `DEST/running/<id>/`, and at the end the records of every day filed into go to `DEST/YYYY/MM/` and those
   directories are removed.
+- **Idle soak sessions default to 60 minutes** (`SOAK_RUN_MIN`, was 15), closer to a gaming session's length. Only
+  a new `/etc/default/hil-idle-soak` gets the new default: an existing one keeps its setting.
+
+### Fixed
+
+- **The console check no longer resets the board.** `multislot.Console` (`flash.py --keep-running`, `slot.py`)
+  cleared DTR and RTS on open; pyserial clears DTR first, and in between a DevKit's auto-reset circuit pulled EN
+  low. esp32dev (CH340) and esp32s3 (CH343) rebooted at the start of every idle soak session, while `flash.py`
+  reported them "left alone", so no soak trend outlasted a session. It now leaves both lines as the tty raises
+  them, as `SerialDev` does.
 
 ## [0.13.0] — 2026-12-05
 

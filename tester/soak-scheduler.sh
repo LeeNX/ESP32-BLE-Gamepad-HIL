@@ -11,7 +11,7 @@
 #   SOAK_PROFILE=maxfeat                    the bundle flashed at the start of a session (left alone when the board
 #                                           already runs it)
 #   SOAK_BUNDLES=~/hil-bundles              where CI leaves its bundles (<board>-<profile>-<hash>/)
-#   SOAK_RUN_MIN=15  SOAK_RUNS=1            one session: RUNS runs of RUN_MIN minutes
+#   SOAK_RUN_MIN=60  SOAK_RUNS=1            one session: RUNS runs of RUN_MIN minutes
 #   SOAK_COOLDOWN_MIN=5                     minutes the rig must have been idle since its last run that wasn't a
 #                                           soak (CI, a local test)
 #   SOAK_UPDATE=1                           before starting, reset this checkout to origin/$SOAK_BRANCH (main)
@@ -31,7 +31,7 @@ dry=0
 [ "${1:-}" = "--dry-run" ] && dry=1
 
 : "${SOAK_ENABLED:=1}" "${SOAK_BOARDS:=esp32dev esp32c3 esp32s3}" "${SOAK_PROFILE:=maxfeat}"
-: "${SOAK_BUNDLES:=$HOME/hil-bundles}" "${SOAK_RUN_MIN:=15}" "${SOAK_RUNS:=1}" "${SOAK_COOLDOWN_MIN:=5}"
+: "${SOAK_BUNDLES:=$HOME/hil-bundles}" "${SOAK_RUN_MIN:=60}" "${SOAK_RUNS:=1}" "${SOAK_COOLDOWN_MIN:=5}"
 : "${SOAK_UPDATE:=1}" "${SOAK_BRANCH:=main}" "${SOAK_CONFIG:=}" "${SOAK_RUNNER:=$REPO/tester/idle-soak.sh}"
 : "${SOAK_ROOT:=}"
 SOAK_ROOT=${SOAK_ROOT/#\~/$HOME}

@@ -273,17 +273,18 @@ def parse_slots(rest):
 
 
 class Console:
-    """A board's command console (hil_runner and the observer answer the same SLOTS? / BOOT). Opened with DTR/RTS
-    deasserted, so an auto-reset bridge isn't pulsed on purpose -- the Linux tty can still reset the chip on open
-    (seen on the rig's CP2102/CH340), which the retries below ride out."""
+    """A board's command console (hil_runner and the observer answer the same SLOTS? / BOOT).
+
+    DTR and RTS are left as the tty raises them on open (both asserted), as SerialDev leaves them. Clearing them
+    resets the chip: pyserial clears DTR before RTS, and in between (RTS asserted, DTR not) a DevKit's auto-reset
+    circuit pulls EN low. That rebooted esp32dev (CH340) and esp32s3 (CH343) at the start of every idle soak session,
+    behind flash.py's "left alone". A board can still be booting when this opens (just flashed, or a bridge with other
+    wiring): the retries below ride that out."""
 
     def __init__(self, port):
         import serial  # pyserial: only the console side needs it
 
-        self.ser = serial.serial_for_url(port, do_not_open=True)  # a path or rfc2217://
-        self.ser.baudrate, self.ser.timeout = 115200, 0.2
-        self.ser.dtr = self.ser.rts = False
-        self.ser.open()
+        self.ser = serial.serial_for_url(port, baudrate=115200, timeout=0.2)  # a path or rfc2217://
 
     def close(self):
         try:
