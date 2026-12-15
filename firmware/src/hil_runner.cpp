@@ -476,6 +476,33 @@ static void ledError() {}
 static void ledBootSlot() {}
 #endif
 
+// Battery sweep (-D HIL_BATTERY_SWEEP_MS=<ms>, opt-in, off in rig builds):
+// steps the battery level 100 -> 0 -> 100 by 10 every <ms>, so a host's
+// battery indicator visibly moves -- a quick "the link is live, not stuck"
+// check on a desktop. Any BATTERY <n> pauses it (tests need a fixed level);
+// BATTERY SWEEP resumes it. A reboot starts it again.
+#if defined(HIL_BATTERY_SWEEP_MS) && HIL_BATTERY_SWEEP_MS > 0
+static bool sweepOn = true;
+static int sweepLevel = 100;
+static int sweepStep = -10;
+static uint32_t sweepLast = 0;
+static void batterySweepService()
+{
+    if (!sweepOn || millis() - sweepLast < (uint32_t)HIL_BATTERY_SWEEP_MS) return;
+    sweepLast = millis();
+    if (!bleGamepad.isConnected()) return;
+    sweepLevel += sweepStep;
+    if (sweepLevel <= 0 || sweepLevel >= 100)
+    {
+        sweepLevel = sweepLevel <= 0 ? 0 : 100;
+        sweepStep = -sweepStep;
+    }
+    bleGamepad.setBatteryLevel(sweepLevel);
+}
+#else
+static void batterySweepService() {}
+#endif
+
 // Connection LED (HIL_CONN_LED_PIN): steady on while bonded+connected over
 // BLE, off otherwise -- mirrors what CONN? reports. State-driven only, no
 // serial override: unlike the activity LED there's nothing useful to fake,
@@ -634,7 +661,7 @@ static void printHelp()
         "# ALLOW <addr,..>|- | BAN <addr>|CURRENT|- | UNBAN <addr> | BAN?",
         "# PRESS|RELEASE|TPRESS|TRELEASE <n> | BURST <n> <count> <gap_us> | SPECIAL PRESS|RELEASE <n>",
         "# AXIS <x|y|z|rx|ry|rz|s1|s2> <int16> | HAT <n> <0-8> | SIM <control> <int16> | RESET",
-        "# BATTERY <0-100> | POWERSTATE <info> <discharging> <charging> <level> | FEATURE? | FEATURE SET <hex> | OUTPUT?",
+        "# BATTERY <0-100>|SWEEP|SWEEP? | POWERSTATE <info> <discharging> <charging> <level> | FEATURE? | FEATURE SET <hex> | OUTPUT?",
         "# MOTION <gx> <gy> <gz> <ax> <ay> <az> | TOUCH <0|1> <x> <y> <p> | RUMBLE? | RGB? | PLED? (sinput)",
         "# SLOTS? | BOOT <n> [WIPE] | TEMP? | STATS? | TASKS? | LED? | LED ON|OFF | LED <r> <g> <b>",
         "# a command this profile leaves out replies ERR disabled: CONFIG? says what it has",
@@ -1186,8 +1213,21 @@ static void handle(const String &cmd)
     if (c == "BATTERY")
     {
         if (n < 2) { reply("ERR args"); return; }
+        if (t[1] == "SWEEP" || t[1] == "SWEEP?")
+        {
+#if defined(HIL_BATTERY_SWEEP_MS) && HIL_BATTERY_SWEEP_MS > 0
+            if (t[1] == "SWEEP") sweepOn = true;
+            Serial.printf("SWEEP %d %d\n", sweepOn ? 1 : 0, (int)HIL_BATTERY_SWEEP_MS);
+#else
+            reply(t[1] == "SWEEP" ? "ERR disabled" : "SWEEP 0 0");
+#endif
+            return;
+        }
         int lvl = t[1].toInt();
         if (lvl < 0 || lvl > 100) { reply("ERR range"); return; }
+#if defined(HIL_BATTERY_SWEEP_MS) && HIL_BATTERY_SWEEP_MS > 0
+        sweepOn = false;
+#endif
         bleGamepad.setBatteryLevel(lvl);
         reply("OK");
         return;
@@ -1350,6 +1390,7 @@ void loop()
     }
     ledService();
     connLedService();
+    batterySweepService();
     linkWatchStart();
     allowApply();
     banCheck();

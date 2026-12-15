@@ -284,7 +284,10 @@ The goal is for the Mac to run the desktop suite by itself while no one is using
   disconnected. A Forget done while connected doesn't stick. `blueutil --unpair` returns 0 but does nothing.
 - **The C3 needs a USB-console build.** The rig's C3 bundles put hil_runner's console on UART0 (GPIO21/20). For a
   C3 on USB-C only, build with
-  `PLATFORMIO_BUILD_FLAGS="-DARDUINO_USB_MODE=1 -DARDUINO_USB_CDC_ON_BOOT=1" builder/build.sh --boards esp32c3 --name "HILmac c3"`.
+  `PLATFORMIO_BUILD_FLAGS="-DARDUINO_USB_MODE=1 -DARDUINO_USB_CDC_ON_BOOT=1 -DHIL_BATTERY_SWEEP_MS=15000" builder/build.sh --boards esp32c3 --name "HILmac c3"`.
+  `HIL_BATTERY_SWEEP_MS` is optional. It steps the battery level 100 → 0 → 100 by 10 every 15 s while connected,
+  so the Mac's Bluetooth menu shows a live link at a glance. `BATTERY <n>` (the GATT tests) pauses it;
+  `BATTERY SWEEP` resumes it.
 
 ### Host setup checklist
 

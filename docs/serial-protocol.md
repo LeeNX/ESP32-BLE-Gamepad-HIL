@@ -40,6 +40,7 @@ banner and any debug lines are skipped by the host.
 | `AXIS <x\|y\|z\|rx\|ry\|rz\|s1\|s2> <int16>` | `OK` / `ERR disabled` |
 | `HAT <1..4> <0..8>` | `OK` / `ERR disabled` |
 | `BATTERY <0..100>` | `OK` |
+| `BATTERY SWEEP` / `BATTERY SWEEP?` | `SWEEP <on> <ms>` — resume / query the `-D HIL_BATTERY_SWEEP_MS` sweep (any `BATTERY <n>` pauses it); `SWEEP` without the flag: `ERR disabled` |
 | `POWERSTATE <info> <discharging> <charging> <level>` | `OK` — 2-bit fields for `setPowerStateAll()` |
 | `FEATURE?` | `FEATURE recv=0\|1 <hex>` — `isFeatureReceived()` + `getFeatureBuffer()` |
 | `FEATURE SET <hex>` | `OK` — `setFeatureBuffer()` |
