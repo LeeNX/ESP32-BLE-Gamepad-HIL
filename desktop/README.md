@@ -335,8 +335,10 @@ The agent is `~/Library/LaunchAgents/local.esp32-ble-gamepad-hil.desktop.plist`,
 records grants for, that Python rather than a shell. Settings in the plist become `HIL_PORT`, `HIL_UNITY_PROBE`,
 `HIL_UNATTENDED_IDLE_MIN`, `HIL_UNATTENDED_COOLDOWN_H` and `HIL_UNATTENDED_MARKERS`.
 
-First forced run from a terminal (2026-12-15, ESP32-C3 `default`): 29 passed and 20 skipped in 77 s. The skips were
-SDL (no joystick, above), Unity (no probe build yet) and Feature Report (`default` has none).
+First runs (2026-12-15, ESP32-C3 `default`): forced from a terminal, 29 passed and 20 skipped in 77 s; under launchd
+(agent kicked), the same 29 and 20 in 107 s. The skips were SDL (no joystick, above), Unity (no probe build yet) and
+Feature Report (`default` has none). Under launchd, macOS asked once for **Bluetooth** access for the venv's Python
+(needed by bleak's GATT tests); allowing it was the only prompt. Raw HID (`-m hid`) passed with no prompt.
 
 ## Remote runs
 
