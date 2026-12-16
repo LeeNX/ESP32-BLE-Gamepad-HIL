@@ -103,6 +103,11 @@ What a bump means:
   `soak.py tidy <root>` does the same by hand. With `--copy-to`, copies during the session go to
   `DEST/running/<id>/`, and at the end the records of every day filed into go to `DEST/YYYY/MM/` and those
   directories are removed.
+- **`docs/bench/` re-taken for v0.14.0** (run 49868737529, library `165dfb31`, kernel 7.0.0-48): medians within
+  ~0.1 ms of the 2026-12-05 snapshot except the esp32c3's `specials` and `maxfeat` (~0.2–0.4 ms lower) and the
+  esp32s3's fast row, which moved from `maxbtn` to `minimal` (~0.8 ms each way); clean rates within ~4 Hz except the
+  esp32dev's `specials` (−5.5 Hz) and the esp32s3's `minimal` (−4.2 Hz); p99 moved both ways. No one-interval
+  outlier row this run. `default` and `maxfeat` descriptors grew to 131 and 125 B with 0.9.1's hat layout.
 - **Idle soak sessions default to 60 minutes** (`SOAK_RUN_MIN`, was 15), closer to a gaming session's length. Only
   a new `/etc/default/hil-idle-soak` gets the new default: an existing one keeps its setting.
 
