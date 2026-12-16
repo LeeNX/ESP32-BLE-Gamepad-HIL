@@ -258,8 +258,9 @@ tags, a [CHANGELOG](CHANGELOG.md), and a GitHub Release per tag carrying:
   [REPRODUCE.md](REPRODUCE.md).
 - **`…-suite-vX.Y.Z.tar.gz`** — a standalone copy of the pytest suite.
 
-Cut one with `scripts/release.sh X.Y.Z` (see [RELEASE.md](RELEASE.md)); the
-`v*` tag push drives `.github/workflows/release.yml`. The library's own release
+Cut one with `scripts/release.sh X.Y.Z --pr`, then `--tag --push` once that pull
+request has merged (see [RELEASE.md](RELEASE.md)); the `v*` tag push drives
+`.github/workflows/release.yml`. The library's own release
 workflow rebuilds the same firmware set from the pinned rig ref and attaches it
 to the library release too, so a library version ships the firmware it was
 HIL-validated with.

@@ -54,6 +54,12 @@ What a bump means:
 
 ### Changed
 
+- **Releases go through a pull request.** `main` now takes changes only through pull requests: `lint` must pass,
+  review threads must be resolved, merge commits only, and the admin bypass works only when merging a PR. `v*`
+  tags can't be moved or deleted. `scripts/release.sh X.Y.Z --pr` opens the release pull request (VERSION and
+  the CHANGELOG roll on a `release-vX.Y.Z` branch). Once it merges, `scripts/release.sh X.Y.Z --tag --push` tags
+  `main`, but only if a successful manual HIL run covers that commit (`--skip-hil-check` to override). `--push`
+  without `--tag` and `--allow-branch` are gone. RELEASE.md "Branch and tag rules" lists the rules.
 - **Idle soak sessions are filed into per-day records.** A directory per session (`<root>/sessions/<id>/`, four
   inodes each, dozens a day) was on course to run the soak root out of inodes, and `soak.py report` read every
   session's CSV again after each one. A session now runs in `<root>/running/<id>/`; when it ends,

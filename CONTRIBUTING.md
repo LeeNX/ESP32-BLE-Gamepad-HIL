@@ -1,5 +1,12 @@
 # Contributing
 
+## Changes go through pull requests
+
+`main` takes changes only through a pull request, merged with a merge commit, once `lint` (`pre-commit` and
+`desktop-collect`) passes and every review thread is resolved. HIL doesn't run on pull requests; to try a change on
+the rig first, push it to a `hil-*` branch. Releases follow the same path ([RELEASE.md](RELEASE.md), which also lists
+the branch and tag rules).
+
 ## Formatting & linting
 
 All formatting and linting runs through [pre-commit](https://pre-commit.com).
