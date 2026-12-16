@@ -45,7 +45,9 @@ cp results/bench-table.md results/*.svg <this repo>/docs/bench/
 **Reading it:** every row ran solo (`links` 1) and dropped nothing, and all
 three boards connect at 7.5 ms (8.75 ms on the Intel; the retired Pi gave the
 esp32dev 48.75 ms). Button e2e p50 is **~7.5–7.6 ms** on the esp32dev, **~8.4–8.8 ms**
-on the esp32c3 and **~6.8–7.6 ms** on the esp32s3 (Intel, same bundles: ~13.5,
+on the esp32c3 and **~6.8–7.6 ms** on the esp32s3 (Intel, 2026-11-11 bundles
+with the older 102 B `default` and 123 B `maxfeat` descriptors, so the firmware
+differs as well as the adapter: ~13.5,
 ~8.9–10.4 and ~4.6–4.7 ms). The esp32dev, ~9 ms behind the esp32s3 on the Intel,
 roughly matches it on the dongle: that gap was the Intel adapter with a classic
 ESP32, not the board. The dongle isn't a uniform win at the median: the
@@ -58,7 +60,9 @@ Intel's ~17.8–26.7.
 **Against the 2026-12-05 snapshot:** the medians are within ~0.1 ms, except
 the esp32c3's `specials` and `maxfeat` (~0.2–0.4 ms lower) and the esp32s3 row
 that sits ~0.8 ms below the others, which moved from `maxbtn` to `minimal`.
-Clean rates are unchanged within ~4 Hz. The p99 moved both ways: the esp32dev's
+Clean rates are within ~4 Hz, except the esp32dev's `specials` (224.9 to
+219.4 Hz) and the esp32s3's `minimal` (385.9 to 381.7 Hz). The p99 moved both
+ways: the esp32dev's
 `specials` and `maxbtn` came down from ~13.6 ms to ~7.8–8.6 ms, and the
 esp32c3's `minimal` went up from 12.5 to 17.4 ms while its `specials` and
 `default` came down ~3 ms. The library (`281a883c` to `165dfb31`) and the kernel
