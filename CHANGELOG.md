@@ -20,6 +20,15 @@ What a bump means:
 
 ### Added
 
+- **SInput power reporting checks and `HEARTBEAT <ms>` / `HEARTBEAT?`** (`sinput` only): sets or reads the library's
+  SInput heartbeat, which resends the input report after `<ms>` of idle (library default 60000, `0` = off). A library
+  without it replies `ERR unsupported`. New rig test `host/tests/test_sinput_power.py` (hidraw): the plug status each
+  `POWERSTATE` gives, in a report of its own; a battery level on its own reads "on battery"; the heartbeat resends
+  while idle and stays quiet at 0. A library without the fix (lemmingDev/ESP32-BLE-Gamepad#368) xfails them. The
+  desktop `-m sinput` lane checks that each power state reaches SDL with no button press, and that SDL knows the
+  battery soon after it opens the gamepad (a KNOWN gap, `fact:battery_at_open`, until the library sends a report on
+  open). `RESET` puts `HEARTBEAT` back to the library default, so a test's period can't outlive it.
+
 - **`tester/bootstrap-sdl3.sh` on macOS:** it installs sdl3-sinput-probe v0.3.0's universal build (SDL 3.4.18,
   sha256-pinned) to `~/sdl3/current`, where the desktop `-m sinput` lane finds it with no option. It now runs under
   macOS's bash 3.2. Linux stays on v0.2.0.
@@ -66,6 +75,10 @@ What a bump means:
 
 ### Changed
 
+- **`BATTERY`, `POWERSTATE` and the battery sweep send an input report on `sinput`.** SInput carries the level and
+  plug status in its input report, and `hil_runner` runs with auto-report off, so before this they reached the host
+  only with the next button or axis change. Other profiles are unchanged.
+
 - **Releases go through a pull request.** `main` now takes changes only through pull requests: `lint` must pass,
   review threads must be resolved, merge commits only, and the admin bypass works only when merging a PR. `v*`
   tags can't be moved or deleted. `scripts/release.sh X.Y.Z --pr` opens the release pull request (VERSION and
@@ -89,6 +102,11 @@ What a bump means:
 
 ### Fixed
 
+- **pytest pairs a `sinput` board on a host with linux-hid-sinput installed.** The driver auto-loads for the SInput
+  VID:PID and names its input devices "SInput Gamepad" / "SInput IMU" / "SInput Touchpad", so the pairing fixtures,
+  which looked for an evdev node with the board's name, timed out and every test errored at setup. `find_gamepad()`
+  and `find_all_nodes()` now also take a node whose HID device carries the board's name (`HID_NAME`), and
+  `find_gamepad()` prefers a node with gamepad buttons and sticks over the driver's touchpad (keys and X/Y too).
 - **A stale UHID device no longer passes for the board in the SInput lanes.** bluetoothd can leave a board's HID
   device behind when the link drops mid-setup (mimir, 2026-12-16: the x64 job flashed the esp32c3 while it was
   reconnecting). It outlives fresh pairing, and its input nodes have the live device's names. `sinput_hil.py` read
