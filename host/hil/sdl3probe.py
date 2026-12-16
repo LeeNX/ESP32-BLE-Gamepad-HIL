@@ -170,7 +170,8 @@ KNOWN = [
         "*",
         "fact:battery",
         "power=unknown battery=-1",
-        "library reports plug status UNKNOWN unless charging state is set, and SDL then drops the level",
+        "library before the SInput power-status fix (LeeNX/ESP32-BLE-Gamepad sinput-power-status) reports plug"
+        " status UNKNOWN unless charging state is set, and SDL then drops the level",
     ),
     (
         "evdev@*",

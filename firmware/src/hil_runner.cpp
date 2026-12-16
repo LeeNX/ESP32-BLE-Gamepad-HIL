@@ -498,6 +498,9 @@ static void batterySweepService()
         sweepStep = -sweepStep;
     }
     bleGamepad.setBatteryLevel(sweepLevel);
+#if HIL_SINPUT
+    sendRpt(); // as BATTERY: SInput's level only moves with an input report
+#endif
 }
 #else
 static void batterySweepService() {}
@@ -662,7 +665,7 @@ static void printHelp()
         "# PRESS|RELEASE|TPRESS|TRELEASE <n> | BURST <n> <count> <gap_us> | SPECIAL PRESS|RELEASE <n>",
         "# AXIS <x|y|z|rx|ry|rz|s1|s2> <int16> | HAT <n> <0-8> | SIM <control> <int16> | RESET",
         "# BATTERY <0-100>|SWEEP|SWEEP? | POWERSTATE <info> <discharging> <charging> <level> | FEATURE? | FEATURE SET <hex> | OUTPUT?",
-        "# MOTION <gx> <gy> <gz> <ax> <ay> <az> | TOUCH <0|1> <x> <y> <p> | RUMBLE? | RGB? | PLED? (sinput)",
+        "# MOTION <gx> <gy> <gz> <ax> <ay> <az> | TOUCH <0|1> <x> <y> <p> | RUMBLE? | RGB? | PLED? | HEARTBEAT <ms>|? (sinput)",
         "# SLOTS? | BOOT <n> [WIPE] | TEMP? | STATS? | TASKS? | LED? | LED ON|OFF | LED <r> <g> <b>",
         "# a command this profile leaves out replies ERR disabled: CONFIG? says what it has",
         "# docs/serial-protocol.md has the replies",
@@ -1229,6 +1232,11 @@ static void handle(const String &cmd)
         sweepOn = false;
 #endif
         bleGamepad.setBatteryLevel(lvl);
+#if HIL_SINPUT
+        // SInput carries the level in its input report. The library sends one on a
+        // change when autoReport is on; this build runs with it off, so send it here.
+        sendRpt();
+#endif
         reply("OK");
         return;
     }
@@ -1248,7 +1256,35 @@ static void handle(const String &cmd)
         }
         bleGamepad.setPowerStateAll((uint8_t)v[0], (uint8_t)v[1],
                                     (uint8_t)v[2], (uint8_t)v[3]);
+#if HIL_SINPUT
+        sendRpt(); // the plug status rides in the SInput input report, as BATTERY above
+#endif
         reply("OK");
+        return;
+    }
+
+    if (c == "HEARTBEAT" || c == "HEARTBEAT?")
+    {
+        // HEARTBEAT <ms> | HEARTBEAT? -- the library's SInput heartbeat: it resends
+        // the input report after <ms> without one, so battery and power state
+        // reach the host while nothing moves (default 60000, 0 = off). Tests
+        // shorten it rather than wait a minute.
+#if !HIL_SINPUT
+        reply("ERR disabled");
+#elif !defined(BLE_GAMEPAD_HAS_SINPUT_HEARTBEAT)
+        reply("ERR unsupported");
+#else
+        static uint32_t heartbeatMs = BLE_GAMEPAD_SINPUT_HEARTBEAT_MS;
+        if (c == "HEARTBEAT")
+        {
+            if (n < 2) { reply("ERR args"); return; }
+            long ms = t[1].toInt();
+            if (ms < 0 || (ms == 0 && t[1] != "0")) { reply("ERR range"); return; }
+            heartbeatMs = (uint32_t)ms;
+            bleGamepad.setSInputHeartbeatMs(heartbeatMs);
+        }
+        Serial.printf("HEARTBEAT %lu\n", (unsigned long)heartbeatMs);
+#endif
         return;
     }
 

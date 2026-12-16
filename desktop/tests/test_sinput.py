@@ -165,6 +165,47 @@ def test_step(sdl3pad, dut, step):
     )
 
 
+# POWERSTATE <info> <discharging> <charging> <level> -> what SDL reports. "charged" is forced to 100 by SDL,
+# "no_battery" to 0. The last row puts the state back to unknown, where a set battery level still reads on_battery.
+# The session starts at BATTERY 77 with the state unknown (on_battery 77), so the order makes every row a change.
+POWER_STEPS = [
+    ((3, 2, 3, 2), "charging", 77),
+    ((3, 3, 2, 2), "on_battery", 77),
+    ((3, 2, 2, 2), "charged", 100),
+    ((2, 0, 0, 0), "no_battery", 0),
+    ((0, 0, 0, 0), "on_battery", 77),
+]
+
+
+def _sdl_power(probe):
+    """SDL's power state and level as of its last power event (or at open), as (state, battery)."""
+    evs = [e for e in probe.events_between(0, 2**63) if e["ev"] == "power"]
+    if evs:
+        return evs[-1]["state"], evs[-1]["battery"]
+    return probe.facts.get("power"), probe.facts.get("battery")
+
+
+@pytest.mark.parametrize(
+    "state, power, battery",
+    POWER_STEPS,
+    ids=[p for _, p, _ in POWER_STEPS[:-1]] + ["unknown"],
+)
+def test_power_state_reaches_sdl(sdl3pad, dut, state, power, battery):
+    """A power-state change reaches SDL on its own, with no button press to carry it. SDL sends a power event
+    only on a change, so a row that leaves SDL's state as it was passes on that state."""
+    if dut.heartbeat() is None:
+        pytest.xfail("library predates the SInput power-status fix (HEARTBEAT? -> ERR unsupported)")
+    before = _sdl_power(sdl3pad)
+    t0 = time.monotonic_ns()
+    dut.power_state(*state)
+    time.sleep(0.6)
+    evs = [e for e in sdl3pad.events_between(t0, time.monotonic_ns()) if e["ev"] == "power"]
+    got = (evs[-1]["state"], evs[-1]["battery"]) if evs else before
+    assert got == (power, battery), (
+        f"POWERSTATE {state}: SDL at {got} ({len(evs)} power events), want {(power, battery)}"
+    )
+
+
 @pytest.fixture(scope="session")
 def sdl3_outputs(sdl3_exe, sdl3pad, dut):
     """A second probe sends rumble 51200/10240 (2 s), RGB 10/20/30 and player 2; the board's replies are read while
