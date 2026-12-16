@@ -68,6 +68,11 @@ def pytest_addoption(parser):
         help="-m unity: the Unity Input System probe player (UnityProbe.app / .exe), from leenx-foss/unity-inputsystem-probe",
     )
     parser.addoption(
+        "--sdl3-probe",
+        default=os.environ.get("HIL_SDL3_PROBE"),
+        help="-m sinput: the sdl3probe binary (LeeNX/sdl3-sinput-probe) built for this OS",
+    )
+    parser.addoption(
         "--observations",
         default=os.environ.get("HIL_OBSERVATIONS"),
         help="write what this run saw (host, board, per-test observations and outcomes) as JSON here (observe.py)",

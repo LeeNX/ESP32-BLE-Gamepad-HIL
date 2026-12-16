@@ -25,6 +25,10 @@ What a bump means:
   range), each as a new report (`recv=1`). Report-only (`GAP` lines) for now. `tester/bootstrap-sinput.sh` installs a
   udev rule that makes those LED files group-writable (`plugdev`): re-run it on an existing tester. `docs/sinput.md`
   has the first SDL3 run on macOS.
+- **`-m sinput` on the desktop tester:** what an SDL3 game sees of the `sinput` profile, through
+  LeeNX/sdl3-sinput-probe (`--sdl3-probe=` / `$HIL_SDL3_PROBE`) and SDL's SInput driver. It uses the steps, output
+  checks and known gaps of the rig's `tester/sdl3_compare.py`: inputs, IMU, touchpad, battery, and rumble / RGB /
+  player LED read back from the board. A known gap is an xfail. Skips on other profiles and without a probe.
 - **Forget a board on the Mac from a script.** `pair-assist.py --forget` (`desktop/forget-device.swift`) presses
   System Settings' Forget This Device for a board named `HIL…`, with the board banning the Mac meanwhile.
   `--forget --auto` re-pairs with no clicks. `install-agent.sh --kick --now` starts an agent run that skips the idle

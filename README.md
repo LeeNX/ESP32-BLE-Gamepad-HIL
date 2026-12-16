@@ -293,7 +293,7 @@ is that OS's HID stack.
 | Board diagnostics (`STATS?`, LED, temperature) | ✅ | no |
 | Latency | kernel evdev timestamps: compare across rigs | hidapi reads in userspace, a few ms slower and noisier: compare on the same Mac only |
 | Unity Input System | no (Unity's Linux player reads evdev) | ✅ with a probe build |
-| SInput (`sinput`): IMU, rumble, RGB, player LED, touchpad | `tester/sinput_hil.py`, `tester/sdl3_compare.py`, Bluepad32 ([docs/sinput.md](docs/sinput.md)); they report gaps but don't fail | by hand with the SDL3 probe (2026-12-16: all of them work); not in the suite yet |
+| SInput (`sinput`): IMU, rumble, RGB, player LED, touchpad | `tester/sinput_hil.py`, `tester/sdl3_compare.py`, Bluepad32 ([docs/sinput.md](docs/sinput.md)); they report gaps but don't fail | `-m sinput` (`desktop/tests/test_sinput.py`, the SDL3 probe): the same steps, outputs and known gaps as `sdl3_compare.py`'s `hidapi` column; a known gap is an xfail |
 | Rumble on a generic descriptor | none, and `test_sdl_report.py` checks it stays that way | none (`test_rumble.py`) |
 
 **How much of `default` each OS shows** (64 buttons, 8 axes, 4 hats in the descriptor):
@@ -314,7 +314,7 @@ So a game on macOS can get everything in the descriptor, and a Linux game throug
 | Firmware | flashed in the run, the whole profile × board matrix | `--no-flash`: whatever is on the board; re-flash by hand |
 | Repeatable | yes: a clean bond each run, a rig lock, the same hosts | a kept bond; a profile change needs a re-pair |
 | Needs | a dedicated Linux host, root once (`tester/bootstrap-host.sh`) | a Mac with Accessibility, Input Monitoring and Bluetooth granted to the venv's Python |
-| Misses | what macOS/Windows apps see; Unity | the kernel-level checks, Output Report, SInput in the suite |
+| Misses | what macOS/Windows apps see; Unity | the kernel-level checks, Output Report, SInput through a kernel driver |
 
 #### Long runs and quick checks
 

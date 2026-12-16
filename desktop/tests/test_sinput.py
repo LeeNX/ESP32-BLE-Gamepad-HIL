@@ -1,0 +1,206 @@
+"""SInput as an SDL3 game sees it: LeeNX/sdl3-sinput-probe's `sdl3probe --json`, through SDL's own SInput driver
+(HIDAPI over IOKit on macOS), on the `sinput` profile. The same steps, outputs and known gaps as the rig's
+`tester/sdl3_compare.py` (`host/hil/sdl3probe.py`), so the Mac's column reads like the rig's `hidapi@` ones:
+
+- what SDL says about the device: the HIDAPI driver owns it, accelerometer + gyro, a touchpad, triggers at rest
+- every serial stimulus (buttons, a special, the hat, sticks, a trigger, IMU, touchpad) arrives as its SDL event
+- SDL's outputs (rumble, RGB LED, player LED) arrive at the board (`RUMBLE?`, `RGB?`, `PLED?`)
+- the battery level SDL reports
+
+`-m sinput`. Needs the board flashed with `sinput` and bonded to this host after the flash (the Mac keeps the old HID
+descriptor until its Bluetooth is power-cycled: README "Re-flashing a board on the Mac"), and a probe:
+`--sdl3-probe=<sdl3probe>` or $HIL_SDL3_PROBE. Build it from sdl3-sinput-probe against Homebrew's SDL3
+(`cc -O2 -o sdl3probe src/sdl3probe.c $(pkg-config --cflags --libs sdl3)`), from a revision that timestamps with
+CLOCK_UPTIME_RAW on macOS: CLOCK_MONOTONIC there counts time asleep, and the session fixture fails on that clock.
+A gap KNOWN to the rig is an xfail with its reason, not a failure.
+"""
+
+import time
+
+import pytest
+
+from hil import sdl3probe as sp
+from hil.serialdev import REPLY_PREFIXES
+
+pytestmark = pytest.mark.sinput
+
+LABEL = (
+    "hidapi@desktop"  # matches KNOWN's "*" and "hidapi@*" entries, as the rig's hidapi columns do
+)
+OUT_PREFIXES = REPLY_PREFIXES + ("RUMBLE", "RGB", "PLED")
+CLOCK_SLACK_NS = (
+    2_000_000_000  # the probe's event times and time.monotonic_ns() share a clock, within this
+)
+
+
+def cmd(dut, c):
+    return dut.command(c, prefixes=OUT_PREFIXES)
+
+
+def judge(check, ok, detail):
+    """Pass, xfail with the rig's KNOWN reason, or fail."""
+    if ok:
+        return
+    why = sp.known(LABEL, check, detail)
+    if why:
+        pytest.xfail(f"known: {why} ({detail})")
+    pytest.fail(f"{check}: {detail}")
+
+
+@pytest.fixture(scope="session")
+def sdl3_exe(pytestconfig, profile):
+    if profile != "sinput":
+        pytest.skip(f"profile {profile!r} is not SInput (flash `sinput`, --profile sinput)")
+    given = pytestconfig.getoption("sdl3_probe")
+    exe = sp.find_probe(given)
+    if given and exe is None:
+        pytest.fail(f"--sdl3-probe / $HIL_SDL3_PROBE names {given!r}, which isn't an executable")
+    if exe is None:
+        pytest.skip("no sdl3probe: build LeeNX/sdl3-sinput-probe, then --sdl3-probe=<sdl3probe>")
+    return exe
+
+
+@pytest.fixture(scope="session")
+def sdl3pad(sdl3_exe, dut, device_name):
+    """One probe for the input checks, open for the session. The battery is set first: SDL only learns it from an
+    input report, and reads it back when the probe stops (final.battery)."""
+    if not dut.connected():
+        pytest.skip("board not bonded/connected -- run  python pair-assist.py --port <port>  first")
+    dut.reset()
+    dut.battery(77)
+    time.sleep(0.3)
+    p = sp.Probe(sdl3_exe, LABEL, hidapi=True)
+    if not p.wait_ready():
+        p.stop()
+        pytest.skip(f"SDL3 opened no gamepad: {p.error or '; '.join(p.other[-3:]) or 'nothing'}")
+    name = p.facts.get("name") or ""
+    if device_name not in name:
+        p.stop()
+        pytest.skip(
+            f"SDL3's gamepad is {name!r}, not {device_name!r}: another SInput gamepad is connected"
+        )
+    # The time base: a press must show up between the two readings of this process's clock.
+    t0 = time.monotonic_ns()
+    dut.press(1)
+    hit = sp.wait_for([p], lambda e: e["ev"] == "button" and e["name"] == "a", 0, timeout=2.0)[
+        LABEL
+    ]
+    dut.release(1)
+    if hit and not (t0 - CLOCK_SLACK_NS <= hit["mono_ns"] <= time.monotonic_ns() + CLOCK_SLACK_NS):
+        p.stop()
+        pytest.fail(
+            f"sdl3probe's event clock is {(hit['mono_ns'] - t0) / 1e9:+.0f} s off Python's: build it from a "
+            "revision that uses CLOCK_UPTIME_RAW on macOS"
+        )
+    time.sleep(0.3)
+    f = p.facts
+    print(f"\n[sdl3] SDL {f.get('sdl_version')}, driver {f.get('driver')}, {name}")
+    yield p
+    p.stop()
+
+
+def test_sdl_uses_its_sinput_driver(sdl3pad):
+    f = sdl3pad.facts
+    judge("fact:driver", f.get("driver") == "hidapi", f"{f.get('driver')} via {f.get('path')}")
+
+
+def test_sdl_sees_sensors(sdl3pad):
+    f = sdl3pad.facts
+    judge(
+        "fact:sensors",
+        f.get("sensor.accel") == 1 and f.get("sensor.gyro") == 1,
+        f"accel={f.get('sensor.accel')} gyro={f.get('sensor.gyro')}",
+    )
+
+
+def test_sdl_sees_touchpad(sdl3pad):
+    f = sdl3pad.facts
+    judge("fact:touchpad", (f.get("touchpads") or 0) >= 1, f"touchpads={f.get('touchpads')}")
+
+
+def test_sdl_output_caps(sdl3pad):
+    f = sdl3pad.facts
+    caps = {k: f.get(f"cap.{k}") for k in ("rumble", "rgb_led", "player_led")}
+    assert all(v == 1 for v in caps.values()), caps
+
+
+def test_triggers_at_rest(sdl3pad):
+    f = sdl3pad.facts
+    rest = {k: f.get(f"state.{k}") for k in ("lefttrigger", "righttrigger")}
+    judge("fact:trigger_rest", all(v == 0 for v in rest.values()), f"{rest}")
+
+
+@pytest.mark.parametrize("step", sp.STEPS, ids=[c for c, _ in sp.STEPS])
+def test_step(sdl3pad, dut, step):
+    c, expect = step
+    before = None
+    if expect[0] == "axis":
+        hist = [
+            e["value"]
+            for e in sdl3pad.events_between(0, 2**63)
+            if e["ev"] == "axis" and e["name"] == expect[1]
+        ]
+        before = hist[-1] if hist else sdl3pad.facts.get(f"state.{expect[1]}")
+    t0 = time.monotonic_ns()
+    cmd(dut, c)
+    time.sleep(0.45)
+    evs = sdl3pad.events_between(t0, time.monotonic_ns())
+    ok = sp.evaluate(expect, sp.observe(evs, expect), before)
+    judge(
+        f"step:{c}",
+        ok,
+        f"want {expect[1] or expect[0]} {expect[2]}; saw {sp.summarize_events(evs)}",
+    )
+
+
+@pytest.fixture(scope="session")
+def sdl3_outputs(sdl3_exe, sdl3pad, dut):
+    """A second probe sends rumble 51200/10240 (2 s), RGB 10/20/30 and player 2; the board's replies are read while
+    the rumble still runs (when it ends, SDL sends a stop). The session probe is stopped first: one process at a time
+    holds the device. Its final.* facts (the battery) are read then."""
+    sdl3pad.stop()
+    for q in ("RUMBLE?", "RGB?", "PLED?"):  # the ? queries clear the received flags
+        cmd(dut, q)
+    op = sp.Probe(
+        sdl3_exe,
+        LABEL,
+        hidapi=True,
+        events=2,
+        extra=["--rumble", "51200", "10240", "2000", "--led", "10", "20", "30", "--player", "2"],
+    )
+    if not op.wait_ready():
+        op.stop()
+        pytest.skip(f"SDL3 opened no gamepad for the outputs: {op.error}")
+    time.sleep(0.5)
+    got = {q: cmd(dut, q) for q in ("RUMBLE?", "RGB?", "PLED?")}
+    op.stop()
+    dut.reset()
+    return got, op.facts
+
+
+def test_battery_reaches_sdl(sdl3_outputs, sdl3pad):
+    f = sdl3pad.facts
+    judge(
+        "fact:battery",
+        f.get("final.battery") == 77,
+        f"power={f.get('final.power')} battery={f.get('final.battery')}",
+    )
+
+
+def test_rumble_reaches_board(sdl3_outputs):
+    got, f = sdl3_outputs
+    r = got["RUMBLE?"] or ""
+    judge("out:rumble", "recv=1 left=200 right=40" in r, f"sdl={f.get('rumble')} board={r!r}")
+
+
+def test_rgb_led_reaches_board(sdl3_outputs):
+    got, f = sdl3_outputs
+    r = got["RGB?"] or ""
+    judge("out:led", "recv=1 r=10 g=20 b=30" in r, f"sdl={f.get('led')} board={r!r}")
+
+
+def test_player_led_reaches_board(sdl3_outputs):
+    # SDL's player index is 0-based, SInput's player LED 1-based: --player 2 arrives as LED 3.
+    got, f = sdl3_outputs
+    r = (got["PLED?"] or "").strip()
+    judge("out:player", r == "PLED recv=1 3", f"sdl={f.get('player')} board={r!r}")
