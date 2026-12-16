@@ -215,17 +215,24 @@ gamepads through SDL, not the HID descriptor.
 - The battery level reaches SDL.
 - SDL's rumble, RGB LED and player LED reach the board (`RUMBLE?`, `RGB?`, `PLED?`).
 
-A gap the rig already knows (`KNOWN` in `host/hil/sdl3probe.py`) is an xfail with its reason. Build the probe
-against Homebrew's SDL3, from a revision that timestamps events with `CLOCK_UPTIME_RAW` on macOS (with
-`CLOCK_MONOTONIC` the run fails at the start: that clock counts time asleep there):
+A gap the rig already knows (`KNOWN` in `host/hil/sdl3probe.py`) is an xfail with its reason. Install the probe
+with `../tester/bootstrap-sdl3.sh`. It downloads sdl3-sinput-probe's pinned macOS release (v0.3.0, a universal
+build with its own SDL 3.4.18, the version the rig's SDL3 lane uses), checks its sha256 and unpacks it to
+`~/sdl3/current`, where the tests find it with no option. No sudo and no Homebrew:
 
 ```bash
-brew install sdl3 pkgconf
-cc -O2 -o ~/sdl3probe ../../sdl3-sinput-probe/src/sdl3probe.c $(pkg-config --cflags --libs sdl3)
-.venv/bin/pytest -m sinput --no-flash --profile=sinput --port=/dev/cu.usbserial-1130 --sdl3-probe=$HOME/sdl3probe
+../tester/bootstrap-sdl3.sh
+.venv/bin/pytest -m sinput --no-flash --profile=sinput --port=/dev/cu.usbserial-1130
 ```
 
-The tests skip on another profile and without a probe (`--sdl3-probe=` or `$HIL_SDL3_PROBE`). After flashing
+Nothing to build. Without the script, download `sdl3-3.4.18-macos-universal.tar.gz` from the
+[v0.3.0 release](https://github.com/LeeNX/sdl3-sinput-probe/releases/tag/v0.3.0), check it against the release's
+`SHA256SUMS`, unpack it, and pass `--sdl3-probe=<dir>/bin/sdl3probe` (or set `$HIL_SDL3_PROBE`). Download it with
+`curl`, not a browser: a browser marks it quarantined, and Gatekeeper then blocks the unsigned build. Probes before
+v0.3.0 are Linux-only, and on macOS they timestamp events on a clock that counts time asleep, so the run fails at
+the start.
+
+The tests skip on another profile and without a probe. After flashing
 `sinput` over another profile, pair again (`pair-assist.py --reconnect`): until then the Mac keeps the old HID
 descriptor and SDL treats the board as a plain joystick.
 

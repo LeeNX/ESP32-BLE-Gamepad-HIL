@@ -88,8 +88,10 @@ kernel's time but a HIDAPI report with when it read it.
 
 ## SDL3 on macOS
 
-The same probe builds on macOS against SDL 3.4 (Homebrew's, or
-LeeNX/sdl3-sinput-probe's native build), and SDL's SInput driver takes the
+The same probe runs on macOS: `tester/bootstrap-sdl3.sh` installs
+sdl3-sinput-probe's [v0.3.0](https://github.com/LeeNX/sdl3-sinput-probe/releases/tag/v0.3.0)
+universal build there (its own SDL 3.4.18, like the rig's), with nothing to
+build. SDL's SInput driver takes the
 gamepad over Bluetooth through IOKit. Two things differ from Linux. A board
 flashed from another profile to `sinput` keeps the Mac's old HID descriptor
 until the Mac's Bluetooth is power-cycled (`blueutil -p 0; blueutil -p 1`, or
