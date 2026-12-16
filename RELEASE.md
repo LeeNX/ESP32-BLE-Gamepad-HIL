@@ -97,10 +97,11 @@ Set on GitHub as repository rulesets (Settings → Rules). They hold for everyon
 - **`main` (`Protect-Main`)**: changes only through a pull request, merged with a merge commit; `lint`'s
   `pre-commit` and `desktop-collect` must pass; every review thread (CodeRabbit, Vortex, Copilot, people) must be
   resolved; no force-push, no deletion. No approving review is required, since there's one maintainer. A PR needn't
-  be up to date with `main` before merging: HIL runs on `main` after each merge anyway. An admin may bypass the rules
+  be up to date with `main` before merging: a merge that changes code runs HIL on `main` (below). An admin may bypass the rules
   only when merging a pull request (a stuck check, say), never to push to `main` directly.
-- **HIL** doesn't run on pull requests: the rig is one shared resource. It runs on every push to `main`, and on
-  `hil-*` branches to try a change on the rig before it merges.
+- **HIL** doesn't run on pull requests: the rig is one shared resource. It runs on a push to `main` or to a `hil-*`
+  branch (to try a change on the rig before it merges), unless every changed file is on `hil.yml`'s `paths-ignore`
+  list (`*.md`, `docs/`, the idle soak's and Pi storage's own files).
 - **`v*` tags (`Protect-Release-Tags`)**: only admins create them (`scripts/release.sh --tag`); nobody updates or
   deletes one, so a published release always points at what was validated. An admin can still bypass this, for a
   broken tag that hasn't been published.
