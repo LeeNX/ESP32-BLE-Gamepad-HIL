@@ -39,16 +39,17 @@ banner and any debug lines are skipped by the host.
 | `SPECIAL PRESS\|RELEASE <0..7>` | `OK` / `ERR disabled` |
 | `AXIS <x\|y\|z\|rx\|ry\|rz\|s1\|s2> <int16>` | `OK` / `ERR disabled` |
 | `HAT <1..4> <0..8>` | `OK` / `ERR disabled` |
-| `BATTERY <0..100>` | `OK` |
+| `BATTERY <0..100>` | `OK` — on `sinput` also sends an input report, which carries the level |
 | `BATTERY SWEEP` / `BATTERY SWEEP?` | `SWEEP <on> <ms>` — resume / query the `-D HIL_BATTERY_SWEEP_MS` sweep (any `BATTERY <n>` pauses it); `SWEEP` without the flag: `ERR disabled` |
-| `POWERSTATE <info> <discharging> <charging> <level>` | `OK` — 2-bit fields for `setPowerStateAll()` |
+| `POWERSTATE <info> <discharging> <charging> <level>` | `OK` — 2-bit fields for `setPowerStateAll()`; on `sinput` also sends an input report, which carries the plug status |
 | `FEATURE?` | `FEATURE recv=0\|1 <hex>` — `isFeatureReceived()` + `getFeatureBuffer()` |
 | `FEATURE SET <hex>` | `OK` — `setFeatureBuffer()` |
 | `OUTPUT?` | `OUTPUT recv=0\|1 <hex>` — `isOutputReceived()` + `getOutputBuffer()` |
-| `RESET` | `OK` — zero buttons, axes, hats (and IMU + touch on `sinput`) |
+| `RESET` | `OK` — zero buttons, axes, hats (and IMU + touch on `sinput`, where it also puts `HEARTBEAT` back to the library default) |
 | `SIM <rudder\|throttle\|accelerator\|brake\|steering> <int16>` | `OK` / `ERR disabled` / `ERR control` / `ERR range` — a Simulation Controls value (`maxfeat`: accelerator, brake); `CONFIG?` lists the enabled ones as `sim=` |
 | `MOTION <gx> <gy> <gz> <ax> <ay> <az>` | `OK` / `ERR range` / `ERR disabled` — `sinput` only: raw int16 gyro + accel counts into the SInput report's IMU block |
 | `TOUCH <0\|1> <x> <y> <pressure>` | `OK` / `ERR range` / `ERR disabled` — `sinput` only: touchpad finger; pressure 0 = lifted |
+| `HEARTBEAT <ms>` / `HEARTBEAT?` | `HEARTBEAT <ms>` / `ERR range` / `ERR disabled` / `ERR unsupported` — `sinput` only: the library's SInput heartbeat, which resends the input report after `<ms>` without one so battery and power state reach the host while nothing moves (library default 60000, `0` = off). `ERR unsupported`: the library under test predates it |
 | `RUMBLE?` / `RGB?` / `PLED?` | `RUMBLE recv=0\|1 left=<n> right=<n>` / `RGB recv=0\|1 r= g= b=` / `PLED recv=0\|1 <n>` / `ERR disabled` — `sinput` only: what the host last sent (haptic type 2 amplitudes, RGB, player LED index). `recv=1` means new since the last query |
 | `TEMP?` | `TEMP <celsius>` — on-die temp sensor, all 3 boards (`firmware/include/hil_stats.h`). C3/S3: the IDF driver over 20–100 °C (Arduino's `temperatureRead()` uses 10–50 °C, and these chips idle above 50, so it read pinned at the top). Classic esp32: an undocumented ROM function, uncalibrated, reads high, in 0.56 °C (1 °F) steps. A trend indicator, not a precise value |
 | `STATS?` | `STATS up=<ms> reset=<reason> temp=<°C> cpu0=<%> [cpu1=<%>] bt=<%> heap=<b> heap_min=<b> heap_big=<b> conn=<0\|1> stack_loop=<b> stack_ble=<b> reports=<n> rssi=<dBm> links=<n> link_ms=<ms> disc=<reason> took_us=<us>` — MCU health for the trend log (`host/hil/mcustats.py`). CPU figures are % of one core since the previous `STATS?`: `cpuN` = 100 − that core's idle task (the loop task polls serial without sleeping, so its core reads ~100%); `bt` = the Bluetooth tasks (`nimble_host` + `btController`). `heap_min` = lowest free heap since boot; `stack_*` = least free stack ever, bytes; `reports` = input reports sent since boot; `reset` = why the chip last restarted (`brownout`, `panic`, `task_wdt`, …). `rssi` = the connected host's signal as the board receives it; `links` = connections since boot; `link_ms` = how long the current one has been up (`na` with none); `disc` = why the last one ended, as the board saw it: an HCI reason (`0x13` the host closed it, `0x08` supervision timeout, `0x3e` never established, …) or `hsN` for a NimBLE host error. `up` is 64-bit (no wrap at 49.7 days). Unmeasurable values read `na`. Takes ~5 ms on the MCU |
