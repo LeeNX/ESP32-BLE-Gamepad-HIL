@@ -71,6 +71,10 @@ What a bump means:
 
 ### Fixed
 
+- **A garbled `RMAP?` reply now shows what came back.** `SerialDev.report_descriptor()` raises `SerialError` with
+  the raw reply when it isn't hex or its length is wrong. Before, a bare `ValueError` gave only the position of the bad
+  character (seen once in 126 esp32dev runs of an 8-hour Mac soak). On the Linux rig, a descriptor check that
+  can't read either side now says so, instead of counting as a match (`descriptor OK` after a re-pair).
 - **`pair-assist.py --reconnect` did nothing on a board that was already connected and bonded,** the usual state
   after a re-flash (the board reconnects by itself under the old HID descriptor): it returned "already connected"
   before the Bluetooth power-cycle. It now power-cycles and reconnects whenever blueutil is installed and the Mac

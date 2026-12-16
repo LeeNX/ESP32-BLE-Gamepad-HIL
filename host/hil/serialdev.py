@@ -477,10 +477,13 @@ class SerialDev:
         parts = r.split(" ", 2)
         if len(parts) != 3 or parts[0] != "RMAP":
             raise SerialError(f"RMAP? -> {r!r}")
-        length, hexstr = int(parts[1]), parts[2].strip()
-        data = bytes.fromhex(hexstr)
+        # A garbled line (seen once in a Mac soak, on an esp32dev's USB-UART) fails here: keep the raw reply.
+        try:
+            length, data = int(parts[1]), bytes.fromhex(parts[2].strip())
+        except ValueError as e:
+            raise SerialError(f"RMAP? -> {r!r}: {e}") from None
         if len(data) != length:
-            raise SerialError(f"RMAP? length {length} != {len(data)} hex bytes")
+            raise SerialError(f"RMAP? length {length} != {len(data)} hex bytes: {r!r}")
         return data
 
     def peer_info(self):
