@@ -100,6 +100,9 @@ What a bump means:
 
 ### Fixed
 
+- **Desktop PnP checks on the `sinput` profile:** `test_gatt.py::test_pnp_id` and
+  `test_serial_only.py::test_pnp_matches_firmware_constants` expected the HIL VID:PID (1D34:8010) on every
+  profile; `sinput` has the SInput pair (2E8A:10C6), so they failed on a correct board.
 - **A garbled `RMAP?` reply now shows what came back.** `SerialDev.report_descriptor()` raises `SerialError` with
   the raw reply when it isn't hex or its length is wrong. Before, a bare `ValueError` gave only the position of the bad
   character (seen once in 126 esp32dev runs of an 8-hour Mac soak). On the Linux rig, a descriptor check that

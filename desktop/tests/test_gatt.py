@@ -14,10 +14,12 @@ import time
 
 import pytest
 
-# hil_profile.h HIL_VID / HIL_PID / HIL_GUID_VERSION
+# hil_profile.h HIL_VID / HIL_PID / HIL_GUID_VERSION; the `sinput` profile has the SInput pair instead
 HIL_VID = 0x1D34
 HIL_PID = 0x8010
 HIL_GUID_VERSION = 0x0110
+SINPUT_VID = 0x2E8A
+SINPUT_PID = 0x10C6
 
 pytestmark = pytest.mark.gatt
 
@@ -38,12 +40,13 @@ def test_dis_sentinels(device_info):
     assert di["mfr"] == "LeeNX-HIL"
 
 
-def test_pnp_id(device_info):
+def test_pnp_id(device_info, profile):
     pnp = device_info["pnp"]
     if not pnp or "vendor_id" not in pnp:
         pytest.skip("PnP ID characteristic not exposed")
-    assert pnp["vendor_id"] == HIL_VID
-    assert pnp["product_id"] == HIL_PID
+    vid, pid = (SINPUT_VID, SINPUT_PID) if profile == "sinput" else (HIL_VID, HIL_PID)
+    assert pnp["vendor_id"] == vid
+    assert pnp["product_id"] == pid
     assert pnp["product_version"] == HIL_GUID_VERSION
     assert pnp["vendor_id_source"] == 1  # Bluetooth SIG-assigned
 
