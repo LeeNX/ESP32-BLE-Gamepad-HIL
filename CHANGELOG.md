@@ -102,6 +102,12 @@ What a bump means:
 
 ### Fixed
 
+- **pytest pairs a `sinput` board on a host with linux-hid-sinput installed.** The driver auto-loads for the SInput
+  VID:PID and names its input devices "SInput Gamepad" / "SInput IMU" / "SInput Touchpad", so the pairing fixtures,
+  which looked for an evdev node with the board's name, timed out and every test errored at setup. `find_gamepad()`
+  and `find_all_nodes()` now also take a node whose HID device carries the board's name (`HID_NAME`), and
+  `find_gamepad()` prefers a node with gamepad buttons and sticks over the driver's touchpad (keys and X/Y too).
+
 - **Desktop PnP checks on the `sinput` profile:** `test_gatt.py::test_pnp_id` and
   `test_serial_only.py::test_pnp_matches_firmware_constants` expected the HIL VID:PID (1D34:8010) on every
   profile; `sinput` has the SInput pair (2E8A:10C6), so they failed on a correct board.
