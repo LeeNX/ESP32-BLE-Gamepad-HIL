@@ -20,6 +20,13 @@ What a bump means:
 
 ### Added
 
+- **SInput power reporting checks and `HEARTBEAT <ms>` / `HEARTBEAT?`** (`sinput` only): sets or reads the library's
+  SInput heartbeat, which resends the input report after `<ms>` of idle (library default 60000, `0` = off). A library
+  without it replies `ERR unsupported`. New rig test `host/tests/test_sinput_power.py` (hidraw): the plug status each
+  `POWERSTATE` gives, in a report of its own; a battery level on its own reads "on battery"; the heartbeat resends
+  while idle and stays quiet at 0. A library without the fix (lemmingDev/ESP32-BLE-Gamepad#368) xfails them. The
+  desktop `-m sinput` lane checks that each power state reaches SDL with no button press.
+
 - **`tester/bootstrap-sdl3.sh` on macOS:** it installs sdl3-sinput-probe v0.3.0's universal build (SDL 3.4.18,
   sha256-pinned) to `~/sdl3/current`, where the desktop `-m sinput` lane finds it with no option. It now runs under
   macOS's bash 3.2. Linux stays on v0.2.0.
@@ -65,6 +72,10 @@ What a bump means:
   they don't fit the runner.
 
 ### Changed
+
+- **`BATTERY`, `POWERSTATE` and the battery sweep send an input report on `sinput`.** SInput carries the level and
+  plug status in its input report, and `hil_runner` runs with auto-report off, so before this they reached the host
+  only with the next button or axis change. Other profiles are unchanged.
 
 - **Releases go through a pull request.** `main` now takes changes only through pull requests: `lint` must pass,
   review threads must be resolved, merge commits only, and the admin bypass works only when merging a PR. `v*`
