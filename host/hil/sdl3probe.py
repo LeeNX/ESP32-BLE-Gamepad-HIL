@@ -168,6 +168,13 @@ KNOWN = [
     ),
     (
         "*",
+        "fact:trigger_rest",
+        "'lefttrigger': 16383, 'righttrigger': 16383",
+        "triggers read 16383 (half) at rest, for the same reason: SInput's released trigger is -32768, the library"
+        " sends 0",
+    ),
+    (
+        "*",
         "fact:battery",
         "power=unknown battery=-1",
         "library before the SInput power-status fix (LeeNX/ESP32-BLE-Gamepad sinput-power-status) reports plug"
