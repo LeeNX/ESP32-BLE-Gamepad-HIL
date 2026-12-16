@@ -11,7 +11,11 @@ kernel driver (evdev, IMU and touchpad input devices, `power_supply`, force
 feedback). It switches drivers by unloading and loading the module while the
 board stays connected, then repeats that for `--cycles` rounds and checks
 `dmesg`. Driver features it finds missing are printed as `GAP` lines, not
-failures.
+failures. That includes the driver's LEDs: it lights player LEDs 1 and 2
+through sysfs and expects the board's `PLED?` to read 2, then sets the RGB
+indicator to 10/20/30 and reads `RGB?`. Writing those sysfs files needs the
+leds udev rule that `bootstrap-sinput.sh` installs (re-run it on an older
+tester); without it the check is a `GAP`.
 
 Setup is root-only and done once: `sudo tester/bootstrap-sinput.sh --user <test user> sinput-common_<ver>_all.deb
 <module .deb>...`, with the module package for the tester's kernel and architecture (from a driver release, e.g.
@@ -78,3 +82,26 @@ rumble. Known on every path: a released trigger reads 16383, and the battery
 level never reaches SDL. Button latency p50 is 8.4–10.6 ms on every path.
 evdev reads about 1 ms faster only because SDL stamps an evdev event with the
 kernel's time but a HIDAPI report with when it read it.
+
+## SDL3 on macOS
+
+The same probe builds on macOS against SDL 3.4 (Homebrew's, or
+LeeNX/sdl3-sinput-probe's native build), and SDL's SInput driver takes the
+gamepad over Bluetooth through IOKit. Two things differ from Linux. A board
+flashed from another profile to `sinput` keeps the Mac's old HID descriptor
+until the Mac's Bluetooth is power-cycled (`blueutil -p 0; blueutil -p 1`, or
+`pair-assist.py --reconnect`). And the probe has to timestamp its events with
+`CLOCK_UPTIME_RAW` (what Python's `time.monotonic_ns()` reads on macOS);
+`CLOCK_MONOTONIC` there counts time asleep, so it can be hours apart from
+Python's clock.
+
+First run, 2026-12-16 (esp32dev, `sinput` from v0.13.0, library `281a883c`,
+SDL 3.4.22, macOS 27.2): the `hidapi` column's 27 checks, run by hand with
+`tester/sdl3_compare.py`'s steps, matched Linux. Every button, special,
+hat, stick, trigger, IMU and touchpad step arrives; rumble, RGB LED and
+player LED reach the board. A released trigger reads 16383, the same known
+gap. The battery differs: it reached SDL as `charging 77` once an input
+report arrived after SDL opened the gamepad (with none, it reads -1, the
+rig's known gap). Button latency p50 was 22.6 ms (p90 51 ms), against 8-11 ms on the rig:
+macOS gave the link a 30 ms connection interval. `SDL_JOYSTICK_MFI` doesn't
+matter here: HIDAPI claims an SInput gamepad before MFi is asked.

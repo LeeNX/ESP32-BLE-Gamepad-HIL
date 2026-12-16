@@ -9,7 +9,9 @@
 # What it does:
 #   1. udev rule: /dev/hidraw* group-rw (plugdev) for the SInput VID:PID
 #      2E8A:10C6 over BLE, like 99-esp32-gamepad.rules does for 1D34:8010, so
-#      the test user can read state reports and send SInput commands.
+#      the test user can read state reports and send SInput commands; and the
+#      sinput driver's LED class devices (4 player LEDs, the RGB indicator)
+#      group-writable, so sinput_hil.py can drive them through sysfs.
 #   2. Stages the given driver .debs in root-owned /opt/hil-sinput/, named after
 #      their own Package/Version/Architecture fields: any architecture (arm64 on a
 #      Pi, amd64 on Ubuntu) and Ubuntu-style versions (0.4.5-ubuntu26.04), and a
@@ -34,7 +36,7 @@ DEBS=()
 while [[ $# -gt 0 ]]; do
   case $1 in
     --user) TARGET_USER=$2; shift 2 ;;
-    -h|--help) sed -n '2,29p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,31p' "$0"; exit 0 ;;
     *) DEBS+=("$1"); shift ;;
   esac
 done
@@ -42,9 +44,13 @@ done
 [[ -n "$TARGET_USER" ]] || { echo "--user <test user> (or HIL_USER) is required" >&2; exit 2; }
 id "$TARGET_USER" >/dev/null
 
-echo "== udev rule for SInput hidraw (2E8A:10C6)"
-echo 'SUBSYSTEM=="hidraw", KERNELS=="0005:2E8A:10C6.*", MODE="0660", GROUP="plugdev"' \
-  > /etc/udev/rules.d/99-esp32-gamepad-sinput.rules
+echo "== udev rules for SInput hidraw and LEDs (2E8A:10C6)"
+# LEDs are sysfs attributes, not device nodes, so MODE/GROUP don't reach them: chgrp/chmod the files instead.
+cat > /etc/udev/rules.d/99-esp32-gamepad-sinput.rules <<'RULES'
+SUBSYSTEM=="hidraw", KERNELS=="0005:2E8A:10C6.*", MODE="0660", GROUP="plugdev"
+SUBSYSTEM=="leds", KERNEL=="0005:2E8A:10C6.*:white:player-*", RUN+="/bin/chgrp plugdev /sys%p/brightness", RUN+="/bin/chmod g+w /sys%p/brightness"
+SUBSYSTEM=="leds", KERNEL=="0005:2E8A:10C6.*:rgb:indicator", RUN+="/bin/chgrp plugdev /sys%p/brightness /sys%p/multi_intensity", RUN+="/bin/chmod g+w /sys%p/brightness /sys%p/multi_intensity"
+RULES
 udevadm control --reload-rules
 
 echo "== staging dir /opt/hil-sinput"

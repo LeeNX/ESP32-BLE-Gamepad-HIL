@@ -55,6 +55,15 @@ def gap(name, detail=""):
     print(f"GAP  {name}" + (f": {detail}" if detail else ""), flush=True)
 
 
+def observed(name, ok, detail=""):
+    """A check that reports a miss as a GAP, not a failure (for checks not yet proven on every rig)."""
+    if ok:
+        print(f"ok   {name}", flush=True)
+    else:
+        gap(name, detail)
+    return ok
+
+
 def check(name, ok, detail=""):
     results.append(ok)
     print(
@@ -571,7 +580,69 @@ def driver_checks(dev):
         pad.erase_effect(eid)
     except OSError as ex:
         check("driver: FF rumble", False, repr(ex))
+    driver_led_checks()
     cmd("RESET")
+
+
+def driver_led_checks():
+    """The driver's LED class devices -> the board: 4 player LEDs (`<hid>:white:player-N`, on/off; the driver sends
+    how many are lit) and the RGB indicator (`<hid>:rgb:indicator`, multicolor, subled = intensity * brightness / 255).
+    Report-only (GAP lines): writing them needs the leds udev rule from tester/bootstrap-sinput.sh."""
+    hid = hid_dev()
+    base = f"/sys/class/leds/{os.path.basename(hid)}" if hid else None
+    players = sorted(glob.glob(f"{base}:white:player-*")) if base else []
+    rgb = f"{base}:rgb:indicator" if base else None
+    if len(players) != 4 or not (rgb and os.path.isdir(rgb)):
+        gap("driver: LED class devices (4 player + rgb)", f"player={players} rgb={rgb}")
+        return
+    files = [f"{p}/brightness" for p in players] + [f"{rgb}/brightness", f"{rgb}/multi_intensity"]
+    denied = [f for f in files if not os.access(f, os.W_OK)]
+    if denied:
+        gap(
+            "driver: LED class devices writable",
+            f"not by uid {os.getuid()}: re-run bootstrap-sinput.sh ({denied[0]})",
+        )
+        return
+
+    def write(path, value):
+        with open(path, "w") as fh:
+            fh.write(f"{value}\n")
+
+    def settle(query, want, wait=1.5):
+        end = time.monotonic() + wait
+        got = None
+        while time.monotonic() < end:
+            got = cmd(query)
+            if got is not None and want(got):
+                break
+            time.sleep(0.1)
+        return got
+
+    try:
+        cmd("PLED?")  # clear the received flag
+        write(f"{players[0]}/brightness", 1)
+        write(f"{players[1]}/brightness", 1)
+        got = settle("PLED?", lambda r: r.endswith(" 2"))
+        observed("driver: player LEDs 1+2 -> device 2", bool(got and got.endswith(" 2")), got)
+        cmd("RGB?")
+        write(f"{rgb}/multi_intensity", "10 20 30")
+        write(f"{rgb}/brightness", 255)
+        got = settle("RGB?", lambda r: "r=10 g=20 b=30" in r)
+        observed(
+            "driver: rgb indicator 10/20/30 -> device", bool(got and "r=10 g=20 b=30" in got), got
+        )
+    except OSError as ex:
+        gap("driver: LED write", repr(ex))
+    finally:
+        for p in players:
+            try:
+                write(f"{p}/brightness", 0)
+            except OSError:
+                pass
+        try:
+            write(f"{rgb}/brightness", 0)
+        except OSError:
+            pass
 
 
 # ---------------------------------------------------------------------------------------------------------------
