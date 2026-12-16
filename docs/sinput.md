@@ -11,9 +11,11 @@ kernel driver (evdev, IMU and touchpad input devices, `power_supply`, force
 feedback). It switches drivers by unloading and loading the module while the
 board stays connected, then repeats that for `--cycles` rounds and checks
 `dmesg`. Driver features it finds missing are printed as `GAP` lines, not
-failures. That includes the driver's LEDs: it lights player LEDs 1 and 2
-through sysfs and expects the board's `PLED?` to read 2, then sets the RGB
-indicator to 10/20/30 and reads `RGB?`. Writing those sysfs files needs the
+failures. That includes the driver's LEDs: it lights player LEDs 1-3
+through sysfs and expects the board's `PLED?` to read 3, then sets the RGB
+indicator to 40/50/60 and reads `RGB?`. Both must arrive as a new report
+(`recv=1`), with values the raw checks don't use (`RESET` keeps the LED
+state). Writing those sysfs files needs the
 leds udev rule that `bootstrap-sinput.sh` installs (re-run it on an older
 tester); without it the check is a `GAP`.
 

@@ -609,28 +609,30 @@ def driver_led_checks():
             fh.write(f"{value}\n")
 
     def settle(query, want, wait=1.5):
+        """Poll `query` until its value matches `want`. Each query clears the board's received flag, so a write's
+        report shows as recv=1 on whichever poll comes first: True only if some poll saw recv=1 and the last value
+        matches. Values differ from raw_checks()'s, which RESET doesn't clear."""
         end = time.monotonic() + wait
-        got = None
+        got, fresh = None, False
         while time.monotonic() < end:
             got = cmd(query)
-            if got is not None and want(got):
+            fresh = fresh or bool(got and " recv=1 " in f"{got} ")
+            if fresh and got is not None and want(got):
                 break
             time.sleep(0.1)
-        return got
+        return bool(fresh and got is not None and want(got)), got
 
     try:
         cmd("PLED?")  # clear the received flag
-        write(f"{players[0]}/brightness", 1)
-        write(f"{players[1]}/brightness", 1)
-        got = settle("PLED?", lambda r: r.endswith(" 2"))
-        observed("driver: player LEDs 1+2 -> device 2", bool(got and got.endswith(" 2")), got)
+        for p in players[:3]:
+            write(f"{p}/brightness", 1)
+        ok, got = settle("PLED?", lambda r: r.endswith(" 3"))
+        observed("driver: player LEDs 1-3 -> device 3, freshly received", ok, got)
         cmd("RGB?")
-        write(f"{rgb}/multi_intensity", "10 20 30")
+        write(f"{rgb}/multi_intensity", "40 50 60")
         write(f"{rgb}/brightness", 255)
-        got = settle("RGB?", lambda r: "r=10 g=20 b=30" in r)
-        observed(
-            "driver: rgb indicator 10/20/30 -> device", bool(got and "r=10 g=20 b=30" in got), got
-        )
+        ok, got = settle("RGB?", lambda r: "r=40 g=50 b=60" in r)
+        observed("driver: rgb indicator 40/50/60 -> device, freshly received", ok, got)
     except OSError as ex:
         gap("driver: LED write", repr(ex))
     finally:

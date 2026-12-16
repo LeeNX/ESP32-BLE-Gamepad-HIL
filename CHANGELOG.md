@@ -20,10 +20,10 @@ What a bump means:
 
 ### Added
 
-- **`sinput_hil.py` checks the SInput driver's LEDs.** Player LEDs 1+2 through sysfs should reach the board as
-  player 2 (`PLED?`), and the RGB indicator at 10/20/30 as `RGB?`. Report-only (`GAP` lines) for now.
-  `tester/bootstrap-sinput.sh` installs a udev rule that makes those LED files group-writable (`plugdev`): re-run it on
-  an existing tester. `docs/sinput.md` has the first SDL3 run on macOS.
+- **`sinput_hil.py` checks the SInput driver's LEDs.** Player LEDs 1-3 through sysfs should reach the board as
+  player 3 (`PLED?`), and the RGB indicator at 40/50/60 as `RGB?`, each as a new report (`recv=1`). Report-only
+  (`GAP` lines) for now. `tester/bootstrap-sinput.sh` installs a udev rule that makes those LED files group-writable
+  (`plugdev`): re-run it on an existing tester. `docs/sinput.md` has the first SDL3 run on macOS.
 - **Forget a board on the Mac from a script.** `pair-assist.py --forget` (`desktop/forget-device.swift`) presses
   System Settings' Forget This Device for a board named `HIL…`, with the board banning the Mac meanwhile.
   `--forget --auto` re-pairs with no clicks. `install-agent.sh --kick --now` starts an agent run that skips the idle
