@@ -33,6 +33,7 @@ REPLY_PREFIXES = (
     "STATS",
     "TASKS",
     "LED",
+    "HEARTBEAT",
 )
 
 
@@ -423,6 +424,16 @@ class SerialDev:
 
     def power_state(self, info, discharging, charging, level):
         self.ok(f"POWERSTATE {info} {discharging} {charging} {level}")
+
+    def heartbeat(self, ms=None):
+        """The library's SInput heartbeat period in ms (setting it first when ms is given), or None when this build
+        has none: a non-sinput profile (ERR disabled) or a library that predates it (ERR unsupported)."""
+        r = self.command("HEARTBEAT?" if ms is None else f"HEARTBEAT {int(ms)}")
+        if r.startswith("HEARTBEAT "):
+            return int(r.split()[1])
+        if r in ("ERR disabled", "ERR unsupported"):
+            return None
+        raise SerialError(f"HEARTBEAT -> {r!r}")
 
     def reset(self):
         self.ok("RESET")

@@ -54,6 +54,40 @@ def _hid_seq_of(path):
     return hid_seq(f"/sys/class/input/{os.path.basename(path)}/device/device")
 
 
+def _hid_name_of(path):
+    """HID_NAME of the HID device behind /dev/input/eventN -- the name the board advertises -- or "" if none."""
+    try:
+        with open(f"/sys/class/input/{os.path.basename(path)}/device/device/uevent") as f:
+            for line in f:
+                if line.startswith("HID_NAME="):
+                    return line.rstrip("\n").split("=", 1)[1]
+    except OSError:
+        pass
+    return ""
+
+
+# BTN_DIGI .. BTN_TOOL_QUADTAP: a touchpad's or pen's BTN_TOUCH / BTN_TOOL_*. Inside the joystick-to-trigger-happy
+# range, but hid-input never maps a gamepad button there (HID buttons go to 0x120-0x13f and BTN_TRIGGER_HAPPY).
+_DIGITIZER_KEYS = range(ecodes.BTN_DIGI, ecodes.BTN_DIGI + 0x10)
+
+
+def _has_gamepad_buttons(key_codes):
+    """Any joystick/gamepad button code (BTN_JOYSTICK .. BTN_TRIGGER_HAPPY64), not counting a touchpad's touch keys."""
+    return any(
+        ecodes.BTN_JOYSTICK <= c <= ecodes.BTN_TRIGGER_HAPPY1 + 63 and c not in _DIGITIZER_KEYS
+        for c in key_codes
+    )
+
+
+def _is_dut(dev, name_contains):
+    """The node belongs to the DUT: its own name matches, or its HID device's does. A kernel driver may name its
+    input devices itself -- linux-hid-sinput's are "SInput Gamepad" / "SInput IMU" / "SInput Touchpad", and it
+    auto-loads for an SInput board -- while the HID device keeps the advertised name."""
+    return name_matches(dev.name, name_contains) or name_matches(
+        _hid_name_of(dev.path), name_contains
+    )
+
+
 def _newest_first(paths):
     """/dev/input/eventN paths, the newest HID device behind them first. bluetoothd can leave a stale UHID device
     behind with the same name (see hil.hidraw.find_node); the live link's is the most recent one."""
@@ -61,20 +95,24 @@ def _newest_first(paths):
 
 
 def find_gamepad(name_contains, timeout=25.0):
-    """The DUT can expose several event nodes (gamepad, consumer control, ...).
-    Return the one that carries both keys and stick axes (of the newest HID
-    device, should there be a stale one with the same name)."""
+    """The DUT can expose several event nodes (gamepad, consumer control, ...; under linux-hid-sinput also an IMU and
+    a touchpad). Return the one that carries gamepad buttons and stick axes, else one with any keys and stick axes,
+    else one with gamepad buttons only (of the newest HID device, should there be a stale one with the same name).
+    A node is the DUT's when its name or its HID device's name matches (see _is_dut)."""
     deadline = time.time() + timeout
     last_seen = []
     while time.time() < deadline:
         last_seen = []
-        fallback = None  # a keys-only node, used only if nothing better shows up
+        keys_sticks = (
+            None  # keys and sticks but no gamepad buttons (a touchpad: BTN_TOUCH + ABS_X/Y)
+        )
+        fallback = None  # a gamepad-buttons-only node, used only if nothing better shows up
         newest = None  # the HID device every candidate must belong to: the first (newest) match's
         for path in _newest_first(evdev.list_devices()):
             dev = _open(path)
             if dev is None:
                 continue
-            if name_matches(dev.name, name_contains):
+            if _is_dut(dev, name_contains):
                 seq = _hid_seq_of(path)
                 if newest is None:
                     newest = seq
@@ -86,19 +124,25 @@ def find_gamepad(name_contains, timeout=25.0):
                 caps = dev.capabilities()
                 abs_codes = {c for c, _ in caps.get(ecodes.EV_ABS, [])}
                 stick_axes = abs_codes - HAT_ABS_CODES
-                has_gamepad_keys = any(
-                    ecodes.BTN_JOYSTICK <= c <= ecodes.BTN_TRIGGER_HAPPY1 + 63
-                    for c in caps.get(ecodes.EV_KEY, [])
-                )
-                if ecodes.EV_KEY in caps and stick_axes:
+                has_gamepad_keys = _has_gamepad_buttons(caps.get(ecodes.EV_KEY, []))
+                if has_gamepad_keys and stick_axes:
+                    for d in (keys_sticks, fallback):
+                        if d is not None:
+                            d.close()
                     return dev
+                if ecodes.EV_KEY in caps and stick_axes and keys_sticks is None:
+                    keys_sticks = dev
+                    continue  # keep it open
                 if has_gamepad_keys and fallback is None:
                     fallback = dev
                     continue  # keep it open
             dev.close()
         # a buttons-only profile (maxbtn) has no stick axes at all
-        if fallback is not None:
-            return fallback
+        for d, other in ((keys_sticks, fallback), (fallback, keys_sticks)):
+            if d is not None:
+                if other is not None:
+                    other.close()
+                return d
         time.sleep(0.5)
     raise TimeoutError(
         f"no gamepad evdev node matching {name_contains!r} within {timeout}s "
@@ -112,7 +156,7 @@ def find_all_nodes(name_contains):
         dev = _open(path)
         if dev is None:
             continue
-        if name_matches(dev.name, name_contains):
+        if _is_dut(dev, name_contains):
             out.append(dev)
         else:
             dev.close()
