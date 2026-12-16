@@ -22,6 +22,7 @@ directly. One repo, one source of truth for the protocol and the goldens.
 | Force-feedback / rumble (`-m sdl`) | ✅ `test_rumble.py` — documents unsupported, see below |
 | Feature Report round-trip (`-m hid`) | ✅ `test_feature_report.py` — ported from `../host/tests/test_feature_report.py`, `hidapi` get/send_feature_report standing in for the rig's hidraw ioctls. **Finding**: the rig's strict-xfail last-byte truncation does *not* reproduce here — full length round-trips clean on macOS's native HID stack, so that one is a Linux/hidraw (or BlueZ) transport quirk, not a firmware bug. `specials` profile only (no Feature Report on `local`) — advertises as `HILpad <board>`, so build it with `--name` to avoid clashing with the reference rig, same as any non-`local` profile. |
 | GATT reads (`-m gatt`, `gatt.py`, bleak over CoreBluetooth / WinRT) | ✅ `test_gatt.py` — Device Info / PnP / Battery, matching `../host/hil/gatt.py`'s fields (BlueZ/D-Bus there). **Confirmed on macOS hardware, both directions**: these read fine even on an already-bonded, HID-owned device, but the HID service itself (0x1812 — Feature/Input/Output Report) is *not* exposed to a generic GATT client here — macOS hands that one service to its own Bluetooth HID stack once a HID-class peripheral connects, non-HID services stay reachable. `test_hid_service_not_reachable_via_gatt` pins it. Use Feature Report get/set (`-m hid`, `test_feature_report.py`) for that characteristic instead — it goes through the OS's native HID API, which *can* reach it. |
+| SInput as an SDL3 game sees it (`-m sinput`, `sinput` profile) | ✅ `test_sinput.py` — LeeNX/sdl3-sinput-probe through SDL's SInput driver (HIDAPI over IOKit): inputs, IMU, touchpad, battery, and rumble / RGB / player LED read back from the board. The rig's `sdl3_compare.py` steps and known gaps. See below |
 | Remote drive (SSH / CI runner) | 🔴 later — for now, run it by hand (below) |
 
 ### Three levels of test
@@ -200,6 +201,37 @@ The tests skip without a probe build (`--unity-probe=` or `$HIL_UNITY_PROBE`). T
 keeps reading while it's in the background. Its Input System version is in the build name; run one below 1.20 and
 one at 1.20+ to see both sides of the crash. The lane runs on macOS and Windows only: Unity's Linux player reads
 gamepads through SDL, not the HID descriptor.
+
+### `-m sinput`: what an SDL3 game sees of an SInput gamepad
+
+`tests/test_sinput.py` runs [`sdl3probe`](https://github.com/LeeNX/sdl3-sinput-probe) against a board flashed with
+`sinput`, with the same steps, output checks and known gaps as the rig's `tester/sdl3_compare.py`
+([docs/sinput.md](../docs/sinput.md)):
+
+- SDL's own SInput driver owns the gamepad (HIDAPI, over IOKit on macOS), with accelerometer, gyro, a touchpad and
+  rumble / RGB / player-LED capabilities.
+- Each serial stimulus arrives as its SDL event: buttons, a special, the hat, both sticks, a trigger, `MOTION` (IMU)
+  and `TOUCH`.
+- The battery level reaches SDL.
+- SDL's rumble, RGB LED and player LED reach the board (`RUMBLE?`, `RGB?`, `PLED?`).
+
+A gap the rig already knows (`KNOWN` in `host/hil/sdl3probe.py`) is an xfail with its reason. Build the probe
+against Homebrew's SDL3, from a revision that timestamps events with `CLOCK_UPTIME_RAW` on macOS (with
+`CLOCK_MONOTONIC` the run fails at the start: that clock counts time asleep there):
+
+```bash
+brew install sdl3 pkgconf
+cc -O2 -o ~/sdl3probe ../../sdl3-sinput-probe/src/sdl3probe.c $(pkg-config --cflags --libs sdl3)
+.venv/bin/pytest -m sinput --no-flash --profile=sinput --port=/dev/cu.usbserial-1130 --sdl3-probe=$HOME/sdl3probe
+```
+
+The tests skip on another profile and without a probe (`--sdl3-probe=` or `$HIL_SDL3_PROBE`). After flashing
+`sinput` over another profile, pair again (`pair-assist.py --reconnect`): until then the Mac keeps the old HID
+descriptor and SDL treats the board as a plain joystick.
+
+First run, 2026-12-16 (esp32dev, `sinput` from v0.13.0, SDL 3.4.22, macOS 27.2): 26 passed and 1 xfailed in 14 s.
+The xfail is the rig's known released trigger, which reads 16383. The battery, a known gap on the rig, reaches SDL
+here as `charging 77`, once an input report arrives after SDL opens the gamepad.
 
 ### One-time BLE pairing (only for the `PEERINFO?` check, and later steps)
 

@@ -108,3 +108,8 @@ report arrived after SDL opened the gamepad (with none, it reads -1, the
 rig's known gap). Button latency p50 was 22.6 ms (p90 51 ms), against 8-11 ms on the rig:
 macOS gave the link a 30 ms connection interval. `SDL_JOYSTICK_MFI` doesn't
 matter here: HIDAPI claims an SInput gamepad before MFi is asked.
+
+The desktop tester runs these checks as `-m sinput`
+([desktop/README.md](../desktop/README.md), `desktop/tests/test_sinput.py`),
+with `host/hil/sdl3probe.py`'s steps and KNOWN list, so a known gap is an
+xfail.
