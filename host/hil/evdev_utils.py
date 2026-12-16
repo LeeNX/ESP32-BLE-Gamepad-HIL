@@ -66,6 +66,19 @@ def _hid_name_of(path):
     return ""
 
 
+# BTN_DIGI .. BTN_TOOL_QUADTAP: a touchpad's or pen's BTN_TOUCH / BTN_TOOL_*. Inside the joystick-to-trigger-happy
+# range, but hid-input never maps a gamepad button there (HID buttons go to 0x120-0x13f and BTN_TRIGGER_HAPPY).
+_DIGITIZER_KEYS = range(ecodes.BTN_DIGI, ecodes.BTN_DIGI + 0x10)
+
+
+def _has_gamepad_buttons(key_codes):
+    """Any joystick/gamepad button code (BTN_JOYSTICK .. BTN_TRIGGER_HAPPY64), not counting a touchpad's touch keys."""
+    return any(
+        ecodes.BTN_JOYSTICK <= c <= ecodes.BTN_TRIGGER_HAPPY1 + 63 and c not in _DIGITIZER_KEYS
+        for c in key_codes
+    )
+
+
 def _is_dut(dev, name_contains):
     """The node belongs to the DUT: its own name matches, or its HID device's does. A kernel driver may name its
     input devices itself -- linux-hid-sinput's are "SInput Gamepad" / "SInput IMU" / "SInput Touchpad", and it
@@ -111,10 +124,7 @@ def find_gamepad(name_contains, timeout=25.0):
                 caps = dev.capabilities()
                 abs_codes = {c for c, _ in caps.get(ecodes.EV_ABS, [])}
                 stick_axes = abs_codes - HAT_ABS_CODES
-                has_gamepad_keys = any(
-                    ecodes.BTN_JOYSTICK <= c <= ecodes.BTN_TRIGGER_HAPPY1 + 63
-                    for c in caps.get(ecodes.EV_KEY, [])
-                )
+                has_gamepad_keys = _has_gamepad_buttons(caps.get(ecodes.EV_KEY, []))
                 if has_gamepad_keys and stick_axes:
                     for d in (keys_sticks, fallback):
                         if d is not None:

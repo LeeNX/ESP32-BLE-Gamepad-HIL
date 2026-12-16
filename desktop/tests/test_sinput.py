@@ -166,8 +166,9 @@ def test_step(sdl3pad, dut, step):
 
 
 # POWERSTATE <info> <discharging> <charging> <level> -> what SDL reports. "charged" is forced to 100 by SDL,
-# "no_battery" to 0. The last row puts the state back to unknown, where a set battery level still reads on_battery.
-# The session starts at BATTERY 77 with the state unknown (on_battery 77), so the order makes every row a change.
+# "no_battery" to 0. The 5th row puts the state back to unknown, where a set battery level still reads on_battery.
+# The session starts at BATTERY 77 with the state unknown (on_battery 77), so each of the first five rows is a change.
+# The edge rows after them may leave SDL's state as it was (critical has no SInput field): _await_power allows that.
 POWER_STEPS = [
     ((3, 2, 3, 2), "charging", 77),
     ((3, 3, 2, 2), "on_battery", 77),
