@@ -92,7 +92,7 @@ up.
 
 ## Branch and tag rules
 
-Set on GitHub as repository rulesets (Settings → Rules), so they hold for everyone, admins included:
+Set on GitHub as repository rulesets (Settings → Rules). They hold for everyone; the two admin bypasses below are the only exceptions:
 
 - **`main` (`Protect-Main`)**: changes only through a pull request, merged with a merge commit; `lint`'s
   `pre-commit` and `desktop-collect` must pass; every review thread (CodeRabbit, Vortex, Copilot, people) must be
