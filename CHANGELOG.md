@@ -25,7 +25,9 @@ What a bump means:
   without it replies `ERR unsupported`. New rig test `host/tests/test_sinput_power.py` (hidraw): the plug status each
   `POWERSTATE` gives, in a report of its own; a battery level on its own reads "on battery"; the heartbeat resends
   while idle and stays quiet at 0. A library without the fix (lemmingDev/ESP32-BLE-Gamepad#368) xfails them. The
-  desktop `-m sinput` lane checks that each power state reaches SDL with no button press.
+  desktop `-m sinput` lane checks that each power state reaches SDL with no button press, and that SDL knows the
+  battery soon after it opens the gamepad (a KNOWN gap, `fact:battery_at_open`, until the library sends a report on
+  open). `RESET` puts `HEARTBEAT` back to the library default, so a test's period can't outlive it.
 
 - **`tester/bootstrap-sdl3.sh` on macOS:** it installs sdl3-sinput-probe v0.3.0's universal build (SDL 3.4.18,
   sha256-pinned) to `~/sdl3/current`, where the desktop `-m sinput` lane finds it with no option. It now runs under

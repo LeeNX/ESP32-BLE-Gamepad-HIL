@@ -29,7 +29,8 @@ NO_BATTERY, CHARGING, CHARGED, ON_BATTERY = 1, 2, 3, 4
 
 @pytest.fixture(scope="module")
 def sinput(connected_dut, bt_mac):
-    """(dut, hidraw node, library heartbeat period). The period is put back afterwards."""
+    """(dut, hidraw node, library default heartbeat period, or None without one). RESET before and after: the
+    heartbeat a test sets doesn't outlive the module, and a run doesn't start from one an earlier run left."""
     if connected_dut.config().get("profile") != "sinput":
         pytest.skip("SInput power reporting: use --profile sinput")
     node = hidraw.find_node(SINPUT_VID, SINPUT_PID, mac=bt_mac)
@@ -40,10 +41,10 @@ def sinput(connected_dut, bt_mac):
             pass
     except PermissionError:
         pytest.skip(f"{node} not readable -- run bootstrap-host.sh for the udev rule")
+    connected_dut.reset()  # RESET puts the heartbeat back to the library default, whatever an earlier run left
     period = connected_dut.heartbeat()
     yield connected_dut, node, period
-    if period is not None:
-        connected_dut.heartbeat(period)
+    connected_dut.reset()
     connected_dut.power_state(0, 0, 0, 0)
 
 

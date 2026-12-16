@@ -191,6 +191,11 @@ static void reply(const char *s)
     if (s[0] == 'E' && s[1] == 'R' && s[2] == 'R') ledError();
 }
 
+// The library's SInput heartbeat period as last set by HEARTBEAT; RESET puts back the default.
+#if HIL_SINPUT && defined(BLE_GAMEPAD_HAS_SINPUT_HEARTBEAT)
+static uint32_t heartbeatMs = BLE_GAMEPAD_SINPUT_HEARTBEAT_MS;
+#endif
+
 // Input reports sent since boot -- STATS? reports it as a "how busy was BLE" counter. Every sendReport() goes
 // through here.
 static uint32_t reportsSent = 0;
@@ -1274,7 +1279,6 @@ static void handle(const String &cmd)
 #elif !defined(BLE_GAMEPAD_HAS_SINPUT_HEARTBEAT)
         reply("ERR unsupported");
 #else
-        static uint32_t heartbeatMs = BLE_GAMEPAD_SINPUT_HEARTBEAT_MS;
         if (c == "HEARTBEAT")
         {
             if (n < 2) { reply("ERR args"); return; }
@@ -1376,6 +1380,11 @@ static void handle(const String &cmd)
         bleGamepad.setMotionControls(0, 0, 0, 0, 0, 0);
         bleGamepad.setTouchpad(0, 0, 0, 0);
         bleGamepad.setTouchpad(1, 0, 0, 0);
+#if defined(BLE_GAMEPAD_HAS_SINPUT_HEARTBEAT)
+        // A test's HEARTBEAT must not outlive it: the next run starts from the default.
+        heartbeatMs = BLE_GAMEPAD_SINPUT_HEARTBEAT_MS;
+        bleGamepad.setSInputHeartbeatMs(heartbeatMs);
+#endif
 #endif
         sendRpt();
         reply("OK");

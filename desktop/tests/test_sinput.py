@@ -195,6 +195,20 @@ def _sdl_power(probe):
     return probe.facts.get("power"), probe.facts.get("battery")
 
 
+def _await_power(probe, t0, before, want, timeout=2.0, settle=0.6):
+    """SDL's power state after a change sent at t0, polled until it is `want` or `timeout` runs out. The probe
+    appends events on its own thread, so one fixed-time snapshot can miss a late one. SDL sends no event when the
+    state doesn't change: when `want` is `before`, wait `settle` and take what is there, so a wrong event still
+    shows. Returns (state, number of power events since t0)."""
+    deadline = time.monotonic() + (settle if want == before else timeout)
+    while True:
+        evs = [e for e in probe.events_between(t0, time.monotonic_ns()) if e["ev"] == "power"]
+        got = (evs[-1]["state"], evs[-1]["battery"]) if evs else before
+        if (got == want and want != before) or time.monotonic() >= deadline:
+            return got, len(evs)
+        time.sleep(0.05)
+
+
 @pytest.mark.parametrize(
     "state, power, battery",
     POWER_STEPS,
@@ -208,11 +222,9 @@ def test_power_state_reaches_sdl(sdl3pad, dut, state, power, battery):
     before = _sdl_power(sdl3pad)
     t0 = time.monotonic_ns()
     dut.power_state(*state)
-    time.sleep(0.6)
-    evs = [e for e in sdl3pad.events_between(t0, time.monotonic_ns()) if e["ev"] == "power"]
-    got = (evs[-1]["state"], evs[-1]["battery"]) if evs else before
+    got, n = _await_power(sdl3pad, t0, before, (power, battery))
     assert got == (power, battery), (
-        f"POWERSTATE {state}: SDL at {got} ({len(evs)} power events), want {(power, battery)}"
+        f"POWERSTATE {state}: SDL at {got} ({n} power events), want {(power, battery)}"
     )
 
 
@@ -225,9 +237,7 @@ def test_battery_level_reaches_sdl(sdl3pad, dut, level):
     before = _sdl_power(sdl3pad)
     t0 = time.monotonic_ns()
     dut.battery(level)
-    time.sleep(0.6)
-    evs = [e for e in sdl3pad.events_between(t0, time.monotonic_ns()) if e["ev"] == "power"]
-    got = (evs[-1]["state"], evs[-1]["battery"]) if evs else before
+    got, _ = _await_power(sdl3pad, t0, before, ("on_battery", level))
     assert got == ("on_battery", level), (
         f"BATTERY {level}: SDL at {got}, want ('on_battery', {level})"
     )
@@ -288,40 +298,61 @@ def test_player_led_reaches_board(sdl3_outputs):
     judge("out:player", r == "PLED recv=1 3", f"sdl={f.get('player')} board={r!r}")
 
 
+AT_OPEN_HEARTBEAT_MS = 4000
+
+
 @pytest.fixture(scope="session")
 def battery_at_open(sdl3_exe, sdl3_outputs, dut):
-    """A fresh probe, opened with the battery already set (BATTERY 55, sent before the open) and HEARTBEAT 1500,
-    left idle: SDL's power state at open, 1 s in and 3.5 s in. Runs after the outputs probe (one process at a
-    time)."""
-    period = dut.heartbeat()
-    if period is None:
+    """A fresh probe, opened with the battery already set (BATTERY 55, its report sent before the open) and
+    HEARTBEAT 4000, left idle. Returns (state at open, state 1 s after the open or None when that reading would come
+    too close to the heartbeat to tell the two apart, state once the heartbeat has fired). Times count from the
+    BATTERY report, which is when the heartbeat's idle time starts. Runs after the outputs probe (one process at a
+    time); RESET puts the heartbeat back whatever happens."""
+    if dut.heartbeat() is None:
         pytest.xfail("library predates the SInput heartbeat (HEARTBEAT? -> ERR unsupported)")
-    dut.power_state(0, 0, 0, 0)
-    dut.battery(55)
-    dut.heartbeat(1500)
-    time.sleep(0.5)
-    p = sp.Probe(sdl3_exe, LABEL, hidapi=True)
+    hb_ns = AT_OPEN_HEARTBEAT_MS * 1_000_000
     try:
-        if not p.wait_ready():
-            pytest.skip(f"SDL3 opened no gamepad: {p.error}")
-        at_open = (p.facts.get("power"), p.facts.get("battery"))
-        time.sleep(1.0)
-        at_1s = _sdl_power(p)
-        time.sleep(2.5)
-        at_3s = _sdl_power(p)
+        dut.heartbeat(AT_OPEN_HEARTBEAT_MS)
+        dut.power_state(0, 0, 0, 0)
+        dut.battery(55)
+        t_set = time.monotonic_ns()
+        time.sleep(0.3)
+        p = sp.Probe(sdl3_exe, LABEL, hidapi=True)
+        try:
+            if not p.wait_ready():
+                pytest.skip(f"SDL3 opened no gamepad: {p.error}")
+            t_open = time.monotonic_ns()
+            at_open = (p.facts.get("power"), p.facts.get("battery"))
+            soon = None
+            if (
+                t_open + 1_000_000_000 < t_set + hb_ns - 500_000_000
+            ):  # 1 s in, still 0.5 s before the heartbeat
+                time.sleep(1.0)
+                soon = _sdl_power(p)
+            time.sleep(max(0.0, (t_set + hb_ns + 1_500_000_000 - time.monotonic_ns()) / 1e9))
+            after_hb = _sdl_power(p)
+        finally:
+            p.stop()
     finally:
-        p.stop()
-        dut.heartbeat(period)
-    return at_open, at_1s, at_3s
+        dut.reset()
+    return at_open, soon, after_hb
 
 
 def test_battery_known_soon_after_open(battery_at_open):
-    """The battery was set before SDL opened the gamepad; SDL only learns it from the next input report."""
-    at_open, at_1s, _ = battery_at_open
-    judge("fact:battery_at_open", at_1s == ("on_battery", 55), f"at open {at_open}, 1 s in {at_1s}")
+    """The battery was set before SDL opened the gamepad; SDL only learns it from an input report read after the
+    open, which the library sends on a host's FEATURES request (report on open) or else with the next input or
+    heartbeat."""
+    at_open, soon, _ = battery_at_open
+    if soon is None:
+        pytest.skip(
+            f"SDL took too long to open the gamepad to tell this from the heartbeat (at open {at_open})"
+        )
+    judge("fact:battery_at_open", soon == ("on_battery", 55), f"at open {at_open}, 1 s in {soon}")
 
 
 def test_heartbeat_brings_battery_after_open(battery_at_open):
-    """Idle after the open, the heartbeat (1500 ms here, 60 s by default) brings SDL the battery."""
-    _, _, at_3s = battery_at_open
-    assert at_3s == ("on_battery", 55), f"3.5 s idle after open with HEARTBEAT 1500: SDL at {at_3s}"
+    """Idle after the open, the battery reaches SDL by the heartbeat at the latest (4 s here, 60 s by default)."""
+    _, _, after_hb = battery_at_open
+    assert after_hb == ("on_battery", 55), (
+        f"idle past HEARTBEAT {AT_OPEN_HEARTBEAT_MS}: SDL at {after_hb}"
+    )

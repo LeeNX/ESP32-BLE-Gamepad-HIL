@@ -45,7 +45,7 @@ banner and any debug lines are skipped by the host.
 | `FEATURE?` | `FEATURE recv=0\|1 <hex>` — `isFeatureReceived()` + `getFeatureBuffer()` |
 | `FEATURE SET <hex>` | `OK` — `setFeatureBuffer()` |
 | `OUTPUT?` | `OUTPUT recv=0\|1 <hex>` — `isOutputReceived()` + `getOutputBuffer()` |
-| `RESET` | `OK` — zero buttons, axes, hats (and IMU + touch on `sinput`) |
+| `RESET` | `OK` — zero buttons, axes, hats (and IMU + touch on `sinput`, where it also puts `HEARTBEAT` back to the library default) |
 | `SIM <rudder\|throttle\|accelerator\|brake\|steering> <int16>` | `OK` / `ERR disabled` / `ERR control` / `ERR range` — a Simulation Controls value (`maxfeat`: accelerator, brake); `CONFIG?` lists the enabled ones as `sim=` |
 | `MOTION <gx> <gy> <gz> <ax> <ay> <az>` | `OK` / `ERR range` / `ERR disabled` — `sinput` only: raw int16 gyro + accel counts into the SInput report's IMU block |
 | `TOUCH <0\|1> <x> <y> <pressure>` | `OK` / `ERR range` / `ERR disabled` — `sinput` only: touchpad finger; pressure 0 = lifted |
