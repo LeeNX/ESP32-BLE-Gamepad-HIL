@@ -35,6 +35,7 @@ import serial
 from hil import bluetooth as bt
 from hil import sdl3probe as sp
 from hil import sinput_driver as sd
+from hil.hidraw import STALE_UHID_REMEDY, hid_devices, max_hid_seq, stale_hid_devices
 from hil.latency import Stats
 
 ap = argparse.ArgumentParser()
@@ -130,6 +131,7 @@ def skipped(drv, why):
         report_paths[label] = {"error": why}
 
 
+stale = []  # leaked UHID devices for this board (hil.hidraw.stale_hid_devices), for the summary line
 try:
     section("connect")
     mac = None
@@ -137,7 +139,10 @@ try:
         if bt.name_matches(n, args.name) and bt.is_connected(m):
             mac = m
             break
+    # Set when this run pairs: its link's HID device is newer than every device before it.
+    paired_after = None
     if not mac:
+        paired_after = max_hid_seq()
         with bt.BtCtl() as btctl:
             mac = bt.ensure_paired(btctl, args.name, want_fresh=True)
     if not mac:
@@ -145,8 +150,24 @@ try:
         sys.exit(2)
     print(f"      {mac}", flush=True)
     end = time.monotonic() + 15
+    # A fresh pairing: wait for its own HID device first -- until then a stale one would be the board's newest.
+    while (
+        paired_after is not None
+        and not any(seq > paired_after for seq, _ in hid_devices(mac))
+        and time.monotonic() < end
+    ):
+        time.sleep(0.2)
     while sd.bound_driver() is None and time.monotonic() < end:
         time.sleep(0.2)
+    stale = stale_hid_devices(mac)
+    if stale:
+        # SDL's evdev backend opens every gamepad node it finds and can't be pointed at one, so the evdev paths may
+        # read the stale device's silent nodes: "saw no events" there is the rig's state, not SDL's or the driver's.
+        print(
+            f"ERROR stale HID device left behind by bluetoothd for this board: "
+            f"{', '.join(os.path.basename(d) for d in stale)} -- evdev paths unreliable; {STALE_UHID_REMEDY}",
+            flush=True,
+        )
 
     drivers = args.drivers.split() if can_switch else [sd.bound_driver() or "none"]
     if not can_switch:
@@ -407,6 +428,7 @@ line = (
     f"SDL3 COMPARE {board}: paths={len(paths)} checks={len(records)} gaps={len(gaps)} "
     f"(known {len(gaps) - len(new)}, new {len(new)}) fixed?={len(fixed)}"
     + (" RIG-RESTORE-FAILED" if restore_error else "")
+    + (f" STALE-UHID={len(stale)}" if stale else "")
 )
 out = pathlib.Path(args.json or f"results/sdl3-compare-{board}.json")
 out.parent.mkdir(parents=True, exist_ok=True)

@@ -79,6 +79,42 @@ def find_node(vid=HIL_VID, pid=HIL_PID, mac=None):
     return nodes[0] if nodes else None
 
 
+STALE_UHID_REMEDY = (
+    "bluetoothd keeps it until it restarts: `sudo systemctl restart bluetooth` with the rig idle"
+)
+
+
+def hid_devices(mac, root="/sys/bus/hid/devices"):
+    """[(HID sequence number, sysfs dir)] of every Bluetooth HID device for `mac`, oldest first."""
+    want = f"HID_UNIQ={mac}".upper()
+    mine = []
+    for d in glob.glob(os.path.join(root, "0005:*")):
+        try:
+            ue = pathlib.Path(d, "uevent").read_text().upper()
+        except OSError:
+            continue
+        if want in ue.split("\n"):
+            mine.append((hid_seq(d), d))
+    return sorted(mine)
+
+
+def max_hid_seq(root="/sys/bus/hid/devices"):
+    """The highest HID sequence number in use (-1 if none): any device created later has a higher one."""
+    return max((hid_seq(d) for d in glob.glob(os.path.join(root, "*"))), default=-1)
+
+
+def stale_hid_devices(mac, root="/sys/bus/hid/devices"):
+    """sysfs dirs of the Bluetooth HID devices for `mac` other than its newest -- leaked UHID devices -- oldest first.
+    Meaningful once the live link's device exists (see max_hid_seq): until then a leaked one is the newest.
+
+    bluetoothd can leave a board's UHID device behind when the link drops while it sets HID up (mimir 2026-12-16:
+    the x64 job flashed the esp32c3 while its old sinput firmware was reconnecting; "Malformed ATT read response",
+    and 0005:2E8A:10C6.0AE6 outlived every later fresh pairing). Any VID/PID counts: the leaked one can carry a
+    profile the board no longer runs. Its input nodes share the live device's names, so anything that picks a node
+    by name (SDL's evdev backend, for one) reads a device that never gets a report."""
+    return [d for _, d in hid_devices(mac, root)[:-1]]
+
+
 def descriptor_via_sysfs(node):
     """The report descriptor the kernel received over GATT."""
     n = os.path.basename(node)

@@ -8,6 +8,8 @@ import os
 import subprocess
 import time
 
+from hil.hidraw import hid_seq
+
 
 def driver_ctl(action):
     """`hil-sinput-driver <action>` -> (ok, output)."""
@@ -18,9 +20,11 @@ def driver_ctl(action):
 
 
 def hid_dev():
-    """sysfs HID device dir of the (single) BLE SInput device, or None."""
-    devs = sorted(glob.glob("/sys/bus/hid/devices/0005:2E8A:10C6.*"))
-    return devs[-1] if devs else None
+    """sysfs HID device dir of the (single) BLE SInput device, or None. The newest one, should bluetoothd have left
+    a stale one behind (see hil.hidraw.stale_hid_devices): by HID sequence number, not by name, which sorts wrong
+    once the hex sequence gains a digit."""
+    devs = glob.glob("/sys/bus/hid/devices/0005:2E8A:10C6.*")
+    return max(devs, key=hid_seq) if devs else None
 
 
 def bound_driver():
