@@ -9,9 +9,10 @@
 
 `-m sinput`. Needs the board flashed with `sinput` and bonded to this host after the flash (the Mac keeps the old HID
 descriptor until its Bluetooth is power-cycled: README "Re-flashing a board on the Mac"), and a probe:
-`--sdl3-probe=<sdl3probe>` or $HIL_SDL3_PROBE. Build it from sdl3-sinput-probe against Homebrew's SDL3
-(`cc -O2 -o sdl3probe src/sdl3probe.c $(pkg-config --cflags --libs sdl3)`), from a revision that timestamps with
-CLOCK_UPTIME_RAW on macOS: CLOCK_MONOTONIC there counts time asleep, and the session fixture fails on that clock.
+`../tester/bootstrap-sdl3.sh` installs sdl3-sinput-probe's pinned release build to ~/sdl3/current, found with no
+option; or `--sdl3-probe=<sdl3probe>` / $HIL_SDL3_PROBE for a probe downloaded from a release. On macOS it must be
+v0.3.0 or later: older probes timestamp with CLOCK_MONOTONIC, which counts time asleep there, and the session
+fixture fails on that clock.
 A gap KNOWN to the rig is an xfail with its reason, not a failure.
 """
 
@@ -56,7 +57,7 @@ def sdl3_exe(pytestconfig, profile):
     if given and exe is None:
         pytest.fail(f"--sdl3-probe / $HIL_SDL3_PROBE names {given!r}, which isn't an executable")
     if exe is None:
-        pytest.skip("no sdl3probe: build LeeNX/sdl3-sinput-probe, then --sdl3-probe=<sdl3probe>")
+        pytest.skip("no sdl3probe: run ../tester/bootstrap-sdl3.sh, or --sdl3-probe=<sdl3probe>")
     return exe
 
 
@@ -99,8 +100,8 @@ def sdl3pad(sdl3_exe, dut, device_name):
             )
         if not (t0 - CLOCK_SLACK_NS <= hit["mono_ns"] <= time.monotonic_ns() + CLOCK_SLACK_NS):
             pytest.fail(
-                f"sdl3probe's event clock is {(hit['mono_ns'] - t0) / 1e9:+.0f} s off Python's: build it from "
-                "a revision that uses CLOCK_UPTIME_RAW on macOS"
+                f"sdl3probe's event clock is {(hit['mono_ns'] - t0) / 1e9:+.0f} s off Python's: use "
+                "sdl3-sinput-probe v0.3.0 or later on macOS (../tester/bootstrap-sdl3.sh installs it)"
             )
         time.sleep(0.3)
         f = p.facts

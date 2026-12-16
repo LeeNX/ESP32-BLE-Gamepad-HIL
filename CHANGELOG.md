@@ -20,6 +20,9 @@ What a bump means:
 
 ### Added
 
+- **`tester/bootstrap-sdl3.sh` on macOS:** it installs sdl3-sinput-probe v0.3.0's universal build (SDL 3.4.18,
+  sha256-pinned) to `~/sdl3/current`, where the desktop `-m sinput` lane finds it with no option. It now runs under
+  macOS's bash 3.2. Linux stays on v0.2.0.
 - **`sinput_hil.py` checks the SInput driver's LEDs.** Player LEDs 1-3 through sysfs should reach the board as
   player 3 (`PLED?`), and the RGB indicator at 40/50/60 as `RGB?` 10/12/15 (the driver scales to SInput's 6-bit
   range), each as a new report (`recv=1`). Report-only (`GAP` lines) for now. `tester/bootstrap-sinput.sh` installs a
