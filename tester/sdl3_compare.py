@@ -159,7 +159,11 @@ try:
         time.sleep(0.2)
     while sd.bound_driver() is None and time.monotonic() < end:
         time.sleep(0.2)
-    stale = stale_hid_devices(mac)
+    if paired_after is not None and not any(seq > paired_after for seq, _ in hid_devices(mac)):
+        # This pairing's device never appeared: every device for this board is an older one.
+        stale = [d for _, d in hid_devices(mac)]
+    else:
+        stale = stale_hid_devices(mac)
     if stale:
         # SDL's evdev backend opens every gamepad node it finds and can't be pointed at one, so the evdev paths may
         # read the stale device's silent nodes: "saw no events" there is the rig's state, not SDL's or the driver's.

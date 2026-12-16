@@ -854,10 +854,13 @@ while (
     time.sleep(0.2)
 while bound_driver() is None and time.monotonic() < end:
     time.sleep(0.2)
+# This link's own device, not just any bound one: a leaked device is bound too.
+own_dev = not mac or any(seq > seq_before_pair for seq, _ in hid_devices(mac))
 if not check(
     "HID device bound after pairing",
-    bound_driver() is not None,
-    f"{hid_dev() or 'no device'}, 15 s",
+    own_dev and bound_driver() is not None,
+    f"{hid_dev() or 'no device'}, 15 s"
+    + ("" if own_dev else " (none created by this pairing: only an older device for this board)"),
 ):
     # Unloading now would only bring back the race this wait is for.
     stop()
