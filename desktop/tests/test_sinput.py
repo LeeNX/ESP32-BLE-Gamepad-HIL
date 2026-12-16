@@ -70,33 +70,40 @@ def sdl3pad(sdl3_exe, dut, device_name):
     dut.battery(77)
     time.sleep(0.3)
     p = sp.Probe(sdl3_exe, LABEL, hidapi=True)
-    if not p.wait_ready():
+    # Stopped whatever happens from here on (a skip, a failed check, a serial error): a probe left running holds the
+    # gamepad for the rest of the session. stop() on a stopped probe does nothing.
+    try:
+        if not p.wait_ready():
+            pytest.skip(
+                f"SDL3 opened no gamepad: {p.error or '; '.join(p.other[-3:]) or 'nothing'}"
+            )
+        name = p.facts.get("name") or ""
+        if device_name not in name:
+            pytest.skip(
+                f"SDL3's gamepad is {name!r}, not {device_name!r}: another SInput gamepad is connected"
+            )
+        # The time base: a press must show up between the two readings of this process's clock.
+        t0 = time.monotonic_ns()
+        dut.press(1)
+        try:
+            hit = sp.wait_for(
+                [p], lambda e: e["ev"] == "button" and e["name"] == "a", 0, timeout=2.0
+            )[LABEL]
+        finally:
+            dut.release(1)
+        if hit and not (
+            t0 - CLOCK_SLACK_NS <= hit["mono_ns"] <= time.monotonic_ns() + CLOCK_SLACK_NS
+        ):
+            pytest.fail(
+                f"sdl3probe's event clock is {(hit['mono_ns'] - t0) / 1e9:+.0f} s off Python's: build it from "
+                "a revision that uses CLOCK_UPTIME_RAW on macOS"
+            )
+        time.sleep(0.3)
+        f = p.facts
+        print(f"\n[sdl3] SDL {f.get('sdl_version')}, driver {f.get('driver')}, {name}")
+        yield p
+    finally:
         p.stop()
-        pytest.skip(f"SDL3 opened no gamepad: {p.error or '; '.join(p.other[-3:]) or 'nothing'}")
-    name = p.facts.get("name") or ""
-    if device_name not in name:
-        p.stop()
-        pytest.skip(
-            f"SDL3's gamepad is {name!r}, not {device_name!r}: another SInput gamepad is connected"
-        )
-    # The time base: a press must show up between the two readings of this process's clock.
-    t0 = time.monotonic_ns()
-    dut.press(1)
-    hit = sp.wait_for([p], lambda e: e["ev"] == "button" and e["name"] == "a", 0, timeout=2.0)[
-        LABEL
-    ]
-    dut.release(1)
-    if hit and not (t0 - CLOCK_SLACK_NS <= hit["mono_ns"] <= time.monotonic_ns() + CLOCK_SLACK_NS):
-        p.stop()
-        pytest.fail(
-            f"sdl3probe's event clock is {(hit['mono_ns'] - t0) / 1e9:+.0f} s off Python's: build it from a "
-            "revision that uses CLOCK_UPTIME_RAW on macOS"
-        )
-    time.sleep(0.3)
-    f = p.facts
-    print(f"\n[sdl3] SDL {f.get('sdl_version')}, driver {f.get('driver')}, {name}")
-    yield p
-    p.stop()
 
 
 def test_sdl_uses_its_sinput_driver(sdl3pad):
@@ -168,13 +175,15 @@ def sdl3_outputs(sdl3_exe, sdl3pad, dut):
         events=2,
         extra=["--rumble", "51200", "10240", "2000", "--led", "10", "20", "30", "--player", "2"],
     )
-    if not op.wait_ready():
+    # The probe stopped and the board's outputs reset whatever happens (a skip, a serial timeout on a query).
+    try:
+        if not op.wait_ready():
+            pytest.skip(f"SDL3 opened no gamepad for the outputs: {op.error}")
+        time.sleep(0.5)
+        got = {q: cmd(dut, q) for q in ("RUMBLE?", "RGB?", "PLED?")}
+    finally:
         op.stop()
-        pytest.skip(f"SDL3 opened no gamepad for the outputs: {op.error}")
-    time.sleep(0.5)
-    got = {q: cmd(dut, q) for q in ("RUMBLE?", "RGB?", "PLED?")}
-    op.stop()
-    dut.reset()
+        dut.reset()
     return got, op.facts
 
 
