@@ -71,6 +71,9 @@ What a bump means:
 
 ### Fixed
 
+- **A garbled `RMAP?` reply now shows what came back.** `SerialDev.report_descriptor()` raises `SerialError` with
+  the raw reply when it isn't hex or its length is wrong. Before, a bare `ValueError` gave only the position of the bad
+  character (seen once in 65 esp32dev runs of an 8-hour Mac soak).
 - **`-m sdl` on macOS 27 found no joystick:** macOS's GameController framework claims a generic BLE HID gamepad
   (`supportsHIDDevice` is true) but never surfaces it, and SDL's IOKit driver steps aside for it. `sdlgamepad.py`
   now sets `SDL_JOYSTICK_MFI=0` on macOS, and the desktop tester uses pygame-ce (SDL 2.32), since pygame's SDL 2.28
