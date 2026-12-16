@@ -645,15 +645,12 @@ def driver_led_checks():
     except OSError as ex:
         gap("driver: LED write", repr(ex))
     finally:
-        for p in players:
+        # Every LED back off, each on its own: one failing mustn't leave the others lit, nor pass unreported.
+        for path in [f"{p}/brightness" for p in players] + [f"{rgb}/brightness"]:
             try:
-                write(f"{p}/brightness", 0)
-            except OSError:
-                pass
-        try:
-            write(f"{rgb}/brightness", 0)
-        except OSError:
-            pass
+                write(path, 0)
+            except OSError as ex:
+                gap("driver: LED left on (couldn't switch it off)", f"{path}: {ex!r}")
 
 
 # ---------------------------------------------------------------------------------------------------------------
