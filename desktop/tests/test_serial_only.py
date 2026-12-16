@@ -39,7 +39,7 @@ PROFILE_LAYOUT = {
     "local": dict(buttons=4, hats=1, special="none", axes=["x", "y"], axesMin=0, axesMax=0x7FFF),
 }
 
-# hil_profile.h HIL_VID / HIL_PID / HIL_GUID_VERSION and the HIL_DIS_* strings.
+# hil_profile.h HIL_VID / HIL_PID / HIL_GUID_VERSION (the SInput pair on `sinput`) and the HIL_DIS_* strings.
 DIS_EXPECTED = {
     "model": "HIL-MODEL",
     "serial": "HIL-SN-0001",
@@ -48,6 +48,7 @@ DIS_EXPECTED = {
     "mfr": "LeeNX-HIL",
 }
 PNP_EXPECTED = {"vid": "1D34", "pid": "8010", "ver": "0110"}
+PNP_EXPECTED_SINPUT = {"vid": "2E8A", "pid": "10C6", "ver": "0110"}
 
 
 def _descriptor_diff(want, got):
@@ -114,10 +115,10 @@ def test_dis_matches_firmware_constants(dut, profile):
     assert dis.get("fw") == f"HIL-FW-{profile}"
 
 
-def test_pnp_matches_firmware_constants(dut):
+def test_pnp_matches_firmware_constants(dut, profile):
     pnp = dut.pnp()
     assert pnp.get("vidsrc") == "1"
-    for k, v in PNP_EXPECTED.items():
+    for k, v in (PNP_EXPECTED_SINPUT if profile == "sinput" else PNP_EXPECTED).items():
         assert pnp.get(k, "").upper() == v, f"PNP {k}={pnp.get(k)!r}, expected {v!r}"
 
 
