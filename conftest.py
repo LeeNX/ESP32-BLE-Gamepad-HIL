@@ -427,17 +427,19 @@ def _reconnect_bond(name, mac, connected_dut, timeout=90):
 
 
 def _stale_descriptor(mac, dut):
-    """How the kernel's HID descriptor for `mac` differs from the one the firmware generated (`RMAP?`), as a short
-    string -- or None when they match, or when either side can't be read (test_descriptor says why)."""
+    """Compare the kernel's HID descriptor for `mac` with the one the firmware generated (`RMAP?`).
+    Returns (stale, unread): `stale` says how they differ, as a short string, or is None when they match; `unread`
+    says why they couldn't be compared (no hidraw node, or a read failed: test_descriptor reports it too), else None.
+    """
     node = hidraw.find_node(mac=mac)
     if not node:
-        return None
+        return None, f"no hidraw node for {mac}"
     try:
         kern = hidraw.descriptor_via_sysfs(node)
         fw = dut.report_descriptor()
-    except (OSError, SerialError):
-        return None
-    return None if kern == fw else f"kernel {len(kern)}B, firmware {len(fw)}B"
+    except (OSError, SerialError) as e:
+        return None, str(e)
+    return (None if kern == fw else f"kernel {len(kern)}B, firmware {len(fw)}B"), None
 
 
 @pytest.fixture(scope="session")
@@ -517,7 +519,9 @@ def bt_mac(rigcfg, connected_dut, pytestconfig):
             f"[bt] {name}: {len(nodes)} HID devices for {mac} ({', '.join(nodes)}): bluetoothd left a stale "
             f"one behind; using the newest, {nodes[0]}. `sudo systemctl restart bluetooth` clears it."
         )
-    stale = _stale_descriptor(mac, connected_dut)
+    stale, unread = _stale_descriptor(mac, connected_dut)
+    if unread:
+        print(f"[bt] {name}: couldn't compare HID descriptors ({unread}); not re-pairing")
     if stale:
         print(
             f"[bt] {name}: the kernel holds a stale HID descriptor ({stale}); re-pairing from scratch"
@@ -534,10 +538,16 @@ def bt_mac(rigcfg, connected_dut, pytestconfig):
                 f"[bt] {name}: the re-pair failed ({e}); carrying on, the tests will report the state"
             )
         else:
-            stale = _stale_descriptor(mac, connected_dut)
+            stale, unread = _stale_descriptor(mac, connected_dut)
             print(
                 f"[bt] {name}: after the re-pair: "
-                + (f"still stale ({stale})" if stale else "descriptor OK")
+                + (
+                    f"couldn't compare ({unread})"
+                    if unread
+                    else f"still stale ({stale})"
+                    if stale
+                    else "descriptor OK"
+                )
             )
 
     _merge_state(name, {"mac": mac, "profile": rigcfg["profile"]})
