@@ -46,7 +46,7 @@ def macos_reconnect(name):
     named `name`. Re-establishes and refreshes the bond + cached HID descriptor
     after a firmware/profile change -- the case where the OS otherwise clings to
     a stale device. A never-before-paired board still needs one manual pair in
-    System Settings (blueutil can't scan for BLE). Returns True if it tried.
+    System Settings (blueutil can't scan for BLE). Returns True once Bluetooth went off and on again.
     """
     if platform.system() != "Darwin" or not shutil.which("blueutil"):
         print("  (--reconnect needs macOS + `brew install blueutil`)")
@@ -58,9 +58,20 @@ def macos_reconnect(name):
         return False
     addr = m.group(1)
     print(f"  blueutil: Bluetooth off/on + reconnect {addr} ...")
-    subprocess.run(["blueutil", "--power", "0"], check=False)
+    off = subprocess.run(["blueutil", "--power", "0"], check=False).returncode
+    if off:  # (--connect's own exit status means nothing, see below; the power-cycle's does)
+        print(f"  blueutil: couldn't turn Bluetooth off (rc={off}): no power-cycle")
+        return False
     time.sleep(3)
-    subprocess.run(["blueutil", "--power", "1"], check=False)
+    for _ in range(3):  # never leave the Mac with Bluetooth off
+        on = subprocess.run(["blueutil", "--power", "1"], check=False).returncode
+        if not on:
+            break
+        time.sleep(2)
+    else:
+        sys.exit(
+            f"!! Bluetooth is off and `blueutil --power 1` failed (rc={on}): turn it on by hand"
+        )
     time.sleep(4)
     # prints "Failed to connect" even when it works -- the board's Just Works
     # agent completes the bond a moment later; poll CONN? for the truth.
@@ -286,7 +297,9 @@ def main(argv=None):
                 return 1
 
         # A link isn't a pairing: an app's plain BLE connect (bleak) also makes CONN 1. Paired means a bond too.
-        if d.connected() and d.bonds():
+        # --reconnect goes on regardless: after a re-flash the board reconnects by itself, still under the old
+        # HID descriptor, and only the power-cycle below makes the Mac read the new one.
+        if d.connected() and d.bonds() and not args.reconnect:
             peer = d.peer_info()
             print(f"\nalready connected: interval {peer['interval_ms']:.1f} ms, MTU {peer['mtu']}")
             return 0
@@ -296,7 +309,13 @@ def main(argv=None):
 
         if args.reconnect:
             print()
-            macos_reconnect(name)
+            linked = (
+                d.connected() and d.bonds()
+            )  # before: a blip during the attempt mustn't hide a failure
+            if not macos_reconnect(name) and linked:
+                # Linked and bonded, so the wait below would call it paired: nothing was refreshed.
+                print("reconnect: no power-cycle, so the Mac still has the old HID descriptor")
+                return 1
 
         auto_ok = False
         if args.auto:
