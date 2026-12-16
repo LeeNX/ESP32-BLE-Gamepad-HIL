@@ -28,6 +28,7 @@ from evdev import ecodes as e
 from hil import bluetooth as bt
 from hil import pathlatency as pl
 from hil.evdev_utils import find_gamepad
+from hil.hidraw import STALE_UHID_REMEDY, hid_devices, max_hid_seq, stale_hid_devices
 from hil.identity import host_addresses
 from hil.names import name_matches
 from hil.sinput_driver import bound_driver, driver_ctl, hid_dev, wait_driver
@@ -298,6 +299,9 @@ def sinput_inputs(want=("pad", "imu", "touch"), timeout=10):
     registers all three in the same probe, but each /dev/input/eventN node appears only once udev has processed it:
     returning at the first one ('pad') failed section B with found ['pad'] while the kernel log showed all three
     (2026-11-12 run 43209180170, 2026-11-13 run 43376905331, both right after a fresh write).
+
+    Only nodes of the live HID device (hid_dev(), the newest): a stale UHID device bluetoothd left behind carries
+    nodes of the same names that never get a report (every driver check read 0 on 2026-12-16, run 49797028238).
     """
     end = time.monotonic() + timeout
     found = {}
@@ -305,7 +309,15 @@ def sinput_inputs(want=("pad", "imu", "touch"), timeout=10):
         for d in found.values():
             d.close()
         found = {}
+        live = hid_dev()
+        live = os.path.realpath(live) if live else None
         for path in evdev.list_devices():
+            if (
+                live
+                and os.path.realpath(f"/sys/class/input/{os.path.basename(path)}/device/device")
+                != live
+            ):
+                continue
             try:
                 d = evdev.InputDevice(path)
             except OSError:
@@ -825,23 +837,42 @@ print("VERSIONS", versions(), flush=True)
 dmesg_start = len(dmesg_lines())
 
 section("pair (fresh: the descriptor differs from the board's usual profile)")
+seq_before_pair = max_hid_seq()
 with bt.BtCtl() as btctl:
     mac = bt.ensure_paired(btctl, args.name, want_fresh=True)
 check("BLE paired + services resolved", bool(mac), mac)
 
 section("A: hid-generic (raw reports)")
 # The HID device can land after pairing returns (the esp32dev resolves its GATT services slowest). Unloading before
-# it binds lets sinput's modalias autoload bind it afterwards, and hid-generic never gets it.
+# it binds lets sinput's modalias autoload bind it afterwards, and hid-generic never gets it. Wait for this link's
+# own device first, one created after pairing began: a stale device bluetoothd left behind is bound already and,
+# until the live one lands, the newest -- hid_dev() would pick it.
 end = time.monotonic() + 15
+while (
+    mac and not any(seq > seq_before_pair for seq, _ in hid_devices(mac)) and time.monotonic() < end
+):
+    time.sleep(0.2)
 while bound_driver() is None and time.monotonic() < end:
     time.sleep(0.2)
+# This link's own device, not just any bound one: a leaked device is bound too.
+own_dev = not mac or any(seq > seq_before_pair for seq, _ in hid_devices(mac))
 if not check(
     "HID device bound after pairing",
-    bound_driver() is not None,
-    f"{hid_dev() or 'no device'}, 15 s",
+    own_dev and bound_driver() is not None,
+    f"{hid_dev() or 'no device'}, 15 s"
+    + ("" if own_dev else " (none created by this pairing: only an older device for this board)"),
 ):
     # Unloading now would only bring back the race this wait is for.
     stop()
+if mac:
+    # Not a library or driver failure: the rig's state. The checks below still read the live device, but SDL's
+    # evdev path in the SDL3 compare that follows can't be told which one to open.
+    stale = stale_hid_devices(mac)
+    check(
+        "no stale HID device left behind by bluetoothd for this board",
+        not stale,
+        f"{', '.join(os.path.basename(d) for d in stale)} -- {STALE_UHID_REMEDY}",
+    )
 print(
     f"      after pairing: bound to {bound_driver()} (a new device autoloads sinput via its modalias)"
 )

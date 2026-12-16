@@ -112,7 +112,14 @@ What a bump means:
   which looked for an evdev node with the board's name, timed out and every test errored at setup. `find_gamepad()`
   and `find_all_nodes()` now also take a node whose HID device carries the board's name (`HID_NAME`), and
   `find_gamepad()` prefers a node with gamepad buttons and sticks over the driver's touchpad (keys and X/Y too).
-
+- **A stale UHID device no longer passes for the board in the SInput lanes.** bluetoothd can leave a board's HID
+  device behind when the link drops mid-setup (mimir, 2026-12-16: the x64 job flashed the esp32c3 while it was
+  reconnecting). It outlives fresh pairing, and its input nodes have the live device's names. `sinput_hil.py` read
+  those silent nodes, and 13 driver checks read 0 (run 49797028238). Now `sinput_hil.py` and `sdl3_compare.py` wait
+  for the HID device of the link they just paired, `sinput_inputs()` takes only that device's nodes, and
+  `hid_dev()` picks the newest device by HID sequence number rather than by name. A leaked device is a `FAIL` of its
+  own in `sinput_hil.py` (`no stale HID device left behind by bluetoothd`) and `STALE-UHID=n` on the SDL3 lane's
+  line. SDL's evdev backend can't be pointed at one device, so restarting bluetooth on the rig is still the fix.
 - **Desktop PnP checks on the `sinput` profile:** `test_gatt.py::test_pnp_id` and
   `test_serial_only.py::test_pnp_matches_firmware_constants` expected the HIL VID:PID (1D34:8010) on every
   profile; `sinput` has the SInput pair (2E8A:10C6), so they failed on a correct board.
