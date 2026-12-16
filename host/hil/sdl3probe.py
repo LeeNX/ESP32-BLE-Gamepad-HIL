@@ -174,6 +174,13 @@ KNOWN = [
         " status UNKNOWN unless charging state is set, and SDL then drops the level",
     ),
     (
+        "*",
+        "fact:battery_at_open",
+        "1 s in ('unknown', -1)",
+        "SDL learns the battery only from an input report after it opens the gamepad: the library sends none on"
+        " open, so it waits for input or the SInput heartbeat (60 s by default)",
+    ),
+    (
         "evdev@*",
         "fact:sensors",
         "accel=0 gyro=0",

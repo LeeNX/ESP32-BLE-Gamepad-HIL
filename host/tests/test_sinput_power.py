@@ -4,7 +4,12 @@ SInput carries battery and plug status in its own input report (bytes 0-1 after 
 level while the plug status is 0 (unknown). Checked here, below SDL:
 - the plug status each POWERSTATE gives, and that a sketch that only sets a battery level reports "on battery";
 - that a power-state change sends a report by itself, not with the next button or axis change;
-- the heartbeat: with nothing changing, the library resends the report every HEARTBEAT ms, and not at all with 0.
+- the heartbeat: with nothing changing, the library resends the report every HEARTBEAT ms, and not at all with 0;
+  while input flows it adds no report of its own.
+
+Edge rows (library 0.9.1 behaviour): charging wins over discharging; battery information "not supported" is no
+battery; present, not discharging and "not chargeable" falls back to on battery; the critical power-level bits
+have no SInput field and change nothing.
 
 A library that predates these (HEARTBEAT? -> ERR unsupported) xfails them.
 """
@@ -73,8 +78,24 @@ def _drain(h):
         ((3, 2, 3, 2), CHARGING),  # present, charging
         ((3, 2, 2, 2), CHARGED),  # present, neither: full on the charger
         ((2, 0, 0, 0), NO_BATTERY),  # not present
+        ((3, 3, 3, 2), CHARGING),  # discharging and charging both set: charging wins
+        ((1, 0, 0, 0), NO_BATTERY),  # battery "not supported"
+        (
+            (3, 2, 1, 2),
+            ON_BATTERY,
+        ),  # not discharging, "not chargeable": no charged state, so on battery
+        ((3, 3, 2, 3), ON_BATTERY),  # critically low: no SInput field for it
     ],
-    ids=["on_battery", "charging", "charged", "no_battery"],
+    ids=[
+        "on_battery",
+        "charging",
+        "charged",
+        "no_battery",
+        "charging_wins",
+        "not_supported",
+        "not_chargeable",
+        "critical",
+    ],
 )
 def test_power_state_sends_plug_status(sinput, state, plug):
     """POWERSTATE alone sends a report carrying the plug status, with no button press to carry it."""
@@ -105,6 +126,22 @@ def test_battery_level_alone_reports_on_battery(sinput):
     )
 
 
+@pytest.mark.parametrize("level", [0, 1, 100])
+def test_battery_level_boundaries(sinput, level):
+    dut, node, period = sinput
+    _needs_fix(period)
+    dut.power_state(0, 0, 0, 0)
+    dut.battery(50)
+    with hidraw.HidRaw(node) as h:
+        _drain(h)
+        dut.battery(level)
+        got = _reports(h, 1.0)
+    assert got, f"BATTERY {level} sent no input report within 1 s"
+    assert (got[-1][0], got[-1][1]) == (ON_BATTERY, level), (
+        f"plug/level {got[-1][0]}/{got[-1][1]}, expected 4/{level}"
+    )
+
+
 def test_heartbeat_resends_while_idle(sinput):
     dut, node, period = sinput
     _needs_fix(period)
@@ -127,3 +164,23 @@ def test_heartbeat_off_sends_nothing_while_idle(sinput):
         _drain(h)
         got = _reports(h, 2.0)
     assert not got, f"{len(got)} reports in 2 s idle with HEARTBEAT 0"
+
+
+def test_heartbeat_adds_nothing_while_input_flows(sinput):
+    """The heartbeat only fills idle time: with a press or release every ~100 ms and HEARTBEAT 500, every report is
+    one the runner sent."""
+    dut, node, period = sinput
+    _needs_fix(period)
+    assert dut.heartbeat(500) == 500
+    sent, got = 0, []
+    with hidraw.HidRaw(node) as h:
+        _drain(h)
+        deadline = time.monotonic() + 3.0
+        while time.monotonic() < deadline:
+            dut.press(1)
+            got += _reports(h, 0.1)
+            dut.release(1)
+            got += _reports(h, 0.1)
+            sent += 2
+        got += _reports(h, 0.2)
+    assert len(got) == sent, f"{len(got)} reports for {sent} inputs with HEARTBEAT 500"
