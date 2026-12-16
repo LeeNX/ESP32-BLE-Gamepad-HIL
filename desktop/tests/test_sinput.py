@@ -91,9 +91,13 @@ def sdl3pad(sdl3_exe, dut, device_name):
             )[LABEL]
         finally:
             dut.release(1)
-        if hit and not (
-            t0 - CLOCK_SLACK_NS <= hit["mono_ns"] <= time.monotonic_ns() + CLOCK_SLACK_NS
-        ):
+        # Searched from time 0, so a probe on another clock still finds the press, and fails below on its time.
+        if hit is None:
+            pytest.fail(
+                "PRESS 1 reached no SDL event within 2 s: no input arrives from the board "
+                "(link down, or the Mac holding an old HID descriptor: pair-assist.py --reconnect)"
+            )
+        if not (t0 - CLOCK_SLACK_NS <= hit["mono_ns"] <= time.monotonic_ns() + CLOCK_SLACK_NS):
             pytest.fail(
                 f"sdl3probe's event clock is {(hit['mono_ns'] - t0) / 1e9:+.0f} s off Python's: build it from "
                 "a revision that uses CLOCK_UPTIME_RAW on macOS"
