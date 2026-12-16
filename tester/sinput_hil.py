@@ -628,11 +628,20 @@ def driver_led_checks():
             write(f"{p}/brightness", 1)
         ok, got = settle("PLED?", lambda r: r.endswith(" 3"))
         observed("driver: player LEDs 1-3 -> device 3, freshly received", ok, got)
+        # SInput's RGB bytes are 6-bit (0-63): the driver scales each 8-bit subled value with (v * 63 + 127) / 255
+        # (sinput_led.c, sinput_rgb_scale), and the board stores what arrives, so 40/50/60 reads back as 10/12/15.
         cmd("RGB?")
-        write(f"{rgb}/multi_intensity", "40 50 60")
+        intensity = (40, 50, 60)
+        r_, g_, b_ = ((v * 63 + 127) // 255 for v in intensity)
+        want = f"r={r_} g={g_} b={b_}"
+        write(f"{rgb}/multi_intensity", " ".join(map(str, intensity)))
         write(f"{rgb}/brightness", 255)
-        ok, got = settle("RGB?", lambda r: "r=40 g=50 b=60" in r)
-        observed("driver: rgb indicator 40/50/60 -> device, freshly received", ok, got)
+        ok, got = settle("RGB?", lambda r: want in r)
+        observed(
+            f"driver: rgb indicator 40/50/60 -> device {r_}/{g_}/{b_} (6-bit), freshly received",
+            ok,
+            got,
+        )
     except OSError as ex:
         gap("driver: LED write", repr(ex))
     finally:
