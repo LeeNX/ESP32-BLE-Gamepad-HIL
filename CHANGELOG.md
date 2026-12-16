@@ -78,12 +78,13 @@ What a bump means:
 - **`BATTERY`, `POWERSTATE` and the battery sweep send an input report on `sinput`.** SInput carries the level and
   plug status in its input report, and `hil_runner` runs with auto-report off, so before this they reached the host
   only with the next button or axis change. Other profiles are unchanged.
-- **`maxfeat` golden descriptor follows ESP32-BLE-Gamepad 0.9.1's hat layout (123 → 125 B).** 0.9.1 turns on
+- **`maxfeat` and `default` golden descriptors follow ESP32-BLE-Gamepad 0.9.1's hat layout.** 0.9.1 turns on
   separate hat descriptors by default (library `fd32dd45`): each hat is a 4-bit field in its own Physical
-  collection, then 4 bits of constant padding. `test_descriptor.py::test_matches_golden` failed on every board
-  until the golden was regenerated (`--update-golden`, esp32dev, bundle `maxfeat-4c377e98`). `default` and
-  `local` have a hat too and still hold the 0.9.0 layout: CI doesn't run them, so regenerate them
-  (`scripts/update-goldens.py`) before testing those profiles against 0.9.1.
+  collection, then 4 bits of constant padding. `maxfeat` (1 hat) grows from 123 to 125 B, and `default` (4 hats)
+  from 102 to 131 B, still under the library's 150-byte buffer. Before the goldens were regenerated
+  (`--update-golden` on esp32dev, bundles `maxfeat-4c377e98` and `default-165dfb31`),
+  `test_descriptor.py::test_matches_golden` failed on every board for those profiles. `specials`, `minimal` and
+  `maxbtn` have no hats and still match. `local` has a hat too and still holds the 0.9.0 layout: CI doesn't run it.
 - **Releases go through a pull request.** `main` now takes changes only through pull requests: `lint` must pass,
   review threads must be resolved, merge commits only, and the admin bypass works only when merging a PR. `v*`
   tags can't be moved or deleted. `scripts/release.sh X.Y.Z --pr` opens the release pull request (VERSION and
