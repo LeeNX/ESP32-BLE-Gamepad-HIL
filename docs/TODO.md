@@ -67,8 +67,6 @@ and the SInput lanes cover the SInput-only features. What's left:
   (a `hil-x64-*` branch prefix or a PR label) for host-side changes; "firmware
   unchanged (cache hit)" in the plan summary; re-queue `main`'s run when a
   branch push cancels it.
-- [ ] **Gate on arm64.** Once the arm64 target has a run of green pushes, set
-  the repo variable `HIL_ARM64_GATE=true` so a red arm64 job fails the workflow.
 - [ ] **NimBLE-Arduino: pinned to `~2.6.0`, and `getPeerInfo()` still broken in 2.6.0.**
   `firmware/platformio.ini` pins `h2zero/NimBLE-Arduino@~2.6.0` (since
   2026-12-17; before that it was unpinned and took 2.6.0 unchosen). 2.6.0,
@@ -392,11 +390,6 @@ a few minutes of a CI run asking for it.
   warm-up skip, latency drift, the bench-style history, and the soak totals
   since the last release in the release notes (`release.yml` runs on
   GitHub, the sessions live on the rig: they need copying off first).
-- [ ] **Leftovers from #114's review** (Vortex on 1696b7b), edge cases nothing
-  hits today: a signal while `tester/rig-lock.sh` waits for the lock runs
-  only the marker cleanup, not an EXIT trap the caller set first; the CI rig
-  session exits 143 on HUP and INT too. (`HIL_RUN_WHO` going into the
-  marker JSON unescaped is fixed.)
 - [~] **Scheduling and rotation.** A systemd timer on the rig (every ~10 min)
   starts or resumes a soak when the rig is idle, nothing is pending and the
   cooldown has passed. Rotate one board per day (by day of year, mod the

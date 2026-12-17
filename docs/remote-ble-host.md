@@ -244,10 +244,11 @@ job's own rig lock, so nothing outlives the job.
   junit (the suite, plus a `test_reconnect` case per round or a `test_sinput`
   case), `remote-verdicts.md`, the Pi's `host-env.json`, health samples and MCU
   CSVs, and the rig's flash records and server logs.
-- **Report-only** while it proves itself: a red arm64 job shows on its "HIL
-  arm64" check, and a "Report-only failure" warning names the failed boards,
-  but the workflow stays green. Set the repo variable `HIL_ARM64_GATE=true`
-  to make it gate.
+- **Gating**: a red arm64 job fails the workflow while the repo variable
+  `HIL_ARM64_GATE` is `true` (it has been since 2026-12-17). Unset it to make
+  arm64 **report-only** again, say while a Pi-side problem is being chased:
+  a red arm64 job then shows on its "HIL arm64" check, and a "Report-only
+  failure" warning names the failed boards, but the workflow stays green.
 - **The commit under test**: the job passes `RIG_SHA`, so the Pi's checkout
   runs the same rig commit as the rig.
 - **Ad hoc**: dispatch `hil.yml` with `targets: arm64` and the profiles in

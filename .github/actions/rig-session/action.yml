@@ -117,7 +117,9 @@ runs:
           return 0
         }
         trap unmark EXIT
-        trap 'unmark; exit 143' HUP INT TERM
+        trap 'unmark; exit 129' HUP
+        trap 'unmark; exit 130' INT
+        trap 'unmark; exit 143' TERM
         mark "pending.$MARK_ID"
         # The current holder ("run") only: the previous one, kept under "last", may have been a soak.
         if python3 -c 'import json, sys
