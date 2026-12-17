@@ -61,7 +61,13 @@ def gaps_by_path(checks, lib=None):
         if r["known"]:
             # the run's KNOWN list flagged it; this checkout's may since have dropped the entry
             detail = None if r["ok"] else r["detail"]
-            why = sdl3probe.known(r["path"], r["check"], detail, lib) or _STALE
+            # The tester may not have told the library apart (a "possibly: ..." known gap): this checkout's
+            # entry still explains it, if not for this library.
+            why = (
+                sdl3probe.known(r["path"], r["check"], detail, lib)
+                or sdl3probe.known(r["path"], r["check"], detail)
+                or _STALE
+            )
         for g in groups:
             if mark != "✗" and g[0] == mark and g[1] == why:
                 g[2].append((r["check"], r["detail"]))

@@ -167,9 +167,8 @@ AXIS_TOL = 256  # evdev rescales the descriptor's range into SDL's; allow a litt
 # library without that commit (known()'s lib, the board's CONFIG? libsha): on one with it, the gap is new; when that
 # can't be told (no lib, no local clone, GitHub unreachable), the reason reads "possibly: ...".
 OLDER_LIBRARY = "older library"
-LIB_GITHUB = os.environ.get(
-    "HIL_LIB_GITHUB", "LeeNX/ESP32-BLE-Gamepad"
-)  # for the compare API, without a clone
+# For the compare API when the clone can't answer; HIL_LIB_GITHUB="" (a private library fork) never asks GitHub.
+LIB_GITHUB = os.environ.get("HIL_LIB_GITHUB", "LeeNX/ESP32-BLE-Gamepad")
 KNOWN = [
     (
         "*",
@@ -302,9 +301,20 @@ def library_has(fix, lib):
             capture_output=True,
             check=False,
         )
-        if r.returncode in (0, 1):
-            return r.returncode == 0
-        # 128: a commit this clone doesn't have (not fetched since): ask GitHub
+        if r.returncode == 0:
+            return True
+        shallow = subprocess.run(
+            ["git", "-C", str(clone), "rev-parse", "--is-shallow-repository"],
+            capture_output=True,
+            text=True,
+            check=False,
+        ).stdout.strip()
+        if r.returncode == 1 and shallow == "false":
+            return False
+        # 1 in a shallow clone (the history between them may be cut off), or 128 (a commit this clone doesn't have):
+        # not conclusive, ask GitHub
+    if not LIB_GITHUB:
+        return None
     req = urllib.request.Request(
         f"https://api.github.com/repos/{LIB_GITHUB}/compare/{fix}...{lib}",
         headers={"Accept": "application/vnd.github+json", "User-Agent": "hil-sdl3probe"},
