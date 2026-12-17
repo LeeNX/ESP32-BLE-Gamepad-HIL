@@ -57,6 +57,11 @@ What a bump means:
 
 ### Changed
 
+- **`docs/bench/` re-taken for v0.15.0** (run 50077609763, library `165dfb31`, kernel 7.0.0-48, NimBLE-Arduino
+  pinned to `~2.6.0`): button medians within ~0.2 ms of the 2026-12-16 snapshot, except the esp32s3's fast row,
+  which moved from `minimal` to `default`; the esp32s3's clean rates ~7–12 Hz higher, the others within ~4 Hz; p99
+  moved both ways. One one-interval outlier row: esp32dev `default` at 14.65 ms (button) and 14.8 ms (axis), two
+  connection intervals, a run-level phase effect seen in earlier snapshots too.
 - **arm64 gates.** The repo variable `HIL_ARM64_GATE` is `true` since 2026-12-17, so a red arm64 job fails the
   workflow like x64's. Its earlier red runs were not the lane: the 0/3 reconnects of 2026-12-16 were library builds
   before `dbcfecc0` (connection parameters requested before encryption, which broke Pi re-encryption; fixed in 0.9.1),
@@ -97,7 +102,6 @@ What a bump means:
   never ran on a signal. Now the wait's traps drop the marker, then run the caller's: its signal trap if it set one,
   then its EXIT trap with the exit status. A signal the caller ignores stays ignored. Edge cases from #114's review.
 - **The CI rig session exits 129 on HUP and 130 on INT** (`.github/actions/rig-session`), not 143 for every signal.
-
 - **`tester/rig-lock.sh` writes its pending and yield-request markers with `json.dumps`.** `HIL_RUN_WHO` went
   into them through `printf` unescaped, so a `"` or `\` in it made the marker invalid JSON, and `host/hil/soak.py`
   lost its `wait_s`. A leftover from #114's review.
