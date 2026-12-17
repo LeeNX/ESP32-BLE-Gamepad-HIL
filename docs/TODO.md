@@ -107,8 +107,9 @@ and the SInput lanes cover the SInput-only features. What's left:
     cache files on the microSD (#108, `docs/bluez-cache-fsync.md`). Fixed on
     the Pis by keeping BlueZ state off the card (first `cache/` on tmpfs, now
     all of `/var/lib/bluetooth` in RAM: `tester/bootstrap-pi-storage.sh`), with
-    `rig.evdev_settle_scale = 2` (#106) as a fallback. Still open: the
-    BlueZ patch sent upstream on 2026-12-04 landing (#107 tracks it), and,
+    `rig.evdev_settle_scale = 2` (#106) as a fallback. Still open: a
+    BlueZ release with the fix (applied to master as `ed06d3c33` on
+    2026-12-09; #107 tracks it), and,
     with the cause known, a run of green arm64 pushes for the gate above.
   - [x] linux-hid-sinput's weekly "New kernel .debs" workflow builds the
     Raspberry Pi kernels (`rpi-v8`) as well as Ubuntu's (checked

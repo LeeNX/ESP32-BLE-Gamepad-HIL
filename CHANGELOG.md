@@ -20,9 +20,10 @@ What a bump means:
 
 ### Changed
 
-- **`docs/bluez-cache-fsync.md` documents the BlueZ patch as sent upstream** (lore/patchwork links,
-  raspberrypi/trixie-feedback#125, the diff against bluez.git master and its A/B numbers), and no longer says to
-  add a `Signed-off-by`, which BlueZ userspace patches don't carry.
+- **`docs/bluez-cache-fsync.md` documents the BlueZ patch as sent and applied upstream** (lore/patchwork links,
+  raspberrypi/trixie-feedback#125, the diff against bluez.git master and its A/B numbers; v2 applied to master as
+  `ed06d3c33` on 2026-12-09, in no release yet), and no longer says to add a `Signed-off-by`, which BlueZ
+  userspace patches don't carry.
 - **`tester/bluez-cache-fsync-repro.sh` reports the running bluetoothd's version** (`/proc/<pid>/exe`, with its
   path), not the installed one, which differed for a hand-run patched build or after an upgrade.
 - **SDL3 comparison: two known gaps the current library fixed no longer show as `FIXED?`.** `fact:trigger_rest`

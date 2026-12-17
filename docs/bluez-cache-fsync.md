@@ -1,8 +1,8 @@
 # BlueZ: input held back by cache-file fsync on the main loop
 
 Found on the Raspberry Pi BLE hosts (arm64 CI target) in December 2026. Tracked in issue #108. This page keeps
-everything we know: the symptom, how it was found, the root cause, the numbers, the workarounds, the proposed
-BlueZ patch, and a quick reproducer that needs no gamepad.
+everything we know: the symptom, how it was found, the root cause, the numbers, the workarounds, the BlueZ
+patch (applied upstream), and a quick reproducer that needs no gamepad.
 
 ## Summary
 
@@ -139,8 +139,14 @@ Raspberry Pi OS was asked to carry it until a BlueZ release has it:
 [raspberrypi/trixie-feedback#125](https://github.com/raspberrypi/trixie-feedback/issues/125). Progress is tracked
 in issue [#108](https://github.com/LeeNX/ESP32-BLE-Gamepad-HIL/issues/108).
 
+**Applied upstream.** v2 ([lore](https://lore.kernel.org/linux-bluetooth/20261205062926.65953-1-clinton.lee.taylor@gmail.com/),
+[patchwork 15057035](https://patchwork.kernel.org/project/bluetooth/patch/20261205062926.65953-1-clinton.lee.taylor@gmail.com/),
+2026-12-05, the same code as below on a newer master) was applied to bluez.git master on 2026-12-09 as
+[`ed06d3c33`](https://github.com/bluez/bluez/commit/ed06d3c33541b2010cbdee708d49a979d322770f). No BlueZ release
+has it yet (5.88, the latest tag, predates it), and trixie-feedback#125 has had no reply.
+
 The patch skips the rewrite when no group was removed (`device_store_cached_name()` already avoids writing an
-unchanged file the same way); an empty file is still unlinked as before. As sent, against bluez.git master
+unchanged file the same way); an empty file is still unlinked as before. v1 as sent, against bluez.git master
 (71f224fd6):
 
 <!-- markdownlint-disable MD010 -- BlueZ code is tab-indented; the patch keeps its tabs -->
