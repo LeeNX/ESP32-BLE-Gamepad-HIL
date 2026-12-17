@@ -15,6 +15,11 @@ import sys
 import time
 from pathlib import Path
 
+try:
+    from hil.mdanchor import heading
+except ImportError:  # run as a script: host/hil itself is on sys.path, not host/
+    from mdanchor import heading
+
 # Columns of results/mcu-*.csv, in order. Values the firmware reports as "na" are left empty.
 FIELDS = (
     "wall",  # host time.time() when sampled
@@ -340,7 +345,7 @@ def render(groups):
     # reads like missing data, so it's left out and the note says how to get it.
     thermal = any(s["quiet"] is not None or s["busy"] is not None for s in stats.values())
     out = [
-        "### MCU health",
+        heading(3, "MCU health"),
         "",
         "On-die temperature and load per board, sampled by `STATS?` through each pytest session"
         " (`results/mcu-*.csv`). Trends only: the classic esp32 sensor is uncalibrated, in 0.56 °C steps.",

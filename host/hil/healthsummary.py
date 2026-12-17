@@ -28,6 +28,11 @@ import sys
 from pathlib import Path
 
 try:
+    from hil.mdanchor import heading
+except ImportError:  # run as a script: host/hil itself is on sys.path, not host/
+    from mdanchor import heading
+
+try:
     import tomllib
 except ModuleNotFoundError:  # pragma: no cover
     tomllib = None
@@ -103,7 +108,7 @@ def _delta(n, reset):
 
 def render(start, end, title="Rig health"):
     first, when = (start, "start") if start else (end, "end")
-    lines = [f"### {title}", ""]
+    lines = [heading(3, title), ""]
     booted = _booted(first)
     lines += [
         f"Up {_duration(first.get('uptime_s'))}"

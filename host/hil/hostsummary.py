@@ -16,6 +16,11 @@ import json
 import sys
 from pathlib import Path
 
+try:
+    from hil.mdanchor import heading
+except ImportError:  # run as a script: host/hil itself is on sys.path, not host/
+    from mdanchor import heading
+
 # Bluetooth SIG company identifiers of the controllers seen on HIL hosts so far (hciconfig's Manufacturer).
 _VENDORS = {
     2: "Intel",
@@ -70,7 +75,7 @@ def render(results, target):
         env = json.loads((results / "host-env.json").read_text())
     except (OSError, ValueError):
         env = None
-    lines = [f"# HIL {target}".rstrip(), ""]
+    lines = [heading(1, f"HIL {target}".rstrip(), anchor="summary"), ""]
     hl = host_line(env)
     lines += [f"BLE host: {hl}" if hl else "BLE host: unknown (no host-env.json)", ""]
     runs = verdicts(results / "remote-verdicts.md")

@@ -215,7 +215,7 @@ jobs:
           } | tee -a "$GITHUB_OUTPUT"
           yn() { [ "$1" = true ] && echo "✅" || echo "–"; }
           {
-            echo "## HIL plan"
+            echo "## HIL plan <a id=\"plan\" href=\"#user-content-plan\">🔗</a>"
             echo
             echo "| target | runs | what |"
             echo "|---|:-:|---|"
@@ -316,6 +316,8 @@ jobs:
     # not a budget. GitHub's default is 6 h.
     timeout-minutes: 240
     runs-on: ubuntu-latest
+    env:
+      HIL_ANCHOR: x64  # job-summary section ids (host/hil/mdanchor.py): x64-rig-health, ...
     steps:
       - name: Checkout harness            # the rig-session action, the summary scripts, test-reporter source links
         uses: actions/checkout@v7
@@ -388,7 +390,7 @@ jobs:
               } >> "$GITHUB_STEP_SUMMARY"
             fi
           else
-            { echo "## Suite"; echo; echo "No JUnit results — the tester step produced nothing (see the step log)."; } >> "$GITHUB_STEP_SUMMARY"
+            { echo "## Suite <a id=\"x64-suite\" href=\"#user-content-x64-suite\">🔗</a>"; echo; echo "No JUnit results — the tester step produced nothing (see the step log)."; } >> "$GITHUB_STEP_SUMMARY"
           fi
           # The tester host's uptime + dwc_otg / BT hardware-error counts (+ this run's delta), temperature, throttling.
           python3 host/hil/healthsummary.py results/ >> "$GITHUB_STEP_SUMMARY" || true
@@ -421,6 +423,8 @@ jobs:
       && needs.observers.result == 'success'
     timeout-minutes: 150  # lock wait + the weekly full matrix (see x64)
     runs-on: ubuntu-latest
+    env:
+      HIL_ANCHOR: bp32
     steps:
       - name: Checkout harness
         uses: actions/checkout@v7
@@ -450,12 +454,29 @@ jobs:
             [ "$HIL_MATRIX" = quick ] && margs+=(--rotations esp32dev --profiles sinput)
             tester/test-matrix.sh "${margs[@]}"
 
+      # The sinput lanes' SDL3 + driver gaps as one Markdown file, uploaded unzipped (its own artifact, one click to
+      # open) so the job summary's SDL3 section can link to it. None when the run had no sinput lane.
+      - name: SInput report
+        if: always()
+        run: python3 host/hil/sinputreport.py results/ > "$RUNNER_TEMP/sinput-report.md" || rm -f "$RUNNER_TEMP/sinput-report.md"
+
+      - uses: actions/upload-artifact@v7
+        id: sinput-report
+        if: always()
+        with:
+          path: ${{ runner.temp }}/sinput-report.md
+          archive: false
+          if-no-files-found: ignore
+
       - name: Job summary
         if: always()
+        env:
+          SINPUT_REPORT_URL: ${{ steps.sinput-report.outputs.artifact-url }}
         run: |
           python3 host/hil/hostsummary.py results/ --target "bp32 · observer matrix $HIL_MATRIX" >> "$GITHUB_STEP_SUMMARY" || true
-          # The matrix's verdicts + Bluepad32 gaps (its pass/fail gates the job via the tester step's exit code).
-          python3 host/hil/matrixsummary.py results/ >> "$GITHUB_STEP_SUMMARY" || true
+          # The matrix's verdicts + Bluepad32 gaps (its pass/fail gates the job via the tester step's exit code), and
+          # the SDL3 path tables under a link to the SInput report.
+          python3 host/hil/matrixsummary.py results/ --sinput-report "$SINPUT_REPORT_URL" >> "$GITHUB_STEP_SUMMARY" || true
           python3 host/hil/healthsummary.py results/ >> "$GITHUB_STEP_SUMMARY" || true
           python3 host/hil/mcustats.py results/ >> "$GITHUB_STEP_SUMMARY" || true
 
@@ -480,6 +501,7 @@ jobs:
     timeout-minutes: 120  # lock wait + the weekly three profiles, ~35 min (see x64)
     runs-on: ubuntu-latest
     env:
+      HIL_ANCHOR: arm64
       HIL_ARM64_HOST: ${{ vars.HIL_ARM64_HOST || 'hil-arm64' }}
     steps:
       - name: Checkout harness
@@ -530,7 +552,7 @@ jobs:
               echo "::warning::summarize.py: $(head -1 "$RUNNER_TEMP/summarize.err")"
             fi
           else
-            { echo "## Suite + reconnect rounds"; echo; echo "No JUnit results from the remote host (see the step log)."; } >> "$GITHUB_STEP_SUMMARY"
+            { echo "## Suite + reconnect rounds <a id=\"arm64-suite-reconnect-rounds\" href=\"#user-content-arm64-suite-reconnect-rounds\">🔗</a>"; echo; echo "No JUnit results from the remote host (see the step log)."; } >> "$GITHUB_STEP_SUMMARY"
           fi
           python3 host/hil/healthsummary.py results/arm64/ --title "Remote host health" >> "$GITHUB_STEP_SUMMARY" || true
           python3 host/hil/healthsummary.py results/ --title "Rig health (flashing + serial)" >> "$GITHUB_STEP_SUMMARY" || true

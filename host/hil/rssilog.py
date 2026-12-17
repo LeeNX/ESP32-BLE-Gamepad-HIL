@@ -21,6 +21,11 @@ import sys
 import time
 from pathlib import Path
 
+try:
+    from hil.mdanchor import heading
+except ImportError:  # run as a script: host/hil itself is on sys.path, not host/
+    from mdanchor import heading
+
 FIELDS = (
     "wall",  # host time.time()
     "board",
@@ -112,7 +117,7 @@ def render(results):
     if not keys:
         return ""
     out = [
-        "### Signal strength",
+        heading(3, "Signal strength"),
         "",
         "dBm as median (weakest), n readings; ⚠️ = a reading below"
         f" {WEAK_DBM} dBm, where failed connects and reconnects start.",
