@@ -199,8 +199,9 @@ KNOWN = [
         " open, so it waits for input or the SInput heartbeat (60 s by default)",
     ),
     # SDL's evdev backend reads sensors from a separate accelerometer input device (INPUT_PROP_ACCELEROMETER) whose
-    # uniq (EVIOCGUNIQ) equals the gamepad node's. Under hid-generic there's no such device; the sinput driver makes
-    # one but, up to 0.4.5, leaves uniq unset on every node, so EVIOCGUNIQ fails (ENOENT) and SDL pairs nothing.
+    # uniq (EVIOCGUNIQ) equals the gamepad node's. Under hid-generic there's no such device. The sinput driver makes one,
+    # and from 0.4.6 sets uniq, so SDL pairs it; 0.4.5 and older leave uniq unset (EVIOCGUNIQ fails with ENOENT), and
+    # evdev@sinput's fact:sensors and MOTION steps then show as new gaps: upgrade the driver.
     (
         "evdev@hid-generic",
         "fact:sensors",
@@ -212,19 +213,6 @@ KNOWN = [
         "step:MOTION*",
         "saw no events",
         "no sensors on the evdev path under hid-generic",
-    ),
-    (
-        "evdev@sinput",
-        "fact:sensors",
-        "accel=0 gyro=0",
-        "linux-hid-sinput 0.4.5 and older leave the input devices' uniq unset, and SDL's evdev backend pairs the IMU"
-        " device with the gamepad by uniq (fixed in LeeNX/linux-hid-sinput fix/input-uniq)",
-    ),
-    (
-        "evdev@sinput",
-        "step:MOTION*",
-        "saw no events",
-        "no sensors on the evdev path: linux-hid-sinput 0.4.5 and older leave uniq unset, so SDL can't pair the IMU",
     ),
     (
         "evdev@*",
