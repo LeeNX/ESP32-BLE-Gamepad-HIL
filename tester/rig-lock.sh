@@ -88,9 +88,19 @@ rig_lock_acquire() {
 # atomically, each under a name of our own (pending.rig-lock-<pid>, yield-request.rig-lock-<pid>), so _rl_unmark
 # removes only ours, never another waiter's. wait_s keeps a soak from taking a long --wait's marker for stale.
 _rl_mark() {  # <file name>
-  printf '{"run_id": "rig-lock-%s", "ts": "%s", "who": "%s", "wait_s": %s}\n' "$$" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
-    "${HIL_RUN_WHO:-${USER:-?}@$(hostname -s)}" "${_RL_WAIT:-0}" >"$_RL_CACHE/$1.$$.tmp" \
-    && mv -f "$_RL_CACHE/$1.$$.tmp" "$_RL_CACHE/$1"
+  # json.dumps, not printf: HIL_RUN_WHO is free text, and a `"` or `\` in it made the marker invalid JSON.
+  local tmp="$_RL_CACHE/$1.$$.tmp"
+  # wait_s is 0 for a --wait that isn't a whole number: the `-eq` test above doesn't reject one (it errors, and
+  # the run waits), and flock -w then fails it as busy. The marker is still written.
+  if ! python3 -c 'import json, sys
+w = sys.argv[4]
+print(json.dumps({"run_id": "rig-lock-" + sys.argv[1], "ts": sys.argv[2], "who": sys.argv[3],
+                  "wait_s": int(w) if w.isdigit() else 0}))' \
+    "$$" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "${HIL_RUN_WHO:-${USER:-?}@$(hostname -s)}" "${_RL_WAIT:-0}" >"$tmp"; then
+    rm -f "$tmp"  # no half-written temp file left in the cache dir
+    return 1
+  fi
+  mv -f "$tmp" "$_RL_CACHE/$1"
 }
 
 _rl_unmark() {
