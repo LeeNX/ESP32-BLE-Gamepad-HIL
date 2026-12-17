@@ -5,9 +5,19 @@ import time
 
 import serial
 
+try:
+    import termios
+except ImportError:  # Windows (the desktop suite): no termios
+    termios = None
+
 # flush() is tcdrain(): milliseconds normally. A board that has stopped reading its USB console (seen on an
 # esp32c3 after hours up: the port opens and takes writes, the drain never ends) would block it for ever.
 WRITE_TIMEOUT = 5.0
+
+# What an open attempt may raise for a port that's absent, busy or mid-reset: retried. pyserial's POSIX open() wraps
+# tcgetattr() failures in SerialException but not tcsetattr()'s, so a USB-CDC port that drops mid-reset (EIO) can
+# surface as termios.error, which isn't an OSError.
+PORT_ERRORS = (serial.SerialException, OSError) + ((termios.error,) if termios else ())
 
 # First token of every command reply. The boot banner ("HIL hil_runner ready
 # ...") is deliberately not here so it gets skipped like any other stray line.
@@ -79,27 +89,33 @@ class SerialDev:
         and a half-open one can make serial.Serial() *block* rather than raise --
         so each attempt runs in a thread with a hard timeout."""
         last = ["never returned"]
+        # Set by an attempt that raised something other than a port error (a bad setting, a pyserial limit): no
+        # retry can fix that, so the loop stops and reports it rather than spending 20 tries on "never returned".
+        fatal = threading.Event()
         # The first attempt to open wins; any other that opens later (after its join timed out) closes its port.
         # A leaked rfc2217:// session would keep tester/rfc2217_serve.py's one client slot for that board.
         mu = threading.Lock()
         won = {"port": None, "open": True}
+        # dsrdtr/rtscts off so opening a USB-CDC port doesn't block on
+        # modem lines and doesn't pulse a UART-bridge board into reset.
+        opts = dict(timeout=0.2, dsrdtr=False, rtscts=False)
+        # pyserial's rfc2217:// raises NotImplementedError for any write_timeout. It doesn't need one: its socket is
+        # made with a 5 s timeout, so a write the server stops taking raises SerialException ("timed out") after 5 s,
+        # which send() handles like any other port error. _flush()'s own limit covers the flush.
+        if not self.port.startswith("rfc2217://"):
+            opts["write_timeout"] = WRITE_TIMEOUT
 
         def attempt():
             try:
-                # dsrdtr/rtscts off so opening a USB-CDC port doesn't block on
-                # modem lines and doesn't pulse a UART-bridge board into reset.
                 # serial_for_url: a device path, or rfc2217://host:port for a
                 # board on another rig (tester/rfc2217_serve.py).
-                s = serial.serial_for_url(
-                    self.port,
-                    self.baud,
-                    timeout=0.2,
-                    write_timeout=WRITE_TIMEOUT,
-                    dsrdtr=False,
-                    rtscts=False,
-                )
-            except (serial.SerialException, OSError) as e:  # noqa: BLE001
+                s = serial.serial_for_url(self.port, self.baud, **opts)
+            except PORT_ERRORS as e:
                 last[0] = repr(e)
+                return
+            except Exception as e:  # noqa: BLE001 -- not a port that's absent or busy: retrying won't help
+                last[0] = repr(e)
+                fatal.set()
                 return
             with mu:
                 if won["open"] and won["port"] is None:
@@ -118,6 +134,8 @@ class SerialDev:
                 if won["port"] is not None:
                     won["open"] = False
                     return won["port"]
+            if fatal.is_set():
+                break
             time.sleep(1.0)
         with mu:
             won["open"] = False

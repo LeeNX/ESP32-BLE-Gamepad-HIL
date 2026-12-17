@@ -64,7 +64,11 @@ What a bump means:
   with pyserial's `flush()` (`tcdrain()`), which has no time limit. An esp32c3 whose USB console had stopped reading
   hung a desktop unattended run in it, holding the lock that every board's agent shares. Writes and flushes now give
   up after 5 s (`WRITE_TIMEOUT`) with a `SerialError` that says to reset or replug the board; later commands on that
-  port fail at once.
+  port fail at once. An `rfc2217://` port gets no pyserial `write_timeout`, which that backend refuses with
+  `NotImplementedError`. Its writes are still limited: pyserial's socket times out after 5 s, and the flush limit
+  applies as before. Before this fix every arm64 run failed to open its consoles
+  with "never returned". Opening a port also stops at the first error that isn't a port error, and reports that
+  error, instead of retrying 20 times and reporting "never returned".
 - `host/tests/test_sinput_power.py`: `test_heartbeat_adds_nothing_while_input_flows` counted one report too many when
   it ran first after the board connected (alone with `-k`, straight after a flash). linux-hid-sinput was still
   binding: udev loads it a few seconds after hid-generic, it recreates the hidraw node, and its FEATURES command
