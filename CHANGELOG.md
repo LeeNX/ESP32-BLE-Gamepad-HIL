@@ -20,6 +20,15 @@ What a bump means:
 
 ### Added
 
+- **`KNOWN`'s `OLDER_LIBRARY` entries check the board's library** (`host/hil/sdl3probe.py`): each names the
+  library commit that fixed its gap. It explains a gap only when the board's library (`CONFIG?` `libsha`) lacks
+  that commit, checked against the rig's library clone (`rig.lib_dir`) or else GitHub's compare API. The API is
+  asked only when the clone can't settle it (a shallow clone, a commit it doesn't have); `HIL_LIB_GITHUB=""` turns it
+  off, for a library fork that isn't on GitHub. On a current
+  library the same symptom is a new gap, so a real `fact:battery` regression on `evdev@sinput` or `hidapi@*` is no
+  longer put down to a pre-fix library. When the board's library can't be checked, the reason reads
+  "possibly: ...". `sdl3_compare.py` reads `libsha` before its first check, and `sinputreport.py` takes it from
+  the run's versions line.
 - **SDL's evdev path gets the sinput driver's LEDs and battery** (`tester/sdl3_compare.py`'s `evdev@sinput`):
   `tester/bootstrap-sdl3.sh` installs sdl3-sinput-probe v0.4.0-rc1, a prerelease (SDL 3.4.22, was v0.3.0 / 3.4.18).
   On Linux it installs the release's `patched` build: SDL's evdev backend sets the RGB indicator and player LEDs

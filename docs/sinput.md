@@ -62,8 +62,11 @@ It's **report-only**. A difference prints as `GAP <path> <check>` and is
 tagged `(known: …)` when `KNOWN` in `host/hil/sdl3probe.py` already explains
 that symptom. A known gap that stops appearing prints `FIXED?`, so it can be
 dropped from the list, or marked `OLDER_LIBRARY` when only an older library
-still shows it: such an entry still explains the gap there, and a match is
-plain `ok`. The exit code is 0 whatever the gaps. The observer
+still shows it. Such an entry names the library commit that fixed it. It
+explains the gap only when the board's library (`CONFIG?` `libsha`) lacks
+that commit, checked against the rig's library clone or else GitHub's compare
+API. On a library with the fix, the gap is new. When this can't be checked,
+the reason reads "possibly: ...". A match is plain `ok`. The exit code is 0 whatever the gaps. The observer
 matrix runs it in the `sinput` BlueZ lane right after `sinput_hil.py` (own log
 `*-sdl3-*.log`, an `INFO … lane=sdl3` verdict line, and a path table in the
 job summary). `HIL_SDL3=0` skips it. The job summary's SDL3 section links to

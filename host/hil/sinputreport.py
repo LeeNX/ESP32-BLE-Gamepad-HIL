@@ -40,21 +40,39 @@ def _repo_link(path):
     )
 
 
-def gaps_by_path(checks):
+def _lib(report):
+    """The run's library commit, from its versions line (fw=sinput/<libsha>), or None."""
+    m = re.search(r"\bfw=\w+/([0-9a-f]{7,40})\b", report.get("versions", ""))
+    return m[1] if m else None
+
+
+def _known_now(r, lib):
+    """(known, reason) for a check record, as this checkout's KNOWN sees it for the run's library lib. A gap the run
+    saved as known that only an OLDER_LIBRARY entry matches, whose fix lib has, is new (the run couldn't tell its
+    library apart); one no entry matches any more is known, as _STALE."""
+    if not r["known"]:
+        return False, None
+    detail = None if r["ok"] else r["detail"]
+    why = sdl3probe.known(r["path"], r["check"], detail, lib)
+    if why:
+        return True, why
+    if sdl3probe.known(r["path"], r["check"], detail) is not None:
+        return False, None  # an OLDER_LIBRARY entry, and lib has its fix
+    return True, _STALE
+
+
+def gaps_by_path(checks, lib=None):
     """{path: (n checks, [(mark, reason or None, [(check, detail)])])}: each path's gaps (~ known, ✗ new) and
-    known gaps that now match (!), grouped by reason, in check order. A new gap has no reason: one group each."""
+    known gaps that now match (!), grouped by reason, in check order. A new gap has no reason: one group each.
+    lib: the run's library commit, for KNOWN's OLDER_LIBRARY entries."""
     out = {}
     for r in checks:
         n, groups = out.setdefault(r["path"], [0, []])
         out[r["path"]][0] = n + 1
-        mark = _MARK[(bool(r["ok"]), bool(r["known"]))]
+        known, why = _known_now(r, lib)
+        mark = _MARK[(bool(r["ok"]), known)]
         if mark == "✓":
             continue
-        why = None
-        if r["known"]:
-            # the run's KNOWN list flagged it; this checkout's may since have dropped the entry
-            detail = None if r["ok"] else r["detail"]
-            why = sdl3probe.known(r["path"], r["check"], detail) or _STALE
         for g in groups:
             if mark != "✗" and g[0] == mark and g[1] == why:
                 g[2].append((r["check"], r["detail"]))
@@ -65,13 +83,15 @@ def gaps_by_path(checks):
 
 
 def table(report):
-    """The path table, rebuilt from the report's checks (the same marks as the lane log's)."""
+    """The path table, rebuilt from the report's checks: the lane log's marks, except a gap only an OLDER_LIBRARY
+    entry explained when the run couldn't tell its library apart, and whose fix that library has: new (✗)."""
     paths = list(report["paths"])
+    lib = _lib(report)
     cell = {(r["path"], r["check"]): r for r in report["checks"]}
     out = ["| check | " + " | ".join(paths) + " |", "|---|" + "---|" * len(paths)]
     for c in dict.fromkeys(r["check"] for r in report["checks"]):
         marks = [
-            _MARK[(bool(r["ok"]), bool(r["known"]))] if (r := cell.get((p, c))) else ""
+            _MARK[(bool(r["ok"]), _known_now(r, lib)[0])] if (r := cell.get((p, c))) else ""
             for p in paths
         ]
         out.append(f"| {c} | " + " | ".join(marks) + " |")
@@ -83,7 +103,7 @@ def sdl3_section(report):
     if report.get("restore_error"):
         out += [f"> ⚠️ rig restore failed: {report['restore_error']}", ""]
     out += ["### Gaps by path", ""]
-    for path, (n, groups) in gaps_by_path(report["checks"]).items():
+    for path, (n, groups) in gaps_by_path(report["checks"], _lib(report)).items():
         gaps = sum(len(g[2]) for g in groups if g[0] in "~✗")
         if not groups:
             out += [f"**{path}**: all {n} checks match.", ""]
