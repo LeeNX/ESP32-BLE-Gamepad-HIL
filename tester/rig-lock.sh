@@ -90,8 +90,12 @@ rig_lock_acquire() {
 _rl_mark() {  # <file name>
   # json.dumps, not printf: HIL_RUN_WHO is free text, and a `"` or `\` in it made the marker invalid JSON.
   local tmp="$_RL_CACHE/$1.$$.tmp"
+  # wait_s is 0 for a --wait that isn't a whole number: the `-eq` test above doesn't reject one (it errors, and
+  # the run waits), and flock -w then fails it as busy. The marker is still written.
   if ! python3 -c 'import json, sys
-print(json.dumps({"run_id": "rig-lock-" + sys.argv[1], "ts": sys.argv[2], "who": sys.argv[3], "wait_s": int(sys.argv[4])}))' \
+w = sys.argv[4]
+print(json.dumps({"run_id": "rig-lock-" + sys.argv[1], "ts": sys.argv[2], "who": sys.argv[3],
+                  "wait_s": int(w) if w.isdigit() else 0}))' \
     "$$" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "${HIL_RUN_WHO:-${USER:-?}@$(hostname -s)}" "${_RL_WAIT:-0}" >"$tmp"; then
     rm -f "$tmp"  # no half-written temp file left in the cache dir
     return 1
