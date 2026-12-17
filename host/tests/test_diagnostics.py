@@ -1,5 +1,5 @@
 """On-die temperature (`TEMP?`), MCU health (`STATS?`, `TASKS?`) and the activity/status LED (`LED ON|OFF`).
-See README "Serial protocol" and "Rig hardware TODO".
+See docs/serial-protocol.md and docs/TODO.md "Rig hardware".
 
 `TEMP?` works on all 3 boards: the IDF sensor driver on the esp32-c3/-s3 (20-100 C range), an undocumented
 ROM function on the classic esp32. The classic esp32's reading is uncalibrated, runs well above ambient and
@@ -50,6 +50,23 @@ def test_stats_reply(dut):
     assert "rssi" in s, "STATS? has no rssi="
     if s["rssi"] is not None:
         assert -127 <= s["rssi"] <= 20, f"implausible RSSI: {s['rssi']} dBm"
+    # The link as the board sees it: connections since boot, time on the current one ("na" with none up), and the
+    # last disconnect's reason ("na" before the first one).
+    for key in ("links", "link_ms", "disc"):
+        assert key in s, f"STATS? has no {key}="
+    assert s["links"] >= 0
+
+
+def test_stats_link(connected_dut, bt_mac):
+    """With the host connected: at least one connection since boot, and the current one's age is within the
+    board's uptime."""
+    s = parse_stats(connected_dut.command("STATS?"))
+    assert s["conn"] == 1
+    assert s["links"] >= 1, f"connected, but links={s['links']}"
+    assert s["link_ms"] is not None, "connected, but link_ms=na"
+    assert 0 <= s["link_ms"] <= s["up"], f"link_ms {s['link_ms']} vs up {s['up']}"
+    disc = s["disc"]
+    assert disc is None or disc.startswith(("0x", "hs")), f"disc={disc}"
 
 
 def test_tasks_reply(dut):

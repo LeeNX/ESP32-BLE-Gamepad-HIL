@@ -159,6 +159,9 @@ AXIS_TOL = 256  # evdev rescales the descriptor's range into SDL's; allow a litt
 # What a path is expected to lack, so a report shows new differences apart from ones already understood -- and a
 # known gap that stops showing up is reported as possibly fixed. (path glob, check glob, detail substring or None):
 # the substring pins an entry to the symptom it explains, so the same check failing another way still counts as new.
+# An optional 5th field, OLDER_LIBRARY, marks a gap the current library has fixed but an older one still shows: it
+# still explains the gap, but a match is just a match, not a possible fix.
+OLDER_LIBRARY = "older library"
 KNOWN = [
     (
         "*",
@@ -168,9 +171,32 @@ KNOWN = [
     ),
     (
         "*",
+        "fact:trigger_rest",
+        "'lefttrigger': 16383, 'righttrigger': 16383",
+        "library before the report-on-open change (LeeNX/ESP32-BLE-Gamepad#375): triggers read 16383 (half) at"
+        " rest, for the same reason: SInput's released trigger is -32768, the library sends 0",
+        OLDER_LIBRARY,
+    ),
+    (
+        "evdev@*",
         "fact:battery",
         "power=unknown battery=-1",
-        "library reports plug status UNKNOWN unless charging state is set, and SDL then drops the level",
+        "no battery on the evdev path: SDL reads power unknown there whatever plug status the library sends",
+    ),
+    (
+        "*",
+        "fact:battery",
+        "power=unknown battery=-1",
+        "library before the SInput power-status fix (LeeNX/ESP32-BLE-Gamepad sinput-power-status) reports plug"
+        " status UNKNOWN unless charging state is set, and SDL then drops the level",
+        OLDER_LIBRARY,
+    ),
+    (
+        "*",
+        "fact:battery_at_open",
+        "1 s in ('unknown', -1)",
+        "SDL learns the battery only from an input report after it opens the gamepad: the library sends none on"
+        " open, so it waits for input or the SInput heartbeat (60 s by default)",
     ),
     (
         "evdev@*",
@@ -199,10 +225,13 @@ KNOWN = [
 
 def known(path, check, detail=None):
     """The KNOWN reason for this path/check (and, if the entry pins one, this symptom), or None. With detail=None
-    (the check passed) only the path and check are matched, to flag a known gap that may be fixed."""
-    for pglob, cglob, symptom, why in KNOWN:
+    (the check passed) only the path and check are matched, to flag a known gap that may be fixed; OLDER_LIBRARY
+    entries are skipped then."""
+    for pglob, cglob, symptom, why, *flags in KNOWN:
         if not (fnmatch.fnmatchcase(path, pglob) and fnmatch.fnmatchcase(check, cglob)):
             continue
+        if detail is None and OLDER_LIBRARY in flags:
+            continue  # the current library fixed it: a match is expected
         if detail is None or symptom is None or symptom in detail:
             return why
     return None

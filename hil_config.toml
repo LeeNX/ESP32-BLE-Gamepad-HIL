@@ -84,8 +84,8 @@ pio_env = "esp32dev"
 # (ls -l /dev/serial/by-id/).
 port = "/dev/serial/by-id/CHANGE-ME"
 profile = "default"
-# Status LEDs (docs/rig-hardware.md, README "Serial protocol" / "Rig hardware
-# TODO"): the GPIOs an LED+resistor is wired to on THIS box's board, once
+# Status LEDs (docs/rig-hardware.md, docs/serial-protocol.md, docs/TODO.md
+# "Rig hardware"): the GPIOs an LED+resistor is wired to on THIS box's board, once
 # wired -- builder/build.sh passes them as -D HIL_LED_PIN=<n> / -D
 # HIL_CONN_LED_PIN=<n>. `$HIL_LED_PIN_ESP32DEV` / `$HIL_CONN_LED_PIN_ESP32DEV`
 # override without editing config (handy from a CI runner). Unset/absent ->
@@ -102,7 +102,7 @@ pio_env = "esp32c3"
 # `port`) is where esptool/pio upload. On a C3 they are different interfaces:
 # hil_runner's Serial is UART0 (ARDUINO_USB_CDC_ON_BOOT=0), not the USB-C port,
 # so wire a 3V3 USB-UART bridge to GPIO21/20 for `port` and keep the native
-# USB-Serial/JTAG for `flash_port`. See README "ESP32-C3 serial bridge".
+# USB-Serial/JTAG for `flash_port`. See docs/boards.md "ESP32-C3 serial bridge".
 # (Set `enabled = false` here or in .local to build it in CI but skip flash/test.)
 port = "/dev/serial/by-id/CHANGE-ME"
 # flash_port = "/dev/serial/by-id/CHANGE-ME"
@@ -121,7 +121,7 @@ pio_env = "esp32s3"
 # it has the auto-reset circuit, so leave flash_port unset to flash through it
 # too. Flashing over the "USB" port (native USB-OTG) via flash_port works, but
 # on a Pi 3B+ it caused bursts of dwc_otg timeouts (the USB+Ethernet wedge) --
-# see README "ESP32-S3 dual-USB-C".
+# see docs/boards.md "ESP32-S3 dual-USB-C setup".
 port = "/dev/serial/by-id/CHANGE-ME"
 # flash_port = "/dev/serial/by-id/CHANGE-ME"   # native "USB" port; see above
 profile = "default"

@@ -43,7 +43,7 @@ problem. **USB is.**
 Whatever you pick: keep the ESP32 boards' USB controller free of unrelated
 load (especially storage), use a powered hub for the boards, and prefer
 flashing through a UART bridge over a board's native USB port where you have
-the choice (README "ESP32-S3 dual-USB-C setup").
+the choice ([`docs/boards.md`](boards.md#esp32-s3-dual-usb-c-setup)).
 
 Before buying hardware, read [rig-host-selection.md](rig-host-selection.md). It covers hubs,
 the Bluetooth dongle, power use per host, and how to track down a USB reset.
@@ -89,7 +89,7 @@ moved from a second-tier hub port to a first-tier one in the "Case study" in
 The three boards, each in its own small clear tub — keeps bare header pins
 from shorting against a neighbor or the case, and makes it obvious at a
 glance which enclosure holds which board when you need to unplug one. The red
-UART bridge board is the ESP32-C3's (see README "ESP32-C3 serial bridge") —
+UART bridge board is the ESP32-C3's (see [`docs/boards.md`](boards.md#esp32-c3-serial-bridge)) —
 it needs a second USB port beyond the board's own native USB.
 
 *(More photos welcome — drop additional files in `docs/rig-build/` and add
@@ -106,7 +106,7 @@ rather than merely working:
 | microSD card, 8GB minimum | this rig's card is 14.8GB with 4.1G (31%) actually used — 8GB is workable but tight once you add OS + repo + a few bundles/results; go bigger if you'll keep much history around |
 | Official/adequate Raspberry Pi PSU | undervoltage is the classic source of Pi flakiness under USB load — don't reuse a random phone charger |
 | Powered USB hub | **MCU boards plug into the hub, not the Pi's own ports** — flashing draws real current, and the Pi's onboard ports share a tight power budget with the board itself (see "USB" in the specs table below) |
-| FTDI/USB-serial bridge(s) → **directly** into the Pi | unlike the MCU boards, plug the UART bridge(s) (e.g. the ESP32-C3's, see README "ESP32-C3 serial bridge") straight into the Pi rather than through the hub — it's a low-current signal path, and one fewer hop for it to glitch |
+| FTDI/USB-serial bridge(s) → **directly** into the Pi | unlike the MCU boards, plug the UART bridge(s) (e.g. the ESP32-C3's, see [`docs/boards.md`](boards.md#esp32-c3-serial-bridge)) straight into the Pi rather than through the hub — it's a low-current signal path, and one fewer hop for it to glitch |
 | Short, well-shielded USB cables | a long or cheap cable is the usual cause of a "board that only works if you jiggle it" — voltage drop and signal integrity both suffer over length |
 | A few transparent containers (the "so it looks cool" tax) | keeps bare header pins from shorting against a neighbor or the case (see the photo above) — food-storage tubs work fine; expect your household's resident Significant Other to have opinions about which ones went missing from the kitchen |
 
@@ -151,6 +151,11 @@ failure, not just that device's own problem — the same "keep unrelated USB
 load off the boards' path" reasoning behind putting the FTDI/serial bridges
 straight into the Pi and the MCU boards on the powered hub, above.
 
+## Raspberry Pi hosts: keep the writes off the microSD card
+
+Moved to [`docs/rig-setup.md`](rig-setup.md#raspberry-pi-hosts-keep-the-writes-off-the-microsd-card),
+with the script that installs it (`tester/bootstrap-pi-storage.sh`).
+
 ## Raspberry Pi 3B+ numbers (the original reference rig)
 
 The original reference rig, retired 2026-11-11 (see "Choosing a tester
@@ -184,7 +189,7 @@ needed, see `host/hil/sysinfo.py`) from a real 3-board run.
 - **CPU headroom is generous.** Even a Pi 3B+'s 4 cores are barely troubled
   running 3 boards' phase-2 in parallel. Don't over-spec for CPU here.
 - **Budget USB ports per board, not per rig.** Most boards need one; the
-  ESP32-C3 needs two (native + bridge — README "ESP32-C3 serial bridge"). The
+  ESP32-C3 needs two (native + bridge — [`docs/boards.md`](boards.md#esp32-c3-serial-bridge)). The
   Pi's own ports run out fast once a couple of boards are wired — plan on a
   powered hub, not just the onboard ports (also keeps flashing/serial traffic
   from browning out on the Pi's own USB power budget).

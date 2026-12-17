@@ -7,7 +7,7 @@
  * Each profile produces a distinct HID report descriptor. A host caches the
  * descriptor at bond time, so switching profiles on the same board means the
  * host bond is stale -- the harness detects this (descriptor fingerprint
- * changes) and re-pairs. See README "Switching profiles".
+ * changes) and re-pairs. See README "Compile profiles".
  *
  * Keep every profile's descriptor within BleGamepad's fixed
  * tempHidReportDescriptor[150] buffer -- it has no bounds check and begin()
@@ -74,7 +74,7 @@
 // The advertised BLE name. hil_runner also reports it over serial (`NAME?`).
 // Keep it <= 18 chars: it shares the 31-byte legacy advertising packet with
 // flags + appearance + the HID service UUID, and NimBLE drops the service UUID
-// (then the name itself) once it overruns -- see README "How pairing works".
+// (then the name itself) once it overruns -- see docs/serial-protocol.md "How pairing works".
 //
 //  - CI / release builds:  "HILpad <board>"  (the reference rig)
 //  - `local` profile:       "HILdev <board>"  -- distinct, so a developer's

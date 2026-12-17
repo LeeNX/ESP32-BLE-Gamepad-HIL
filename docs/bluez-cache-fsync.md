@@ -123,9 +123,11 @@ bluetoothd rewrites:
 
 ## Workarounds in place
 
-- **`cache/` on tmpfs on the Pis** (ansible `hil` role, `hil_bt_cache_tmpfs`): a oneshot unit before
-  `bluetooth.service` mounts a tmpfs over every `/var/lib/bluetooth/<adapter>/cache`. Bonds stay on disk; the GATT
-  cache is rebuilt after a reboot.
+- **BlueZ state in RAM on the Pis** (since 2026-12-04): all of `/var/lib/bluetooth` on a tmpfs, written back to the
+  card at shutdown, only what changed. It also takes the bond rewrites on every reconnect off the card. Files and
+  install steps: [`docs/rig-setup.md`](rig-setup.md) "Raspberry Pi hosts: keep the writes off the microSD card".
+- **`cache/` on tmpfs** (the first fix, the 0/20 row above): a oneshot unit before `bluetooth.service` mounted a tmpfs
+  over every `/var/lib/bluetooth/<adapter>/cache`, bonds left on disk. Replaced by the state in RAM, which covers it.
 - **`rig.evdev_settle_scale = 2`** on the Pi 3B+ (#106): longer collect windows for late input. A fallback now.
 
 ## Upstream fix
@@ -150,7 +152,7 @@ unchanged file the same way); an empty file is still unlinked as before. As sent
  	char *data;
  	gsize length = 0;
 +	gboolean changed = FALSE;
- 
+
  	if (device->bredr_state.bonded)
  		device_remove_bonding(device, BDADDR_BREDR);
 @@ -5620,20 +5621,24 @@ static void device_remove_stored(struct btd_device *device)
@@ -163,7 +165,7 @@ unchanged file the same way); an empty file is still unlinked as before. As sent
 +	changed |= g_key_file_remove_group(key_file, "ServiceRecords", NULL);
 +	changed |= g_key_file_remove_group(key_file, "Attributes", NULL);
 +	changed |= g_key_file_remove_group(key_file, "Endpoints", NULL);
- 
+
  	data = g_key_file_to_data(key_file, &length, NULL);
 -	if (length > 0) {
 +	if (length == 0) {
@@ -182,7 +184,7 @@ unchanged file the same way); an empty file is still unlinked as before. As sent
 -	} else {
 -		unlink(filename);
  	}
- 
+
  	g_free(data);
 ```
 <!-- markdownlint-enable MD010 -->

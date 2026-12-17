@@ -29,25 +29,40 @@ GitHub Release, and two attached tarballs:
      -f bench=true -f matrix=full
    ```
 
-   (the Monday `schedule` covers `minimal maxfeat specials` + bench + the full
-   matrix, but not `default`/`maxbtn`). The job summary carries the matrix
+   It takes the rig for **about 2h30**: build ~15 min, x64 with bench
+   ~1h35m (~6 min per board × profile), the full observer matrix ~20 min,
+   arm64 ~15 min (v0.13.0's run 47522541794: 2h25m). Any idle soak gives the
+   rig up when x64 starts. (The Monday `schedule` covers `minimal maxfeat specials` + bench + the full
+   matrix, but not `default`/`maxbtn`.) The job summary carries the matrix
    verdicts and Bluepad32's gaps. Confirm it's green, then regenerate
    `docs/bench/bench-table.md` + SVGs from its `results/` if the numbers moved
    (see [`docs/bench/README.md`](docs/bench/README.md)) and commit them —
    `release.yml` inlines whatever's committed at the tag straight into the
    release notes (table + charts), so a stale snapshot ships stale numbers.
-3. From a clean `main`:
+3. **Open the release pull request**, from a clean, up-to-date `main`:
 
    ```bash
-   scripts/release.sh 0.2.0            # bump VERSION, roll the changelog, commit, tag
-   git push origin main && git push origin v0.2.0
-   # or: scripts/release.sh 0.2.0 --push
+   scripts/release.sh 0.2.0 --pr       # branch release-v0.2.0: bump VERSION, roll the changelog, commit, open the PR
    ```
 
-   `scripts/release.sh` refuses a dirty tree, an existing tag, an empty
-   `[Unreleased]` section, a branch other than `main` (`--allow-branch` to
-   override), or a `main` that's behind the remote's.
-4. Pushing the `v*` tag triggers [`.github/workflows/release.yml`](.github/workflows/release.yml):
+   `main` only takes pull requests (see [Branch and tag rules](#branch-and-tag-rules)), so the release commit is
+   one too. Merge it once `lint` passes and its review threads are resolved. Merge commits are the only method,
+   so the "Release v0.2.0" commit lands on `main` as it is. Its push to `main` runs the everyday HIL set.
+   `scripts/release.sh` refuses a dirty tree, a branch other than `main`, a `main` behind or ahead of the
+   remote's, an existing tag or branch, and an empty `[Unreleased]` section.
+4. **Tag `main`** once the pull request has merged:
+
+   ```bash
+   git switch main && git pull
+   scripts/release.sh 0.2.0 --tag --push    # annotated tag v0.2.0 on main's head, pushed
+   ```
+
+   It checks that `VERSION` and the CHANGELOG are already at 0.2.0 and that `main` matches the remote's. It also
+   needs a successful manual HIL run (step 2) on a `main` commit that differs from the one being tagged only in
+   docs, `*.md` and `VERSION`: a code change after the validation means validating again. It prints that run's URL,
+   so check it was the full one. `--skip-hil-check` tags without one; say why in the release notes. Only admins can
+   create a `v*` tag, and nobody can move or delete one.
+5. Pushing the `v*` tag triggers [`.github/workflows/release.yml`](.github/workflows/release.yml):
    it checks `VERSION` matches the tag, builds the firmware matrix against the
    library (repo variable `HIL_LIB_REF`, else `master` — override with the
    `lib_ref` input on a manual re-run), runs `scripts/make-release-artifacts.sh`,
@@ -61,7 +76,8 @@ GitHub Release, and two attached tarballs:
 ## Pre-release / dry run
 
 ```bash
-scripts/release.sh 0.2.0 --dry-run           # show what it would change
+scripts/release.sh 0.2.0 --dry-run           # show what step 1 would change
+scripts/release.sh 0.2.0 --tag --dry-run     # check step 2's conditions (VERSION, the HIL run) without tagging
 ./run.sh --profiles default                  # build a bundle or two locally
 scripts/make-release-artifacts.sh v0.2.0-test # assemble dist/ without tagging
 ```
@@ -73,3 +89,20 @@ pinned in its `HIL_RIG_REF` repo variable and attaches it to the **library's**
 GitHub Release too, so a library release carries the firmware it was validated
 with. Bump `HIL_RIG_REF` to the new rig tag when you want the library to pick it
 up.
+
+## Branch and tag rules
+
+Set on GitHub as repository rulesets (Settings → Rules). They hold for everyone; the two admin bypasses below are the only exceptions:
+
+- **`main` (`Protect-Main`)**: changes only through a pull request, merged with a merge commit; `lint`'s
+  `pre-commit` and `desktop-collect` must pass; every review thread (CodeRabbit, Vortex, Copilot, people) must be
+  resolved; no force-push, no deletion. No approving review is required, since there's one maintainer. A PR needn't
+  be up to date with `main` before merging: a merge that changes code runs HIL on `main` (below). An admin may bypass the rules
+  only when merging a pull request (a stuck check, say), never to push to `main` directly.
+- **HIL** doesn't run on pull requests: the rig is one shared resource. It runs on a push to `main` or to a `hil-*`
+  branch (to try a change on the rig before it merges), unless every changed file is on `hil.yml`'s `paths-ignore`
+  list (`*.md`, `docs/`, the idle soak's and Pi storage's own files).
+- **`v*` tags (`Protect-Release-Tags`)**: only admins create them (`scripts/release.sh --tag`); nobody updates or
+  deletes one, so a published release always points at what was validated. An admin can still bypass this, for a
+  broken tag that hasn't been published.
+- Merged branches are deleted automatically.

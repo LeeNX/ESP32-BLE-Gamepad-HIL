@@ -52,6 +52,12 @@ def _run_meta():
         "pid": int(os.environ.get("HIL_RUN_PID") or os.getppid()),
         "host": socket.gethostname(),
         "started": _now(),
+        # An idle soak (tester/idle-soak.sh) gives the rig up when asked (host/hil/soak.py): a run that wants the rig
+        # writes a yield request instead of only waiting for the lock. Empty for every other holder.
+        "mode": os.environ.get("HIL_RUN_MODE", ""),
+        "preemptible": os.environ.get("HIL_RUN_PREEMPTIBLE", "") == "1",
+        "yield_eta_s": int(os.environ.get("HIL_RUN_YIELD_ETA_S") or 0) or None,
+        "board": os.environ.get("HIL_RUN_BOARD", ""),
     }
 
 
@@ -133,6 +139,17 @@ def _fmt_run(run):
     out = []
     if run.get("what"):
         out.append(f"  what:    {run['what']}")
+    if run.get("mode"):
+        eta = (
+            f", gives the rig up within ~{_dur(run['yield_eta_s'])} of a yield request"
+            if run.get("yield_eta_s")
+            else ""
+        )
+        kind = "preemptible" if run.get("preemptible") else "not preemptible"
+        out.append(
+            f"  mode:    {run['mode']} ({kind}{eta})"
+            + (f", board {run['board']}" if run.get("board") else "")
+        )
     if run.get("commit"):
         out.append(f"  commit:  {run['commit']}")
     if run.get("url"):

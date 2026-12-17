@@ -103,12 +103,37 @@ runs:
         # reset/cleaned out from under itself. Raw flock (not tester/rig-lock.sh): the git reset below may
         # rewrite that script. Waits ~45 min, then fails loudly with the holder.
         CACHE="${XDG_CACHE_HOME:-$HOME/.cache}/esp32-hil"; mkdir -p "$CACHE"
+        # An idle soak (tester/idle-soak.sh, host/hil/soak.py) gives the rig up when asked. Say we're waiting (no soak
+        # starts while a pending marker exists) and, if one holds the rig, ask it to yield. Both files are this session's
+        # own (pending.<session>, yield-request.<session>), so no other waiter removes them and we remove no one else's;
+        # they go once the lock is ours, or on the way out. A file older than the 2700 s wait is stale to a soak anyway. Plain shell, not soak.py: the checkout may be another revision until the reset below.
+        mark() {
+          printf '{"run_id": "%s", "ts": "%s", "who": "CI"}\n' "$RIG_SESSION" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+            > "$CACHE/$1.$$.tmp" && mv -f "$CACHE/$1.$$.tmp" "$CACHE/$1"
+        }
+        MARK_ID=${RIG_SESSION//[^A-Za-z0-9._-]/_}
+        unmark() {
+          rm -f "$CACHE/pending.$MARK_ID" "$CACHE/yield-request.$MARK_ID"
+          return 0
+        }
+        trap unmark EXIT
+        trap 'unmark; exit 143' HUP INT TERM
+        mark "pending.$MARK_ID"
+        # The current holder ("run") only: the previous one, kept under "last", may have been a soak.
+        if python3 -c 'import json, sys
+        d = json.load(open(sys.argv[1]))
+        sys.exit(0 if d.get("state") == "busy" and (d.get("run") or {}).get("preemptible") else 1)' \
+          "$CACHE/rig-status.json" 2>/dev/null; then
+          mark "yield-request.$MARK_ID"
+          echo "::notice::HIL rig held by an idle soak; asked it to yield (expect it free within a minute or two)"
+        fi
         exec 9>"$CACHE/rig.lock"
         flock -w 2700 9 || {
           echo "::error::HIL rig is busy -- another run holds it:"
           cat "$CACHE/rig-status.json" 2>/dev/null || true
           exit 75
         }
+        unmark
         git fetch --quiet --prune origin || echo "::warning::tester: git fetch failed, trying the commit as is"
         git reset --quiet --hard "$RIG_SHA" \
           || { echo "::error::tester: rig commit $RIG_SHA not reachable from origin"; exit 1; }

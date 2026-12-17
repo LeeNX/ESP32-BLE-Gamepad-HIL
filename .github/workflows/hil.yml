@@ -2,7 +2,8 @@
 # ephemeral Tailscale node the runner brings up for each rig job (no self-hosted runner, no inbound ports).
 #
 # Runs on push, on manual dispatch, on repository_dispatch (so the library repo can trigger it), and on a weekly
-# schedule. `lib_ref` selects the ESP32-BLE-Gamepad ref under test.
+# schedule. `lib_ref` selects the ESP32-BLE-Gamepad ref under test. A push that only changes docs (paths-ignore
+# below) doesn't run: no HIL run reads them, and lint.yml still checks the Markdown.
 #
 # Three test targets, each its own job, check, job summary and results artifact. They share the rig's boards, so
 # they run one after another (x64 -> bp32 -> arm64), each under the rig lock, and each runs whatever the one before
@@ -12,13 +13,14 @@
 #          (tester/test-all.sh). Check "HIL x64", artifact hil-results.
 #            default  -- parallel functional matrix (--by-board), ~1 lane per board, ~15 min: push,
 #                        repository_dispatch, a plain dispatch.
-#            --bench  -- the sequential latency/throughput sweep, solo, ~40 min: the Monday schedule and a
+#            --bench  -- the sequential latency/throughput sweep, solo, ~6 min per board x profile (~55 min for
+#                        the schedule's 3 profiles, ~1h35m for a release's 5): the Monday schedule and a
 #                        dispatch with `bench: true`; its loose gates aren't worth blocking every push on.
 #   bp32   the observer matrix (tester/test-matrix.sh: each board in turn a Bluepad32 observer, the others
 #          gamepads, BlueZ + Bluepad32 lanes). Its verdicts and Bluepad32's gaps go in the job summary; a failed
 #          lane fails the job. Artifact hil-results-bp32.
 #            quick    -- one rotation, `sinput` only, ~5 min: push / repository_dispatch.
-#            full     -- every rotation x minimal maxfeat sinput, ~35 min: the schedule.
+#            full     -- every rotation x minimal maxfeat sinput, ~20 min: the schedule.
 #   arm64  the remote BLE host (docs/remote-ble-host.md): a Raspberry Pi 3B+ (arm64, Raspberry Pi OS, Broadcom
 #          onboard Bluetooth) as the central, against the rig's boards over RFC2217. tester/ci-arm64.sh flashes on
 #          the rig, serves the consoles, and ssh's from the rig to the Pi with reverse forwards. Per board: the suite
@@ -52,6 +54,19 @@ name: HIL
 on:
   push:
     branches: [main, "hil-*"]
+    # Skipped only when every changed file matches. tester/pi-storage/ is installed on a Pi by
+    # tester/bootstrap-pi-storage.sh (docs/rig-setup.md); no HIL run uses it. docs/bench/ is read by release.yml, not here.
+    # The idle soak's own files: no HIL run uses them either, and a run they'd start only takes the rig from a soak. Not
+    # host/hil/soak.py (rig-lock.sh's callers and the scheduler use it), nor tester/rig-lock.sh or the rig-session
+    # action (every job runs them).
+    paths-ignore:
+      - "**/*.md"
+      - "docs/**"
+      - "tester/pi-storage/**"
+      - "host/soak/**"
+      - "tester/idle-soak.sh"
+      - "tester/soak-scheduler.sh"
+      - "tester/bootstrap-soak-timer.sh"
   schedule:
     # Mon 02:17 UTC = 04:17 SAST -- the weekly --bench sweep, the full observer
     # matrix and the arm64 profiles on main, ~1.5 h of rig time plus build/queue.
@@ -87,7 +102,7 @@ on:
         description: 'x64: pytest -k expression for a focused run, e.g. "feature_report" or "battery or descriptor" (blank = whole suite)'
         default: ""
       bench:
-        description: 'x64: run the sequential --bench latency/throughput sweep (~40 min) instead of the parallel functional matrix'
+        description: 'x64: run the sequential --bench latency/throughput sweep (~6 min per board x profile) instead of the parallel functional matrix'
         type: boolean
         default: false
       matrix:

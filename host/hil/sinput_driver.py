@@ -8,6 +8,8 @@ import os
 import subprocess
 import time
 
+from hil.hidraw import hid_seq
+
 
 def driver_ctl(action):
     """`hil-sinput-driver <action>` -> (ok, output)."""
@@ -18,9 +20,11 @@ def driver_ctl(action):
 
 
 def hid_dev():
-    """sysfs HID device dir of the (single) BLE SInput device, or None."""
-    devs = sorted(glob.glob("/sys/bus/hid/devices/0005:2E8A:10C6.*"))
-    return devs[-1] if devs else None
+    """sysfs HID device dir of the (single) BLE SInput device, or None. The newest one, should bluetoothd have left
+    a stale one behind (see hil.hidraw.stale_hid_devices): by HID sequence number, not by name, which sorts wrong
+    once the hex sequence gains a digit."""
+    devs = glob.glob("/sys/bus/hid/devices/0005:2E8A:10C6.*")
+    return max(devs, key=hid_seq) if devs else None
 
 
 def bound_driver():
@@ -41,3 +45,31 @@ def wait_driver(name, timeout=10):
 
 def module_loaded():
     return os.path.isdir("/sys/module/sinput")
+
+
+def module_autoloads(alias_file=None):
+    """The running kernel has the sinput module and udev loads it for a Bluetooth SInput device (modules.alias)."""
+    alias_file = alias_file or f"/lib/modules/{os.uname().release}/modules.alias"
+    try:
+        with open(alias_file) as f:
+            return any(
+                line.startswith("alias hid:b0005g*v00002E8Ap000010C6 ")
+                and line.split()[-1] == "sinput"
+                for line in f
+            )
+    except OSError:
+        return False
+
+
+def settle_driver(loaded_timeout=2.0, autoload_timeout=10.0):
+    """Wait for linux-hid-sinput to take the SInput device, when it is going to. It binds a few seconds after
+    hid-generic when udev has to load the module first (at once when it is already loaded), recreates the hidraw
+    node as it does, and sends the SInput FEATURES command -- which a library with report-on-open answers with
+    reports about 300 ms and 1.5 s later. -> the bound driver's name (None if no device)."""
+    if bound_driver() == "sinput":
+        return "sinput"
+    if module_loaded():
+        wait_driver("sinput", loaded_timeout)
+    elif module_autoloads():
+        wait_driver("sinput", autoload_timeout)
+    return bound_driver()

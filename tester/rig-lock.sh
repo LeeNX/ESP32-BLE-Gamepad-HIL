@@ -53,7 +53,28 @@ rig_lock_acquire() {
   if [ "$wait" -eq 0 ]; then
     flock -n 9 || { _rl_busy; return 75; }
   else
-    flock -w "$wait" 9 || { _rl_busy; return 75; }
+    # A run that waits says so, and asks an idle soak holding the rig to give it up (host/hil/soak.py): no soak
+    # starts while the pending marker exists, and one that holds the rig stops within a minute of the yield request.
+    # --no-wait (how a soak takes the lock) never asks: a soak must not stop itself.
+    # While waiting, a Ctrl-C, kill or exit removes our markers too: a pending marker left behind would keep soaks
+    # off an idle rig until it went stale. The caller's own traps come back once the wait is over.
+    local saved_traps
+    saved_traps=$(trap -p EXIT HUP INT TERM)
+    trap '_rl_unmark' EXIT
+    trap '_rl_unmark; exit 129' HUP
+    trap '_rl_unmark; exit 130' INT
+    trap '_rl_unmark; exit 143' TERM
+    _RL_WAIT=$wait
+    _rl_mark "pending.rig-lock-$$"
+    _rl_ask_yield
+    if ! flock -w "$wait" 9; then
+      _rl_unmark
+      trap - EXIT HUP INT TERM; eval "$saved_traps"
+      _rl_busy
+      return 75
+    fi
+    _rl_unmark
+    trap - EXIT HUP INT TERM; eval "$saved_traps"
   fi
 
   export HIL_RIG_LOCK_HELD=$$ HIL_RUN_PID=$$
@@ -61,6 +82,35 @@ rig_lock_acquire() {
   _rl_health_start
   trap '_rl_on_exit "$?"' EXIT
   return 0
+}
+
+# Our pending marker and yield request (host/hil/soak.py reads them): {"run_id", "ts", "who", "wait_s"}, written
+# atomically, each under a name of our own (pending.rig-lock-<pid>, yield-request.rig-lock-<pid>), so _rl_unmark
+# removes only ours, never another waiter's. wait_s keeps a soak from taking a long --wait's marker for stale.
+_rl_mark() {  # <file name>
+  printf '{"run_id": "rig-lock-%s", "ts": "%s", "who": "%s", "wait_s": %s}\n' "$$" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+    "${HIL_RUN_WHO:-${USER:-?}@$(hostname -s)}" "${_RL_WAIT:-0}" >"$_RL_CACHE/$1.$$.tmp" \
+    && mv -f "$_RL_CACHE/$1.$$.tmp" "$_RL_CACHE/$1"
+}
+
+_rl_unmark() {
+  rm -f "$_RL_CACHE/pending.rig-lock-$$" "$_RL_CACHE/yield-request.rig-lock-$$"
+  return 0
+}
+
+# Ask the holder to yield when rig-status.json says it's a preemptible idle soak; any other holder is waited for.
+_rl_ask_yield() {
+  _rl_soak_holds "$_RL_CACHE/rig-status.json" || return 0
+  _rl_mark "yield-request.rig-lock-$$"
+  echo "rig-lock: the rig is held by an idle soak; asked it to yield, expect it free within a minute or two" >&2
+}
+
+# 0 if the status file's *current* holder ("run") is a preemptible idle soak. Not a grep: the previous holder, kept
+# under "last", may be a soak while the current one isn't.
+_rl_soak_holds() {  # <rig-status.json>
+  python3 -c 'import json, sys
+d = json.load(open(sys.argv[1]))
+sys.exit(0 if d.get("state") == "busy" and (d.get("run") or {}).get("preemptible") else 1)' "$1" 2>/dev/null
 }
 
 _rl_busy() {

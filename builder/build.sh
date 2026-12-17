@@ -44,7 +44,7 @@ while [[ $# -gt 0 ]]; do
 done
 
 # Cap at 18 chars -- past that NimBLE drops the HID service UUID from the advert,
-# then the name (README "How pairing works").
+# then the name (docs/serial-protocol.md "How pairing works").
 if [[ -n "$DEVICE_NAME" ]]; then
   if (( ${#DEVICE_NAME} > 18 )); then
     echo "== warning: --name '$DEVICE_NAME' is ${#DEVICE_NAME} chars; truncating to 18" >&2
@@ -116,9 +116,11 @@ for board in "${BOARDS[@]}"; do
   for profile in "${PROFILES[@]}"; do
     env="${board}$(profile_suffix "$profile")"
     echo "== build $env  (board=$board chip=$chip profile=$profile)"
-    PLATFORMIO_BUILD_FLAGS="$board_flags" "$PIO" run -e "$env" -d "$REPO/firmware"
+    # idedata before the build: on PlatformIO 6.2.1 (macOS) `-t idedata` after the build empties the build dir,
+    # and make_bundle.py then finds no bootloader.bin.
     ide=$(mktemp)
     PLATFORMIO_BUILD_FLAGS="$board_flags" "$PIO" run -e "$env" -d "$REPO/firmware" -t idedata > "$ide" 2>/dev/null
+    PLATFORMIO_BUILD_FLAGS="$board_flags" "$PIO" run -e "$env" -d "$REPO/firmware"
     # `sinput` bundles are for the SInput / matrix runners (tester/sinput_hil.py, tester/bp32_hil.py), not the
     # BlueZ pytest suite: they go under matrix/, which test-all.sh skips (no manifest.json at that level).
     out_root=$OUT_ROOT

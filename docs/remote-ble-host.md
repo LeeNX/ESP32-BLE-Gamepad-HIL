@@ -14,6 +14,17 @@ because the library's connection-parameter request collided with the host
 starting encryption
 ([ESP32-BLE-Gamepad #362](https://github.com/lemmingDev/ESP32-BLE-Gamepad/issues/362)).
 
+The reference hosts:
+
+| Host | Role | Bluetooth | Boards |
+|---|---|---|---|
+| mimir (x86_64, Ubuntu, BlueZ 5.85) | the rig: flashes the boards, serves their consoles, CI's x64 target | TP-Link UB500 (Realtek RTL8761BU); the onboard Intel switched off | all three |
+| Raspberry Pi 3B+ (arm64, Raspberry Pi OS trixie) | second BLE host: CI's arm64 target, and manual sessions | onboard Broadcom CYW43455, pinned by address; a Nordic "Zephyr USBD BT HCI" dongle (`2fe3:000b`) stays plugged in as a spare and takes `hci0` | none: mimir's, over RFC2217 |
+| Raspberry Pi 4 (arm64, Raspberry Pi OS) | a dev box for fast feature work; not in CI | onboard | one of its own (a `ble_name` of its own, so it never answers to a rig board's name) |
+
+Any Linux host with BlueZ and a BLE adapter can be a second host; the setup
+below is plain scripts.
+
 ## How it fits together
 
 ```text
@@ -55,29 +66,47 @@ starting encryption
 
 ## One-time setup
 
-On the remote host, as the test user:
+On the remote host (see [`docs/rig-setup.md`](rig-setup.md) for what each
+script does):
 
-- A checkout of this repo, then `tester/bootstrap-host.sh` and
-  `tester/bootstrap.sh`, as on a rig. On a host without Tailscale:
-  `NO_TAILSCALE=1 tester/bootstrap-host.sh`.
-- For the SInput lane: `tester/bootstrap-sinput.sh`, which stages the
-  `hid-sinput` module for the host's kernel. Staging needs an admin, because
-  whoever picks the `.deb` has root.
-- `HIL_BT_ADAPTER=<controller address>` in `/etc/environment` if the host has
-  more than one controller.
-- A tunnel key, for example `~/.ssh/id_hil-tunnel`, with no passphrase.
+```sh
+git clone https://github.com/LeeNX/ESP32-BLE-Gamepad-HIL ~/ESP32-BLE-Gamepad-HIL && cd ~/ESP32-BLE-Gamepad-HIL
+sudo tester/bootstrap-host.sh --user <test user> --no-tailscale --bt-adapter <controller BD address>
+tester/bootstrap.sh                                   # as the test user
+sudo tester/bootstrap-sinput.sh --user <test user> <the hid-sinput .debs>   # for the SInput lane
+sudo tester/bootstrap-pi-storage.sh                   # a Raspberry Pi: BlueZ state off the microSD card
+```
 
-On the rig, in the test user's `~/.ssh/authorized_keys`, add the tunnel key as
-forward-only, with one `permitopen` per board port:
+- `--bt-adapter` matters as soon as the host has a second controller: a USB
+  dongle can take `hci0` and push the onboard one to `hci1`, so pin the one
+  under test by its address.
+- Staging a `hid-sinput` module needs an admin, because whoever picks the
+  `.deb` has root. Stage the next kernel's module before rebooting into it.
+- A slow host (a Pi 3B+) can deliver input late: `[rig] evdev_settle_scale = 2`
+  in its `hil_config.local.toml`.
+- `hil_config.local.toml` gives each board `port = "rfc2217://localhost:<port>"`.
+
+The ssh link, as the test user on each side (`tester/bootstrap-remote-ssh.sh`;
+the CI direction is under [The CI target](#the-ci-target)):
+
+```sh
+# remote host: make the tunnel key; prints the command to run on the rig
+tester/bootstrap-remote-ssh.sh tunnel-key
+# rig: accept it as forward-only (no shell, only 127.0.0.1:<port> forwards)
+tester/bootstrap-remote-ssh.sh allow-tunnel - --ports 4001,4002,4003 <<'EOF'
+ssh-ed25519 AAAA... <remote host> HIL serial tunnel
+EOF
+```
+
+That writes this line into the rig's `~/.ssh/authorized_keys` (a second run
+replaces it, never duplicates it):
 
 ```text
 restrict,port-forwarding,permitopen="127.0.0.1:4001",permitopen="127.0.0.1:4002",permitopen="127.0.0.1:4003",command="/bin/false" ssh-ed25519 AAAA... remote-host serial tunnel
 ```
 
-Then add the rig's host key to the remote host's `known_hosts`. Check that a
-shell is refused and that only the listed ports forward. If the rig's
-`authorized_keys` is managed by configuration management (ansible), add the
-line there, or its next run may drop it.
+Then add the rig's host key to the remote host's `known_hosts`, and check that
+a shell is refused and only the listed ports forward.
 
 ## A session
 
@@ -150,6 +179,21 @@ line there, or its next run may drop it.
   device object instead, so nothing changes for the tests.
 - **Kernel updates** on the remote host need the matching `hid-sinput` module
   staged before the reboot, or the SInput lane fails until someone stages it.
+- **Board identity follows the last host that ran the suite.** The suite's
+  setup stores this host's adapter as the board's only accepted host
+  (`ALLOW`, `rig.ble_allow`) and clears a stored name the host doesn't set.
+  After a remote session the boards accept only the remote host until the
+  rig's next run sets them back, which every rig run does at setup. A board
+  that won't connect anywhere: `IDENT?` on its console, `ALLOW -` to open it.
+- **Late input on a Pi is the host, not the board.** bluetoothd on a microSD
+  card can hold HID input for up to ~1 s while it `fsync`s cache files
+  ([`docs/bluez-cache-fsync.md`](bluez-cache-fsync.md)). Keep BlueZ state off
+  the card (`tester/bootstrap-pi-storage.sh`); `evdev_settle_scale = 2` is the
+  fallback.
+- **`0x3e` (connection failed to be established)** is common on the Pi 3B+
+  (17-20% of connections, with either adapter). `remote-host-check.sh` retries a failed
+  connect (`CONNECT_RETRIES`) and records every retry in the verdict;
+  everything after the link is up gets no retry.
 
 ## The CI target
 
@@ -171,20 +215,28 @@ job's own rig lock, so nothing outlives the job.
 - **No key from the Pi to the rig.** The rig ssh's to the Pi, and the reverse
   forwards (`-R`) bind the board ports on the Pi's loopback for exactly as long
   as the session. The manual tunnel key isn't used.
-- **Setup.** On the rig, as the test user: a key (`~/.ssh/id_hil-arm64`), a
-  `Host hil-arm64` entry in `~/.ssh/config` (`HostName`, `User`,
-  `IdentityFile`, `IdentitiesOnly yes`, `StrictHostKeyChecking yes`), and the
-  Pi's host key in `known_hosts` (compare the fingerprint with the Pi's own
-  `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub`). On the Pi, in the test
-  user's `authorized_keys`:
+- **Setup**, as the test user on each side:
+
+  ```sh
+  # rig: key ~/.ssh/id_hil-arm64, "Host hil-arm64" in ~/.ssh/config, the Pi's host key
+  tester/bootstrap-remote-ssh.sh ci-hop <pi address> --user <test user on the Pi>
+  # Pi: accept that key from the rig's addresses only (the script prints the exact command)
+  tester/bootstrap-remote-ssh.sh allow-ci-hop - --from <rig address,...> --ports 4001,4002,4003 <<'EOF'
+  ssh-ed25519 AAAA... <rig> CI hop to hil-arm64
+  EOF
+  ```
+
+  `ci-hop` prints the Pi's host key fingerprint: compare it with the Pi's own
+  `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub`. The Pi's line is
 
   ```text
   from="<rig addresses>",restrict,port-forwarding,permitlisten="4001",permitlisten="4002",permitlisten="4003" ssh-ed25519 AAAA... rig CI hop
   ```
 
   `restrict` turns off the pty and agent forwarding, and `permitlisten` limits
-  `-R` to the board ports. A different ssh destination goes in the repo variable
-  `HIL_ARM64_HOST`.
+  `-R` to the board ports. The job runs commands (a script on stdin), so
+  `from=` pins the key to the rig. A different ssh destination goes in the
+  repo variable `HIL_ARM64_HOST` (and `--alias` to `ci-hop`).
 - **The Pi's checkout** is hard-reset to the commit under test, as the rig's
   is, so it needs the same `origin` and a clean tree. Each session takes the
   Pi's own rig lock, so a manual session there makes CI wait (10 min at most).
@@ -193,14 +245,19 @@ job's own rig lock, so nothing outlives the job.
   case), `remote-verdicts.md`, the Pi's `host-env.json`, health samples and MCU
   CSVs, and the rig's flash records and server logs.
 - **Report-only** while it proves itself: a red arm64 job shows on its "HIL
-  arm64" check but doesn't fail the workflow. Set the repo variable
-  `HIL_ARM64_GATE=true` to make it gate.
+  arm64" check, and a "Report-only failure" warning names the failed boards,
+  but the workflow stays green. Set the repo variable `HIL_ARM64_GATE=true`
+  to make it gate.
+- **The commit under test**: the job passes `RIG_SHA`, so the Pi's checkout
+  runs the same rig commit as the rig.
 - **Ad hoc**: dispatch `hil.yml` with `targets: arm64` and the profiles in
   `arm64_profiles`.
 
 ## Not done yet
 
-- The remote host's setup in configuration management (user, sudoers, sinput
-  staging on kernel bumps, the tunnel and CI keys): `docs/TODO.md`.
 - A kept-bond reconnect test in the suite itself, so every host, the rig
-  included, checks it on every run (docs/TODO.md).
+  included, checks it on every run (`docs/TODO.md`).
+- An idle soak driven from a remote host can't be asked to yield, so CI waits
+  for it like any other holder (`docs/TODO.md` "Preemptible lock holder").
+- The arm64 gate: on once the target has a run of green pushes
+  (`docs/TODO.md` "Gate on arm64").

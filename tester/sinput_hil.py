@@ -28,6 +28,7 @@ from evdev import ecodes as e
 from hil import bluetooth as bt
 from hil import pathlatency as pl
 from hil.evdev_utils import find_gamepad
+from hil.hidraw import STALE_UHID_REMEDY, hid_devices, max_hid_seq, stale_hid_devices
 from hil.identity import host_addresses
 from hil.names import name_matches
 from hil.sinput_driver import bound_driver, driver_ctl, hid_dev, wait_driver
@@ -53,6 +54,15 @@ gaps = []
 def gap(name, detail=""):
     gaps.append(name)
     print(f"GAP  {name}" + (f": {detail}" if detail else ""), flush=True)
+
+
+def observed(name, ok, detail=""):
+    """A check that reports a miss as a GAP, not a failure (for checks not yet proven on every rig)."""
+    if ok:
+        print(f"ok   {name}", flush=True)
+    else:
+        gap(name, detail)
+    return ok
 
 
 def check(name, ok, detail=""):
@@ -289,6 +299,9 @@ def sinput_inputs(want=("pad", "imu", "touch"), timeout=10):
     registers all three in the same probe, but each /dev/input/eventN node appears only once udev has processed it:
     returning at the first one ('pad') failed section B with found ['pad'] while the kernel log showed all three
     (2026-11-12 run 43209180170, 2026-11-13 run 43376905331, both right after a fresh write).
+
+    Only nodes of the live HID device (hid_dev(), the newest): a stale UHID device bluetoothd left behind carries
+    nodes of the same names that never get a report (every driver check read 0 on 2026-12-16, run 49797028238).
     """
     end = time.monotonic() + timeout
     found = {}
@@ -296,7 +309,15 @@ def sinput_inputs(want=("pad", "imu", "touch"), timeout=10):
         for d in found.values():
             d.close()
         found = {}
+        live = hid_dev()
+        live = os.path.realpath(live) if live else None
         for path in evdev.list_devices():
+            if (
+                live
+                and os.path.realpath(f"/sys/class/input/{os.path.basename(path)}/device/device")
+                != live
+            ):
+                continue
             try:
                 d = evdev.InputDevice(path)
             except OSError:
@@ -571,7 +592,77 @@ def driver_checks(dev):
         pad.erase_effect(eid)
     except OSError as ex:
         check("driver: FF rumble", False, repr(ex))
+    driver_led_checks()
     cmd("RESET")
+
+
+def driver_led_checks():
+    """The driver's LED class devices -> the board: 4 player LEDs (`<hid>:white:player-N`, on/off; the driver sends
+    how many are lit) and the RGB indicator (`<hid>:rgb:indicator`, multicolor, subled = intensity * brightness / 255).
+    Report-only (GAP lines): writing them needs the leds udev rule from tester/bootstrap-sinput.sh."""
+    hid = hid_dev()
+    base = f"/sys/class/leds/{os.path.basename(hid)}" if hid else None
+    players = sorted(glob.glob(f"{base}:white:player-*")) if base else []
+    rgb = f"{base}:rgb:indicator" if base else None
+    if len(players) != 4 or not (rgb and os.path.isdir(rgb)):
+        gap("driver: LED class devices (4 player + rgb)", f"player={players} rgb={rgb}")
+        return
+    files = [f"{p}/brightness" for p in players] + [f"{rgb}/brightness", f"{rgb}/multi_intensity"]
+    denied = [f for f in files if not os.access(f, os.W_OK)]
+    if denied:
+        gap(
+            "driver: LED class devices writable",
+            f"not by uid {os.getuid()}: re-run bootstrap-sinput.sh ({denied[0]})",
+        )
+        return
+
+    def write(path, value):
+        with open(path, "w") as fh:
+            fh.write(f"{value}\n")
+
+    def settle(query, want, wait=1.5):
+        """Poll `query` until its value matches `want`. Each query clears the board's received flag, so a write's
+        report shows as recv=1 on whichever poll comes first: True only if some poll saw recv=1 and the last value
+        matches. Values differ from raw_checks()'s, which RESET doesn't clear."""
+        end = time.monotonic() + wait
+        got, fresh = None, False
+        while time.monotonic() < end:
+            got = cmd(query)
+            fresh = fresh or bool(got and " recv=1 " in f"{got} ")
+            if fresh and got is not None and want(got):
+                break
+            time.sleep(0.1)
+        return bool(fresh and got is not None and want(got)), got
+
+    try:
+        cmd("PLED?")  # clear the received flag
+        for p in players[:3]:
+            write(f"{p}/brightness", 1)
+        ok, got = settle("PLED?", lambda r: r.endswith(" 3"))
+        observed("driver: player LEDs 1-3 -> device 3, freshly received", ok, got)
+        # SInput's RGB bytes are 6-bit (0-63): the driver scales each 8-bit subled value with (v * 63 + 127) / 255
+        # (sinput_led.c, sinput_rgb_scale), and the board stores what arrives, so 40/50/60 reads back as 10/12/15.
+        cmd("RGB?")
+        intensity = (40, 50, 60)
+        r_, g_, b_ = ((v * 63 + 127) // 255 for v in intensity)
+        want = f"r={r_} g={g_} b={b_}"
+        write(f"{rgb}/multi_intensity", " ".join(map(str, intensity)))
+        write(f"{rgb}/brightness", 255)
+        ok, got = settle("RGB?", lambda r: want in r)
+        observed(
+            f"driver: rgb indicator 40/50/60 -> device {r_}/{g_}/{b_} (6-bit), freshly received",
+            ok,
+            got,
+        )
+    except OSError as ex:
+        gap("driver: LED write", repr(ex))
+    finally:
+        # Every LED back off, each on its own: one failing mustn't leave the others lit, nor pass unreported.
+        for path in [f"{p}/brightness" for p in players] + [f"{rgb}/brightness"]:
+            try:
+                write(path, 0)
+            except OSError as ex:
+                gap("driver: LED left on (couldn't switch it off)", f"{path}: {ex!r}")
 
 
 # ---------------------------------------------------------------------------------------------------------------
@@ -746,23 +837,42 @@ print("VERSIONS", versions(), flush=True)
 dmesg_start = len(dmesg_lines())
 
 section("pair (fresh: the descriptor differs from the board's usual profile)")
+seq_before_pair = max_hid_seq()
 with bt.BtCtl() as btctl:
     mac = bt.ensure_paired(btctl, args.name, want_fresh=True)
 check("BLE paired + services resolved", bool(mac), mac)
 
 section("A: hid-generic (raw reports)")
 # The HID device can land after pairing returns (the esp32dev resolves its GATT services slowest). Unloading before
-# it binds lets sinput's modalias autoload bind it afterwards, and hid-generic never gets it.
+# it binds lets sinput's modalias autoload bind it afterwards, and hid-generic never gets it. Wait for this link's
+# own device first, one created after pairing began: a stale device bluetoothd left behind is bound already and,
+# until the live one lands, the newest -- hid_dev() would pick it.
 end = time.monotonic() + 15
+while (
+    mac and not any(seq > seq_before_pair for seq, _ in hid_devices(mac)) and time.monotonic() < end
+):
+    time.sleep(0.2)
 while bound_driver() is None and time.monotonic() < end:
     time.sleep(0.2)
+# This link's own device, not just any bound one: a leaked device is bound too.
+own_dev = not mac or any(seq > seq_before_pair for seq, _ in hid_devices(mac))
 if not check(
     "HID device bound after pairing",
-    bound_driver() is not None,
-    f"{hid_dev() or 'no device'}, 15 s",
+    own_dev and bound_driver() is not None,
+    f"{hid_dev() or 'no device'}, 15 s"
+    + ("" if own_dev else " (none created by this pairing: only an older device for this board)"),
 ):
     # Unloading now would only bring back the race this wait is for.
     stop()
+if mac:
+    # Not a library or driver failure: the rig's state. The checks below still read the live device, but SDL's
+    # evdev path in the SDL3 compare that follows can't be told which one to open.
+    stale = stale_hid_devices(mac)
+    check(
+        "no stale HID device left behind by bluetoothd for this board",
+        not stale,
+        f"{', '.join(os.path.basename(d) for d in stale)} -- {STALE_UHID_REMEDY}",
+    )
 print(
     f"      after pairing: bound to {bound_driver()} (a new device autoloads sinput via its modalias)"
 )

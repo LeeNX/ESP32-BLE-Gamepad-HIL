@@ -201,7 +201,8 @@ typedef struct {
 // up the Bluetooth stack (summed into bt=).
 static inline int hil_stats_body(hil_stats_state_t* s, char* buf, size_t size, const char* const* bt_tasks) {
     int n = 0;
-    HIL_STATS_APPEND(buf, size, n, "up=%lu reset=%s", (unsigned long)(esp_timer_get_time() / 1000),
+    // 64-bit: as a 32-bit count of milliseconds it would wrap after 49.7 days, which a soak would read as a restart.
+    HIL_STATS_APPEND(buf, size, n, "up=%llu reset=%s", (unsigned long long)(esp_timer_get_time() / 1000),
                      hil_stats_reset_name(esp_reset_reason()));
     float t = hil_stats_temp_c();
     if (isnan(t)) {

@@ -1,0 +1,398 @@
+#!/usr/bin/env python3
+"""One unattended desktop run on macOS, for a launchd agent (`unattended/install-agent.sh`) to start every so often.
+
+Each start decides whether to run, and exits quietly if not:
+
+  - another run holds the lock                                -> skip
+  - the last run on this port started under --cooldown ago   -> skip
+  - someone used the keyboard/mouse in --idle                 -> skip (ioreg HIDIdleTime)
+
+A run then:
+  1. holds the Mac awake (`caffeinate -i` for this process's life) and turns Bluetooth on (blueutil);
+  2. checks the board over serial ($HIL_PORT) and its link: not connected -> `blueutil --connect` by name; still not,
+     and the board has no bond -> `pair-assist.py --auto` (needs Accessibility for this Python under launchd);
+  3. runs the desktop suite (`pytest --no-flash`, the board's own profile; $HIL_BUNDLE, $HIL_UNITY_PROBE and the
+     other conftest variables pass through), with a time limit;
+  4. writes results/unattended/<UTC time>/ (pytest.log, junit.xml, observations.json, summary.json), points
+     results/unattended/latest at it and appends summary.json's line to results/unattended/runs.jsonl;
+  5. ships results, if $HIL_RESULTS_COPY_TO is set (below).
+
+Shipping. Every run directory not yet sent goes to $HIL_RESULTS_COPY_TO/<host id>/ with rsync over ssh, then
+runs.jsonl; a sent directory gets a .shipped marker, so one that couldn't go (host down, no network) goes with the
+next run, or at the next agent check (runs.jsonl too: .runs.shipped marks the last copy). Best effort: a failed copy
+never fails the run.
+
+    HIL_RESULTS_COPY_TO   where to: user@host:dir or host:dir (an ssh alias), or a local dir. Unset: keep it here
+    HIL_RESULTS_COPY_KEY  ssh key for that copy (default: ssh's own config)
+    HIL_RESULTS_HOST_ID   this host's folder there (default: the short host name)
+
+    .venv/bin/python unattended.py                 # what the agent runs
+    .venv/bin/python unattended.py --force         # now: no idle or cooldown check (the lock still holds)
+    touch results/unattended/.force-<port name>    # the next start on that port runs as --force, once
+                                                   # (install-agent.sh --kick --now writes it)
+    .venv/bin/python unattended.py --dry-run       # say what it would do, run nothing
+    .venv/bin/python unattended.py --ship-only     # send what hasn't gone yet, run nothing
+
+Exit 0 for a run whose tests passed and for a skip; 1 for failed tests; 2 for a run that couldn't start (no port,
+no board, no BLE link). Standard library only, plus what the suite itself needs.
+"""
+
+import argparse
+import datetime
+import fcntl
+import json
+import os
+import pathlib
+import re
+import shlex
+import shutil
+import socket
+import subprocess
+import sys
+import time
+
+HERE = pathlib.Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE.parent / "host"))
+from hil.serialdev import SerialDev, SerialError  # noqa: E402
+
+RESULTS = HERE / "results" / "unattended"
+
+
+def log(msg):
+    print(f"{datetime.datetime.now().strftime('%Y-%m-%d %H:%M:%S')} unattended: {msg}", flush=True)
+
+
+SHIP_MAX = (
+    50  # run directories per attempt: a long backlog drains over a few runs, not in one long copy
+)
+
+
+def ship():
+    """Send unsent run directories and runs.jsonl to $HIL_RESULTS_COPY_TO/<host id>/. Returns (sent, error)."""
+    dest = os.environ.get("HIL_RESULTS_COPY_TO", "").strip()
+    if not dest:
+        return 0, None
+    host_id = (
+        os.environ.get("HIL_RESULTS_HOST_ID", "").strip() or socket.gethostname().split(".")[0]
+    )
+    key = os.environ.get("HIL_RESULTS_COPY_KEY", "").strip()
+    ssh = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10"] + (["-i", key] if key else [])
+    # As rsync reads it: remote only when the first colon comes before any "/" (host:dir, user@host:dir), so a local
+    # path with a colon in it (/Volumes/HIL:results) stays local. launchd doesn't expand ~ in a plist's
+    # EnvironmentVariables: a local destination needs it done here.
+    host, colon, rest = dest.partition(":")
+    if colon and host and "/" not in host:
+        remote, path = host, rest
+    else:
+        remote, path = "", os.path.expanduser(dest)
+    path = path.rstrip("/") or (
+        "/" if path.startswith("/") else ""
+    )  # a trailing / goes, a root / stays
+    if remote and path in ("", "~"):
+        path = "."  # host:, host:~ and host:~/ all mean the remote home (ssh starts there)
+    elif remote and path.startswith("~/"):
+        path = path[2:]  # ssh starts in the home dir; a quoted ~ wouldn't expand there
+    target = f"{path.rstrip('/')}/{host_id}"
+    # The remote shell re-splits ssh's arguments and rsync's remote path (protocol 29, no --protect-args): quote them.
+    remote_target = shlex.quote(target)
+
+    def run(cmd, timeout):
+        try:
+            r = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+        except (OSError, subprocess.TimeoutExpired) as e:
+            return str(e)
+        return None if r.returncode == 0 else (r.stderr.strip() or f"exit {r.returncode}")[-300:]
+
+    mkdir = ssh + [remote, "mkdir", "-p", remote_target] if remote else ["mkdir", "-p", target]
+    err = run(mkdir, 30)
+    if err:
+        return 0, f"mkdir {target}: {err}"
+    rsync = ["rsync", "-a", "--exclude=.shipped"]
+    if remote:
+        rsync += ["-e", shlex.join(ssh)]
+    to = f"{remote}:{remote_target}/" if remote else f"{target}/"
+    pending = sorted(
+        d
+        for d in RESULTS.iterdir()
+        if d.is_dir() and not d.is_symlink() and not (d / ".shipped").exists()
+    )
+    sent, errors = 0, []
+    for d in pending[:SHIP_MAX]:
+        err = run(rsync + [str(d), to], 120)
+        if err:
+            errors.append(f"{d.name}: {err}")
+            # The destination itself, or just this directory? Ask the destination again: if it's gone (down,
+            # unreachable), stop and try next time; if it answers, skip this directory so it can't hold back the rest.
+            gone = run(mkdir, 30)
+            if gone:
+                return sent, "; ".join(errors + [f"destination: {gone}"])
+            continue
+        (d / ".shipped").touch()
+        sent += 1
+    if runs_pending():
+        err = run(rsync + [str(RESULTS / "runs.jsonl"), to], 60)
+        if err:
+            errors.append(f"runs.jsonl: {err}")
+        else:
+            (RESULTS / ".runs.shipped").touch()
+    return sent, "; ".join(errors) or None
+
+
+def runs_pending():
+    """runs.jsonl changed since it was last sent (marker: .runs.shipped), so a failed copy of it is retried too."""
+    runs, mark = RESULTS / "runs.jsonl", RESULTS / ".runs.shipped"
+    return runs.exists() and (not mark.exists() or runs.stat().st_mtime > mark.stat().st_mtime)
+
+
+def ship_and_log(only_if_pending=False):
+    """ship(), logged; never raises. only_if_pending: skip the ssh round trip when nothing is waiting."""
+    if not os.environ.get("HIL_RESULTS_COPY_TO", "").strip():
+        return
+    if (
+        only_if_pending
+        and not runs_pending()
+        and not any(
+            d.is_dir() and not d.is_symlink() and not (d / ".shipped").exists()
+            for d in RESULTS.iterdir()
+        )
+    ):
+        return
+    try:
+        sent, err = ship()
+    except Exception as e:  # noqa: BLE001 -- shipping is best effort
+        sent, err = 0, repr(e)
+    log(f"shipped {sent} run(s)" + (f"; not all: {err}" if err else ""))
+
+
+def idle_seconds():
+    """Seconds since the last keyboard/mouse/trackpad input (IOHIDSystem HIDIdleTime, ns); None if unreadable."""
+    out = subprocess.run(
+        ["ioreg", "-c", "IOHIDSystem", "-d", "4"], capture_output=True, text=True
+    ).stdout
+    m = re.search(r'"HIDIdleTime" = (\d+)', out)
+    return int(m.group(1)) / 1e9 if m else None
+
+
+def force_marker(port):
+    """results/unattended/.force-<port's file name>: one start on that port runs as --force, then it's removed."""
+    return RESULTS / f".force-{pathlib.Path(port or '').name}"
+
+
+def last_start(port):
+    """When the last run on `port` started (runs.jsonl), as a UTC datetime; None if none. Per port: with one agent
+    per board, another board's run mustn't hold this one back."""
+    f = RESULTS / "runs.jsonl"
+    if not f.exists():
+        return None
+    for ln in reversed(f.read_text().splitlines()):
+        try:
+            r = json.loads(ln)
+            if r.get("port") == port:
+                return datetime.datetime.fromisoformat(r["started"])
+        except (ValueError, KeyError, AttributeError):
+            continue
+    return None
+
+
+def blueutil(*args):
+    if not shutil.which("blueutil"):
+        return None
+    return subprocess.run(["blueutil", *args], capture_output=True, text=True)
+
+
+def ensure_link(d, name, summary):
+    """Bring the board's link up; record how in summary["link"]. True once the board reports a link and a bond."""
+
+    def up():
+        return d.connected() and bool(d.bonds())
+
+    if up():
+        summary["link"] = "connected"
+        return True
+    power = blueutil("--power")
+    if power is not None and power.stdout.strip() == "0":
+        blueutil("--power", "1")
+        time.sleep(5)
+    if blueutil("--connect", name) is not None:
+        for _ in range(20):
+            if up():
+                summary["link"] = "reconnected (blueutil)"
+                return True
+            time.sleep(1)
+    if not d.bonds():
+        log(f"{name!r} has no bond: pair-assist.py --auto")
+        d.close()  # pair-assist opens the port itself; one process on it at a time
+        r = subprocess.run(
+            [
+                sys.executable,
+                str(HERE / "pair-assist.py"),
+                "--port",
+                d.port,
+                "--auto",
+                "--timeout",
+                "90",
+            ],
+            capture_output=True,
+            text=True,
+        )
+        summary["pair_assist"] = r.stdout[-2000:]
+        d._reopen()  # SerialError if the board went away: the caller's failed start
+        if up():
+            summary["link"] = "paired (pair-assist --auto)"
+            return True
+    summary["link"] = "down"
+    return False
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
+    ap.add_argument(
+        "--port", default=os.environ.get("HIL_PORT"), help="hil_runner serial port ($HIL_PORT)"
+    )
+    ap.add_argument(
+        "--idle",
+        type=float,
+        default=float(os.environ.get("HIL_UNATTENDED_IDLE_MIN", 15)),
+        help="minutes without keyboard/mouse input before a run (default 15, $HIL_UNATTENDED_IDLE_MIN)",
+    )
+    ap.add_argument(
+        "--cooldown",
+        type=float,
+        default=float(os.environ.get("HIL_UNATTENDED_COOLDOWN_H", 4)),
+        help="hours between run starts (default 4, $HIL_UNATTENDED_COOLDOWN_H)",
+    )
+    ap.add_argument(
+        "--markers",
+        default=os.environ.get("HIL_UNATTENDED_MARKERS", ""),
+        help="pytest -m expression (default: the suite's own, everything but latency)",
+    )
+    ap.add_argument(
+        "--timeout", type=float, default=1800, help="pytest time limit, seconds (default 1800)"
+    )
+    ap.add_argument("--force", action="store_true", help="skip the idle and cooldown checks")
+    ap.add_argument("--dry-run", action="store_true", help="check whether it would run, then stop")
+    ap.add_argument(
+        "--ship-only",
+        action="store_true",
+        help="send unsent results ($HIL_RESULTS_COPY_TO), run nothing",
+    )
+    a = ap.parse_args(argv)
+
+    RESULTS.mkdir(parents=True, exist_ok=True)
+    lock = open(RESULTS / ".lock", "w")  # noqa: SIM115 -- held for the process's life
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        log("another run holds the lock: skip")
+        return 0
+    if a.ship_only:
+        if not os.environ.get("HIL_RESULTS_COPY_TO", "").strip():
+            log("HIL_RESULTS_COPY_TO is not set: nothing to ship to")
+            return 2
+        ship_and_log()
+        return 0
+
+    marker = force_marker(a.port)
+    if (
+        marker.exists() and not a.dry_run
+    ):  # taken only with the lock, so a start that skips leaves it for the next
+        marker.unlink(missing_ok=True)
+        log("forced once (install-agent.sh --kick --now): no idle or cooldown check")
+        a.force = True
+    if not a.force:
+        last = last_start(a.port)
+        now = datetime.datetime.now(datetime.timezone.utc)
+        if last and now - last < datetime.timedelta(hours=a.cooldown):
+            log(f"last run started {last:%Y-%m-%d %H:%M}Z, under {a.cooldown:g} h ago: skip")
+            if not a.dry_run:
+                ship_and_log(only_if_pending=True)
+            return 0
+        idle = idle_seconds()
+        if idle is None or idle < a.idle * 60:
+            log(f"Mac in use (idle {idle or 0:.0f} s, need {a.idle:g} min): skip")
+            if not a.dry_run:
+                ship_and_log(only_if_pending=True)
+            return 0
+    if not a.port:
+        log("no port: set HIL_PORT (install-agent.sh --port)")
+        return 2
+    if a.dry_run:
+        log(f"would run now on {a.port}")
+        return 0
+
+    started = datetime.datetime.now(datetime.timezone.utc)
+    out = RESULTS / started.strftime("%Y%m%dT%H%M%SZ")
+    out.mkdir(parents=True)
+    summary = {
+        "started": started.isoformat(),
+        "port": a.port,
+        "dir": str(out),
+        "idle_s": idle_seconds(),
+    }
+    awake = subprocess.Popen(["caffeinate", "-i", "-w", str(os.getpid())])
+    rc = 2
+    try:
+        try:
+            d = SerialDev(a.port)
+            d.wait_ready()
+            name, cfg = d.device_name(), d.config()
+            summary.update(board=d.firmware_id(), name=name, profile=cfg.get("profile"))
+            log(f"{name} ({cfg.get('profile')}) on {a.port}")
+            linked = ensure_link(d, name, summary)
+            d.close()  # pytest opens the port itself
+        except (SerialError, OSError) as e:
+            summary["error"] = f"board: {e}"
+            log(summary["error"])
+            return 2
+        if not linked:  # the link tests would only skip, and a skip-only run would read as a pass
+            summary["error"] = f"no BLE link to {name!r} (blueutil, then pair-assist --auto)"
+            log(summary["error"])
+            return 2
+        log(f"link: {summary['link']}")
+
+        cmd = [
+            sys.executable,
+            "-m",
+            "pytest",
+            "--no-flash",
+            f"--port={a.port}",
+            f"--profile={summary['profile']}",
+            f"--junitxml={out / 'junit.xml'}",
+            f"--observations={out / 'observations.json'}",
+            "-p",
+            "no:cacheprovider",
+            "-ra",
+        ]
+        if a.markers:
+            cmd += ["-m", a.markers]
+        summary["pytest"] = cmd[1:]
+        log("pytest ...")
+        with open(out / "pytest.log", "w") as f:
+            try:
+                rc = subprocess.run(
+                    cmd, cwd=HERE, stdout=f, stderr=subprocess.STDOUT, timeout=a.timeout
+                ).returncode
+            except subprocess.TimeoutExpired:
+                rc, summary["error"] = 2, f"pytest ran past {a.timeout:g} s"
+        tail = (out / "pytest.log").read_text().strip().splitlines()[-1:]
+        summary["result"] = tail[0] if tail else ""
+        summary["pytest_rc"] = rc
+        log(f"pytest exit {rc}: {summary['result']}")
+        return 0 if rc in (0, 5) else 1  # 5: nothing collected for the markers
+    finally:
+        awake.terminate()
+        summary["finished"] = datetime.datetime.now(datetime.timezone.utc).isoformat()
+        (out / "summary.json").write_text(json.dumps(summary, indent=2) + "\n")
+        with open(RESULTS / "runs.jsonl", "a") as f:
+            f.write(json.dumps(summary) + "\n")
+        latest = RESULTS / "latest"
+        if latest.is_symlink() or latest.exists():
+            latest.unlink()
+        latest.symlink_to(out.name)
+        ship_and_log()
+
+
+if __name__ == "__main__":
+    sys.exit(main())

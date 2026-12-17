@@ -25,6 +25,261 @@ What a bump means:
   add a `Signed-off-by`, which BlueZ userspace patches don't carry.
 - **`tester/bluez-cache-fsync-repro.sh` reports the running bluetoothd's version** (`/proc/<pid>/exe`, with its
   path), not the installed one, which differed for a hand-run patched build or after an upgrade.
+- **SDL3 comparison: two known gaps the current library fixed no longer show as `FIXED?`.** `fact:trigger_rest`
+  (triggers at 16383 at rest) matches on all four paths and `fact:battery` (plug status UNKNOWN) on both hidapi paths
+  with library `165dfb31`, which left `fixed?=6` on every run. Their `KNOWN` entries in `host/hil/sdl3probe.py` are now
+  marked `OLDER_LIBRARY`: they still explain the gap against an older library (a `known` gap on the rig, an xfail on
+  the desktop), and a match is plain `ok`. The evdev paths, which still read the battery as unknown with the fixed
+  library, get their own `fact:battery` entry.
+- **`tester/bootstrap-sdl3.sh` installs sdl3-sinput-probe v0.3.0 on Linux too** (was v0.2.0; macOS was already on
+  it). v0.3.0 prints a `power` event each time SDL reports a battery change, where v0.2.0 gave only the
+  `final.power` / `final.battery` facts. Its `driver` fact now comes from the joystick GUID instead of the device
+  path, which gives the same `hidapi` / `evdev` answers on Linux. `tester/sdl3_compare.py` on the Raspberry Pi 4
+  (esp32dev `sinput`, hid-generic and linux-hid-sinput 0.4.5) gives the same 108 checks and 29 gaps as with v0.2.0.
+
+### Fixed
+
+- **A board that stops reading its serial console no longer hangs the run.** `SerialDev` flushed each command
+  with pyserial's `flush()` (`tcdrain()`), which has no time limit. An esp32c3 whose USB console had stopped reading
+  hung a desktop unattended run in it, holding the lock that every board's agent shares. Writes and flushes now give
+  up after 5 s (`WRITE_TIMEOUT`) with a `SerialError` that says to reset or replug the board; later commands on that
+  port fail at once.
+- `host/tests/test_sinput_power.py`: `test_heartbeat_adds_nothing_while_input_flows` counted one report too many when
+  it ran first after the board connected (alone with `-k`, straight after a flash). linux-hid-sinput was still
+  binding: udev loads it a few seconds after hid-generic, it recreates the hidraw node, and its FEATURES command
+  makes a library with report-on-open (ESP32-BLE-Gamepad#375) send its report twice more. The fixture now waits for
+  the driver (`hil.sinput_driver.settle_driver()`), then for 2 s without a report, before the first test.
+- **The job summary's "Skipped — worth a look" box no longer lists the SInput power tests on every other profile.**
+  `test_sinput_power.py` skips with "profile has no SInput power reporting (use --profile sinput)", which
+  `summarize.py`'s `ROUTINE_SKIP` already treats as routine; the old reason put 90 entries in the box on a full run.
+
+## [0.14.0] — 2026-12-16
+
+### Added
+
+- **SInput power reporting checks and `HEARTBEAT <ms>` / `HEARTBEAT?`** (`sinput` only): sets or reads the library's
+  SInput heartbeat, which resends the input report after `<ms>` of idle (library default 60000, `0` = off). A library
+  without it replies `ERR unsupported`. New rig test `host/tests/test_sinput_power.py` (hidraw): the plug status each
+  `POWERSTATE` gives, in a report of its own; a battery level on its own reads "on battery"; the heartbeat resends
+  while idle and stays quiet at 0. A library without the fix (lemmingDev/ESP32-BLE-Gamepad#368) xfails them. The
+  desktop `-m sinput` lane checks that each power state reaches SDL with no button press, and that SDL knows the
+  battery soon after it opens the gamepad (a KNOWN gap, `fact:battery_at_open`, until the library sends a report on
+  open). `RESET` puts `HEARTBEAT` back to the library default, so a test's period can't outlive it.
+
+- **`tester/bootstrap-sdl3.sh` on macOS:** it installs sdl3-sinput-probe v0.3.0's universal build (SDL 3.4.18,
+  sha256-pinned) to `~/sdl3/current`, where the desktop `-m sinput` lane finds it with no option. It now runs under
+  macOS's bash 3.2. Linux stays on v0.2.0.
+- **`sinput_hil.py` checks the SInput driver's LEDs.** Player LEDs 1-3 through sysfs should reach the board as
+  player 3 (`PLED?`), and the RGB indicator at 40/50/60 as `RGB?` 10/12/15 (the driver scales to SInput's 6-bit
+  range), each as a new report (`recv=1`). Report-only (`GAP` lines) for now. `tester/bootstrap-sinput.sh` installs a
+  udev rule that makes those LED files group-writable (`plugdev`): re-run it on an existing tester. `docs/sinput.md`
+  has the first SDL3 run on macOS.
+- **`-m sinput` on the desktop tester:** what an SDL3 game sees of the `sinput` profile, through
+  LeeNX/sdl3-sinput-probe (`--sdl3-probe=` / `$HIL_SDL3_PROBE`) and SDL's SInput driver. It uses the steps, output
+  checks and known gaps of the rig's `tester/sdl3_compare.py`: inputs, IMU, touchpad, battery, and rumble / RGB /
+  player LED read back from the board. A known gap is an xfail. Skips on other profiles and without a probe.
+- **Forget a board on the Mac from a script.** `pair-assist.py --forget` (`desktop/forget-device.swift`) presses
+  System Settings' Forget This Device for a board named `HIL…`, with the board banning the Mac meanwhile.
+  `--forget --auto` re-pairs with no clicks. `install-agent.sh --kick --now` starts an agent run that skips the idle
+  and cooldown checks once (a one-shot marker `unattended.py` consumes).
+- **Several boards on one desktop.** The HID and SDL fixtures pick the board by its advertised name, not VID/PID
+  alone (falling back to the VID/PID only when one such device is there). `install-agent.sh --board <id>` installs
+  one agent per board, and `unattended.py`'s cooldown is per port.
+- **Desktop runs record what the host saw, and can ship it.** `observations.json` beside `junit.xml`: host facts
+  (OS, model, Bluetooth controller, library versions), the board's `CONFIG?`, what SDL / HID / GATT showed
+  (recorded before a skip), and every test's outcome (`--observations=` / `$HIL_OBSERVATIONS`). With
+  `$HIL_RESULTS_COPY_TO`, `unattended.py` sends each run to `<dest>/<host id>/` (rsync over ssh), catching up on runs
+  that couldn't go; `install-agent.sh --copy-to` puts the destination in the agent's plist, not the repo.
+- **Battery sweep, opt-in (`-D HIL_BATTERY_SWEEP_MS=<ms>`):** while connected, hil_runner steps the battery level
+  100 → 0 → 100 by 10 every `<ms>`, so a desktop's battery indicator shows a live link. `BATTERY <n>` pauses it,
+  `BATTERY SWEEP` resumes it, `BATTERY SWEEP?` replies `SWEEP <on> <ms>`. Off in rig and release builds.
+- **Unattended macOS runs of the desktop suite.** `desktop/unattended.py` runs the suite when the Mac has been idle
+  (15 min) and no run has started for a while (4 h). It holds the Mac awake, brings the board's link up (blueutil, or
+  `pair-assist.py --auto`), and writes `results/unattended/<time>/` plus `runs.jsonl`.
+  `desktop/unattended/install-agent.sh` loads it as a LaunchAgent in the user's session.
+- **`-m unity` on the desktop tester:** what a Unity game makes of the gamepad, read through the Unity Input System
+  probe (`leenx-foss/unity-inputsystem-probe`, `--unity-probe=` / `$HIL_UNITY_PROBE`). It checks that Unity makes a
+  device with no exception, one hat per firmware hat on its own bits, and that each firmware hat moves exactly one
+  Unity hat, the checks from ESP32-BLE-Gamepad#364. Skips without a probe build.
+- **`pair-assist.py --auto` (macOS): first pairing with no clicks.** bleak connects to the board, which makes macOS
+  show its "Connection Request from: <name>" dialog, and `desktop/press-connect.applescript` presses Connect on that
+  dialog only (exact window title). Needs Accessibility for the program running `osascript`. Paired an ESP32-C3 in
+  under 10 s on macOS 27.2.1. `pair-assist.py` now counts a board as paired only with a bond, not just a link.
+- **`HELP`, `STATE?` and `REBOOT` in `hil_runner`,** from the Perfect Open Gamepad firmware, which follows this protocol: a
+  command list for typing by hand, the state the serial commands have set (`STATE src=serial buttons=0x<hex> x=… y=…`
+  plus the profile's other axes), and a plain restart. `docs/serial-protocol.md` lists POG's other commands and why
+  they don't fit the runner.
+
+### Changed
+
+- **`BATTERY`, `POWERSTATE` and the battery sweep send an input report on `sinput`.** SInput carries the level and
+  plug status in its input report, and `hil_runner` runs with auto-report off, so before this they reached the host
+  only with the next button or axis change. Other profiles are unchanged.
+- **`maxfeat` and `default` golden descriptors follow ESP32-BLE-Gamepad 0.9.1's hat layout.** 0.9.1 turns on
+  separate hat descriptors by default (library `fd32dd45`): each hat is a 4-bit field in its own Physical
+  collection, then 4 bits of constant padding. `maxfeat` (1 hat) grows from 123 to 125 B, and `default` (4 hats)
+  from 102 to 131 B, still under the library's 150-byte buffer. Before the goldens were regenerated
+  (`--update-golden` on esp32dev, bundles `maxfeat-4c377e98` and `default-165dfb31`),
+  `test_descriptor.py::test_matches_golden` failed on every board for those profiles. `specials`, `minimal` and
+  `maxbtn` have no hats and still match. `local` has a hat too and still holds the 0.9.0 layout: CI doesn't run it.
+- **Releases go through a pull request.** `main` now takes changes only through pull requests: `lint` must pass,
+  review threads must be resolved, merge commits only, and the admin bypass works only when merging a PR. `v*`
+  tags can't be moved or deleted. `scripts/release.sh X.Y.Z --pr` opens the release pull request (VERSION and
+  the CHANGELOG roll on a `release-vX.Y.Z` branch). Once it merges, `scripts/release.sh X.Y.Z --tag --push` tags
+  `main`, but only if a successful manual HIL run covers that commit (`--skip-hil-check` to override). `--push`
+  without `--tag` and `--allow-branch` are gone. RELEASE.md "Branch and tag rules" lists the rules.
+- **Idle soak sessions are filed into per-day records.** A directory per session (`<root>/sessions/<id>/`, four
+  inodes each, dozens a day) was on course to run the soak root out of inodes, and `soak.py report` read every
+  session's CSV again after each one. A session now runs in `<root>/running/<id>/`; when it ends,
+  `soak.py file` folds it into the day it started (UTC): `<root>/YYYY/MM/YYYY-MM-DD.csv` (every cycle row, with a
+  `session` column first), `.jsonl` (one line per session: its `session.json` and the facts `report` shows) and
+  `.md` (the sessions' summaries), then removes the directory. Three files a day. Filing again never duplicates a
+  session. `report` reads the JSONL lines, skips whole days before `--since`, and still lists running sessions and
+  any left in the old layout. `idle-soak.sh` files sessions left behind (killed before the end and quiet for 2 h,
+  or in the old `<root>/sessions/`) once it holds the rig lock, so an existing root moves over on its next session;
+  `soak.py tidy <root>` does the same by hand. With `--copy-to`, copies during the session go to
+  `DEST/running/<id>/`, and at the end the records of every day filed into go to `DEST/YYYY/MM/` and those
+  directories are removed.
+- **`docs/bench/` re-taken for v0.14.0** (run 49868737529, library `165dfb31`, kernel 7.0.0-48): medians within
+  ~0.1 ms of the 2026-12-05 snapshot except the esp32c3's `specials` and `maxfeat` (~0.2–0.4 ms lower) and the
+  esp32s3's fast row, which moved from `maxbtn` to `minimal` (~0.8 ms each way); clean rates within ~4 Hz except the
+  esp32dev's `specials` (−5.5 Hz) and the esp32s3's `minimal` (−4.2 Hz); p99 moved both ways. No one-interval
+  outlier row this run. `default` and `maxfeat` descriptors grew to 131 and 125 B with 0.9.1's hat layout.
+- **Idle soak sessions default to 60 minutes** (`SOAK_RUN_MIN`, was 15), closer to a gaming session's length. Only
+  a new `/etc/default/hil-idle-soak` gets the new default: an existing one keeps its setting.
+
+### Fixed
+
+- **Desktop `-m sinput`: `test_triggers_at_rest` failed on every run.** SDL reads both triggers as 16383 (half) at
+  rest: SInput's released trigger is -32768 and the library sends 0. `KNOWN` in `host/hil/sdl3probe.py` gave that
+  reason only to the `AXIS rx 0` step, so the at-rest check is now a known gap too: an xfail on the desktop, `known`
+  in `tester/sdl3_compare.py`.
+- **pytest pairs a `sinput` board on a host with linux-hid-sinput installed.** The driver auto-loads for the SInput
+  VID:PID and names its input devices "SInput Gamepad" / "SInput IMU" / "SInput Touchpad", so the pairing fixtures,
+  which looked for an evdev node with the board's name, timed out and every test errored at setup. `find_gamepad()`
+  and `find_all_nodes()` now also take a node whose HID device carries the board's name (`HID_NAME`), and
+  `find_gamepad()` prefers a node with gamepad buttons and sticks over the driver's touchpad (keys and X/Y too).
+- **A stale UHID device no longer passes for the board in the SInput lanes.** bluetoothd can leave a board's HID
+  device behind when the link drops mid-setup (mimir, 2026-12-16: the x64 job flashed the esp32c3 while it was
+  reconnecting). It outlives fresh pairing, and its input nodes have the live device's names. `sinput_hil.py` read
+  those silent nodes, and 13 driver checks read 0 (run 49797028238). Now `sinput_hil.py` and `sdl3_compare.py` wait
+  for the HID device of the link they just paired, `sinput_inputs()` takes only that device's nodes, and
+  `hid_dev()` picks the newest device by HID sequence number rather than by name. A leaked device is a `FAIL` of its
+  own in `sinput_hil.py` (`no stale HID device left behind by bluetoothd`) and `STALE-UHID=n` on the SDL3 lane's
+  line. SDL's evdev backend can't be pointed at one device, so restarting bluetooth on the rig is still the fix.
+- **Desktop PnP checks on the `sinput` profile:** `test_gatt.py::test_pnp_id` and
+  `test_serial_only.py::test_pnp_matches_firmware_constants` expected the HIL VID:PID (1D34:8010) on every
+  profile; `sinput` has the SInput pair (2E8A:10C6), so they failed on a correct board.
+- **A garbled `RMAP?` reply now shows what came back.** `SerialDev.report_descriptor()` raises `SerialError` with
+  the raw reply when it isn't hex or its length is wrong. Before, a bare `ValueError` gave only the position of the bad
+  character (seen once in 126 esp32dev runs of an 8-hour Mac soak). On the Linux rig, a descriptor check that
+  can't read either side now says so, instead of counting as a match (`descriptor OK` after a re-pair).
+- **`pair-assist.py --reconnect` did nothing on a board that was already connected and bonded,** the usual state
+  after a re-flash (the board reconnects by itself under the old HID descriptor): it returned "already connected"
+  before the Bluetooth power-cycle. It now power-cycles and reconnects whenever blueutil is installed and the Mac
+  has the board paired, and fails (exit 1) on a linked board when it can't.
+- **`-m sdl` on macOS 27 found no joystick:** macOS's GameController framework claims a generic BLE HID gamepad
+  (`supportsHIDDevice` is true) but never surfaces it, and SDL's IOKit driver steps aside for it. `sdlgamepad.py`
+  now sets `SDL_JOYSTICK_MFI=0` on macOS, and the desktop tester uses pygame-ce (SDL 2.32), since pygame's SDL 2.28
+  ignores that hint. In an existing venv, `pip uninstall pygame` before reinstalling the requirements.
+  Write-up: `docs/macos-sdl.md`.
+- **`builder/build.sh` on PlatformIO 6.2.1 (macOS):** the `-t idedata` pass ran after the build and emptied the build
+  directory, so `make_bundle.py` stopped with `missing build artifact: …/bootloader.bin`. idedata now runs first.
+- **The console check no longer resets the board.** `multislot.Console` (`flash.py --keep-running`, `slot.py`)
+  cleared DTR and RTS on open; pyserial clears DTR first, and in between a DevKit's auto-reset circuit pulled EN
+  low. esp32dev (CH340) and esp32s3 (CH343) rebooted at the start of every idle soak session, while `flash.py`
+  reported them "left alone", so no soak trend outlasted a session. It now leaves both lines as the tty raises
+  them, as `SerialDev` does.
+
+## [0.13.0] — 2026-12-05
+
+### Added
+
+- **The link as the board sees it, in `STATS?`.** `hil_runner` adds `links=` (connections since boot), `link_ms=`
+  (how long the current one has been up, `na` with none) and `disc=` (why the last one ended: an HCI reason such as
+  `0x13` host closed it, `0x08` supervision timeout, `0x3e` never established, or `hsN` for a NimBLE host error).
+  They come from NimBLE's GAP event listener, so the library is untouched. `up=` is now 64-bit: as a 32-bit count of
+  milliseconds it wrapped after 49.7 days. `host/hil/mcustats.py` logs the new fields, and `test_diagnostics.py`
+  checks them (`test_stats_link`: with the host connected, `links>=1` and `link_ms` within `up`).
+- **Idle soak: long runs of one board, for what minutes-long CI runs can't show** (docs/TODO.md "Idle soak").
+  `tester/idle-soak.sh --board B` takes the rig lock, marked as a preemptible idle soak in `rig-status.sh`, and runs
+  `host/soak/test_idle_soak.py` (outside `host/tests`, so the suite never collects it): runs of 15 min (`--run-min`)
+  made of ~60 s cycles. Each cycle samples `STATS?`, times paced button / axis / hat events to evdev, sets the battery
+  level and reads it back over GATT, round-trips the Output and Feature reports where the profile has them, and every
+  5th cycle (`--reconnect-every`) reconnects with the kept bond; then the link idles. One CSV row per cycle, and
+  `summary.md` after every run: heap and `bluetoothd` memory trends, latency, reconnects, the board's connection count
+  against the reconnects the soak asked for (and, per reconnect, any that took more than one connection: a link that
+  dropped on the way, with the board's `disc=` reason), disconnect reasons, heap changes as steps rather than a
+  per-hour slope when there are only a few, and how much the host wrote to its disks. The board is never reflashed or
+  reset; if it restarts, the session stops and fails. A soak gives the rig up when asked:
+  `python3 host/hil/soak.py yield` (what CI will do) is noticed within seconds. `--ram-cache` keeps the harness cache
+  off an SD card. The timer below schedules them.
+- **Idle soaks start by themselves on an idle rig.** `tester/bootstrap-soak-timer.sh` (run once with sudo) installs
+  `hil-idle-soak.timer`: every 5 min, `tester/soak-scheduler.sh` starts a session when nobody holds the rig or waits
+  for it and its last CI or local run finished at least `SOAK_COOLDOWN_MIN` (5) minutes ago. A session soaks the next
+  board in `SOAK_BOARDS` for `SOAK_RUNS` x `SOAK_RUN_MIN` (1 x 15) minutes, from a checkout of `main` of its own,
+  and gives the rig up to any run that asks. Settings in `/etc/default/hil-idle-soak`. `soak.py should-start` makes
+  the decision.
+- **`idle-soak.sh --bundle DIR`** puts a firmware bundle on the board first, so a soak doesn't depend on what CI left
+  there (the observer matrix leaves Bluepad32 firmware behind). `tester/flash.py --keep-running`
+  (`$HIL_FLASH_KEEP_RUNNING=1`, which the soak sets) leaves a board already running the bundle's app alone instead of
+  restarting it, so its uptime and heap carry across sessions.
+- **A run that wants the rig asks an idle soak to give it up.** CI's rig session and any local run that waits for the
+  lock (`tester/rig-lock.sh`, so `test.sh` / `test-all.sh` too) write a pending marker of their own before waiting
+  (`pending.<id>`; no soak starts while any exists) and, when `rig-status.json` says the holder is a preemptible idle
+  soak, a yield request of their own (`yield-request.<id>`): the soak stops within a minute and the waiter gets the
+  lock. Each removes only its own files, once it holds the lock or gives up. A file older than its writer's wait (CI's
+  45 min, or a longer local `--wait`) is ignored as stale. `--no-wait` (how a soak takes the lock) never asks.
+- **`soak.py report`: every session under a soak root in one page.** Totals (sessions, boards, time soaked, cycles,
+  input events sent and dropped), a line per board (sessions and how they ended, drops, link drops, reconnects, and its
+  heap since its last restart: inside a session, at a session's end, or between two, found by the uptime not keeping
+  up with the wall time) and a row per session, newest first. `--since DATE` counts only the sessions that started
+  after it: given the last release's date, it says how much soaking a release had behind it. `--last N` limits the
+  table. `tester/idle-soak.sh` writes it to `<root>/report.md` after each session (replaced only when it succeeds).
+  Each soak cycle's CSV row gains `events` (input events sent), `up_wall` (when the uptime was sampled) and
+  `link_recover`; a row cut short is skipped.
+- **`SOAK_ROOT` / `HIL_SOAK_ROOT`: sessions kept somewhere other than `/tmp`.** `soak-scheduler.sh` passes `SOAK_ROOT`
+  to `idle-soak.sh --root`; `soak.py report` reads `HIL_SOAK_ROOT`. `/tmp` is emptied at every reboot.
+- **`tester/pi-storage/`: keep a Raspberry Pi host's writes off its microSD card.** BlueZ state in RAM (written back
+  at shutdown, only what changed), UPower history on tmpfs, zram-only swap, and apt not keeping `.deb`s: the files the
+  reference Pis run, installed by `tester/bootstrap-pi-storage.sh` (below). `docs/rig-setup.md` "Raspberry Pi hosts:
+  keep the writes off the microSD card" says what writes and how much, and how to install, check and undo them.
+- **Setup scripts for everything a host needs, no configuration management.** `tester/bootstrap-host.sh` gains
+  `--bt-adapter` (`HIL_BT_ADAPTER` in `/etc/environment`, where CI's non-interactive ssh sessions see it),
+  `--disable-usb-bt <vendor:product>` (a udev rule switching off a second controller) and `--no-tailscale`, and now
+  also adds the user to `bluetooth` and `systemd-journal` and sets `kernel.dmesg_restrict=0` (Ubuntu's 1 stopped
+  preflight). New `tester/bootstrap-pi-storage.sh` installs `tester/pi-storage/` (`--now`, `--status`, `--remove`).
+  New `tester/bootstrap-remote-ssh.sh` sets up the ssh link to a second BLE host: `tunnel-key` / `allow-tunnel` for
+  manual sessions, `ci-hop` / `allow-ci-hop` for CI's arm64 target, each writing its restricted `authorized_keys`
+  line. `docs/rig-setup.md` says what each host needs and which script does it.
+
+### Changed
+
+- **`conftest.py` keeps `state.json` under `$XDG_CACHE_HOME`,** like the rig lock and the slot cache, instead of always
+  `~/.cache`. Nothing changes where `XDG_CACHE_HOME` is unset.
+- **HIL CI skips doc-only pushes.** `hil.yml`'s push trigger ignores `**/*.md`, `docs/**` and `tester/pi-storage/**`,
+  so a push that only changes those no longer takes the rig. Schedule, dispatch and `repository_dispatch` runs are
+  unchanged, and `lint.yml` still checks the Markdown.
+- **HIL CI skips soak-only pushes too.** `hil.yml`'s `paths-ignore` adds `host/soak/**`, `tester/idle-soak.sh`,
+  `tester/soak-scheduler.sh` and `tester/bootstrap-soak-timer.sh`: no CI run uses them.
+- **`docs/bench/` re-taken for v0.13.0** (run 47522541794, library `281a883c`): medians within ~0.2 ms of the
+  2026-11-16 snapshot except the esp32s3 (up to ~0.9 ms higher on three profiles), the esp32c3's p99 down, the
+  esp32s3's clean rate down from 403–412 to 372–386 Hz. The one-interval outlier moved to the esp32dev's axis p50.
+- **`docs/TODO.md` brought up to date.** The feature coverage list now reflects the SInput lanes (SInput, motion,
+  rumble and player LED are covered; simulation controls only on the Bluepad32 lane). The NimBLE-Arduino item notes
+  2.6.0 still has the `getPeerInfo()` slot bug. The Pi "dropped reports" are root-caused, and the arm64 ansible
+  setup is done. Open items are listed first, easiest first, done items last.
+- **README split into docs.** The README (1,076 lines) keeps the overview, the diagram (now with the second BLE
+  hosts), layout, profiles, a short setup and a docs index; the rest moved unchanged to `docs/rig-setup.md`,
+  `docs/serial-protocol.md`, `docs/sinput.md`, `docs/observer-matrix.md`, `docs/benchmarking.md`, `docs/boards.md`
+  and `docs/ci.md`, and "Rig hardware TODO" to `docs/TODO.md` "Rig hardware". Comments and docs that pointed at
+  README sections point at the new pages. `docs/remote-ble-host.md` is brought up to date: the reference hosts,
+  the setup scripts, board identity, adapter pinning, the Pi's late input and `0x3e` retries.
+
+### Fixed
+
+- **`tester/bootstrap-host.sh` on a minimal image:** `update-locale` comes from `locales`, which it now installs next
+  to `locales-all`; without it the script stopped there.
 
 ## [0.12.0] — 2026-12-04
 
@@ -1235,7 +1490,9 @@ descriptor + latency suite, and the Tailscale-based CI. Plus:
   `HIL_RIG_ENABLED=true` is set — so a fork with no tester wired gets a clean
   skipped run, not a failure on the missing Tailscale secret.
 
-[Unreleased]: https://github.com/LeeNX/ESP32-BLE-Gamepad-HIL/compare/v0.12.0...HEAD
+[Unreleased]: https://github.com/LeeNX/ESP32-BLE-Gamepad-HIL/compare/v0.14.0...HEAD
+[0.14.0]: https://github.com/LeeNX/ESP32-BLE-Gamepad-HIL/releases/tag/v0.14.0
+[0.13.0]: https://github.com/LeeNX/ESP32-BLE-Gamepad-HIL/releases/tag/v0.13.0
 [0.12.0]: https://github.com/LeeNX/ESP32-BLE-Gamepad-HIL/releases/tag/v0.12.0
 [0.11.0]: https://github.com/LeeNX/ESP32-BLE-Gamepad-HIL/releases/tag/v0.11.0
 [0.10.0]: https://github.com/LeeNX/ESP32-BLE-Gamepad-HIL/releases/tag/v0.10.0

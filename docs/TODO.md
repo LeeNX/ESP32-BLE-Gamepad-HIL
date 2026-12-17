@@ -8,35 +8,26 @@ test nobody reads is just flash wear.
 ## Feature coverage gaps
 
 The suite covers the gamepad core well (buttons, hats, axes, special buttons,
-HID descriptor, Device Info / PnP, battery, Feature / Output reports, latency).
-These ESP32-BLE-Gamepad features have **no firmware command and no test**:
+HID descriptor, Device Info / PnP, battery, Feature / Output reports, latency),
+and the SInput lanes cover the SInput-only features. What's left:
 
-- [ ] **Simulation controls** — rudder / throttle / accelerator / brake /
-  steering. `setWhichSimulationControls(false, …)` is hardcoded off in
-  `hil_profile.h`. Real HID report-descriptor content (flight / racing rigs).
-  Cost: a `SIMCTRL` serial command, a profile that enables them, a `test_*.py`,
-  a golden.
-- [ ] **Motion controls** — accelerometer / gyroscope. Same shape as above
-  (`MOTION` command, profile, test, golden).
-- [ ] **Rumble** (`setEnableRumble`) — host → device, adjacent to the Output
-  Report path already covered.
-- [ ] **Player LED** (`isPlayerLedReceived`) — host → device, like Feature /
-  Output reports.
-- [ ] **Nordic UART Service** (`sendDataOverNUS`, NUS receive callback) — the
-  HIL firmware uses a *wired* serial channel, so this needs a BLE-side test.
-  Prior art on the `bluepad32-observer` branch (see below).
-- [ ] **SInput protocol** (`setEnableSInput`) — an alternate input report
-  format; scope depends on whether it's a shipped feature. Prep work done:
-  `host/hil/sdlreport.py` (Linux rig) + `desktop/sdlgamepad.py`'s `rumble()`
-  (macOS/Windows) quantify what today's default HID descriptor actually looks
-  like through SDL, the layer most real apps/games use — see
-  `desktop/README.md` "What macOS/SDL does differently from the Linux rig".
-  Headline gaps SInput would need to address: Linux/SDL only sees 22 of 64
-  buttons and 2 of 8 axes (evdev's hid-generic mapping ceiling, not an SDL
-  limit — macOS/SDL sees all of them), and no force-feedback on either
-  platform (no FF usage in the descriptor).
+- [ ] **Connection interval actually granted.** `test_conn_interval_recorded`
+  (`host/tests/test_latency.py`) accepts 5-100 ms, and its comment says the
+  library doesn't request an interval, which isn't true: it asks for
+  7.5-8.75 ms (after encryption since LeeNX/ESP32-BLE-Gamepad#4). If the
+  request stopped working, only the weekly bench numbers would drift. Assert
+  the requested range on the default builds, or read `PEERINFO?` on every
+  run (only trustworthy once NimBLE-Arduino releases its `getPeerInfo()`
+  fix; 2.6.0 doesn't have it, see "NimBLE-Arduino" below).
 - [ ] **TX power level** (`setTXPowerLevel`) — checkable from the advertising
   data during a scan.
+- [ ] **Simulation controls on the BlueZ host.** `SIM` exists and the
+  `maxfeat` profile turns on accelerator + brake (in its golden), but only
+  the Bluepad32 lane checks them (`bp32_hil.py`: accelerator → throttle,
+  brake → brake). No `host/tests/` test reads them through evdev / hidraw,
+  and no profile turns on rudder, throttle or steering. Cost: a
+  `test_sim.py` on `maxfeat` (skips elsewhere), and maybe a profile with all
+  five for a flight / racing descriptor.
 - [ ] **Kept-bond reconnect.** No test drops a bonded link and checks that
   the host reconnects with the stored keys. That's the case that broke on a
   Raspberry Pi (the library's connection-parameter request collided with the
@@ -44,46 +35,57 @@ These ESP32-BLE-Gamepad features have **no firmware command and no test**:
   every host. `tester/remote-host-check.sh` does it from outside pytest. Move
   it into `host/tests/` (disconnect, reconnect with the bond, check the link
   is encrypted and input still arrives) so every host checks it on every run.
-- [ ] **Connection interval actually granted.** `test_conn_interval_recorded`
-  (`host/tests/test_latency.py`) accepts 5-100 ms, and its comment says the
-  library doesn't request an interval, which isn't true: it asks for
-  7.5-8.75 ms (after encryption since LeeNX/ESP32-BLE-Gamepad#4). If the
-  request stopped working, only the weekly bench numbers would drift. Assert
-  the requested range on the default builds, or read `PEERINFO?` on every
-  run (trustworthy from NimBLE-Arduino 2.6.0).
+- [ ] **Nordic UART Service** (`sendDataOverNUS`, NUS receive callback) — the
+  HIL firmware uses a *wired* serial channel, so this needs a BLE-side test.
+  Prior art on the `bluepad32-observer` branch (see below).
+- [x] **SInput protocol** (`setEnableSInput`). The `sinput` profile, checked
+  by `tester/sinput_hil.py` through hid-generic (raw reports) and the
+  LeeNX/linux-hid-sinput driver (evdev, IMU, touchpad, power_supply, force
+  feedback), by `tester/sdl3_compare.py` (SDL3 HIDAPI vs evdev, report-only)
+  and by the Bluepad32 observer lane (`tester/bp32_hil.py`), all from
+  `tester/test-matrix.sh`. There's no `firmware/golden/sinput.hiddesc`.
+  What SDL sees of the *default* (non-SInput) descriptor:
+  `host/hil/sdlreport.py` and `desktop/README.md` "What macOS/SDL does
+  differently from the Linux rig" (Linux/SDL sees 22 of 64 buttons and 2 of
+  8 axes, the hid-generic mapping ceiling; no force feedback, which
+  `test_sdl_rumble_unsupported` checks stays absent).
+- [x] **Motion controls** (IMU), **rumble** and **player LED**, in SInput
+  mode: `MOTION`, `RUMBLE?`, `PLED?` (and `TOUCH`, `RGB?`) in `hil_runner`,
+  checked by `sinput_hil.py` (raw + driver: IMU axes, FF rumble → board,
+  player LED), `sdl3_compare.py` (SDL's rumble / RGB / player LED arrive at
+  the board) and `bp32_hil.py`. The default HID descriptor has none of them.
 
 ## Reporting / infrastructure
 
-- [ ] **The arm64 remote host in the ansible role.** The CI target exists
-  (`hil.yml` arm64 job, `tester/ci-arm64.sh`), but the Pi and its access were
-  set up by hand. The role needs: the bot user and its keys, everything
-  `tester/bootstrap-host.sh` does, `rfkill unblock bluetooth` in sudoers to
-  match mimir, `tester/bootstrap-sinput.sh` plus staging the next kernel's
-  `hid-sinput` module **before** the role reboots, `HIL_BT_ADAPTER`, the
-  `systemd-journal` group, the forward-only tunnel key in mimir's
-  `authorized_keys` (manual path, added by hand 2026-11-30), and for CI (added
-  by hand 2026-12-01): mimir bot's `~/.ssh/id_hil-arm64` + its `Host hil-arm64`
-  entry in `~/.ssh/config` + the Pi's host key in its `known_hosts`, and on the
-  Pi the matching `authorized_keys` line
-  (`from="192.168.101.32,192.168.101.33",restrict,port-forwarding,permitlisten="4001",permitlisten="4002",permitlisten="4003"`).
-- [ ] **Live link RSSI on the host side.** The host's view of a board is only
-  its advertising RSSI, before a connect and after a disconnect
-  (`hil/rssilog.py`); the connected link is only seen from the board's side
-  (`STATS?` `rssi=`). The kernel's Get Connection Information (`btmgmt
-  conn-info`: link RSSI, TX power) needs `CAP_NET_ADMIN`, and the bot user gets
-  `Permission Denied`. If the advertising numbers don't explain enough: a
-  root-owned helper that only reads conn-info for an adapter and address, with
-  one sudoers line for it, from the ansible `hil` role, sampled with
-  `STATS?`. The Bluepad32 lane needs no permission: the observer can read the
-  link RSSI itself (BTstack `gap_read_rssi`) into its `stats?`.
-- [x] **Name a board from the serial console, and limit which hosts it accepts,
-  both kept in NVS.** Done: `hil_runner` `NAME`, `ALLOW`, `BAN`/`UNBAN`,
-  `IDENT?`, `SETTINGS?`, `FACTORYRESET`; the harness sets them at setup
-  (`hil/identity.py`, `[board.<b>] ble_name`, `rig.ble_allow`). Two boards of one kind
-  sharing "HILpad esp32dev" let the Pi 4 pair mimir's board mid-CI on
-  2026-12-03; see the README's serial protocol table and the CHANGELOG.
+- [~] **HIL runs only when the rig can tell something.** Every push to
+  `main` / `hil-*` runs the whole plan (x64, observer matrix, arm64; 15-30
+  min of the one rig), and a newer push cancels the queued one: on
+  2026-12-05 that cancelled four runs in an hour, `main`'s own after a merge
+  among them. *Built:* docs-only pushes skip (#116), and so do pushes that
+  only touch the idle soak's own files. Still to do: an easy x64-only push
+  (a `hil-x64-*` branch prefix or a PR label) for host-side changes; "firmware
+  unchanged (cache hit)" in the plan summary; re-queue `main`'s run when a
+  branch push cancels it.
 - [ ] **Gate on arm64.** Once the arm64 target has a run of green pushes, set
   the repo variable `HIL_ARM64_GATE=true` so a red arm64 job fails the workflow.
+- [ ] **NimBLE-Arduino: unpinned, and `getPeerInfo()` still broken in 2.6.0.**
+  `firmware/platformio.ini` leaves `h2zero/NimBLE-Arduino` unpinned, so
+  builds take the latest release: 2.6.0 (2026-11-27) since then, picked up
+  without anyone choosing it. Its one breaking change
+  (`CONFIG_BT_NIMBLE_EXT_ADV` → `MYNEWT_VAL_BLE_EXT_ADV`) doesn't touch this
+  firmware. But 2.6.0, like 2.5.2, has `NimBLEServer::getPeerInfo(index)`
+  return `m_connectedPeers[count]` instead of the peer it found, so whenever
+  the live link isn't in slot 0, hil_runner's `PEERINFO?` (through
+  `bleGamepad.getPeerInfo()`) reports all zeros (`interval=0 … mtu=0`)
+  although the link is up. Upstream `master` has the fix
+  (`getPeerInfoByHandle(peer)`); until a release has it, don't trust an
+  all-zero `PEERINFO?`. (`banCheck()` already uses `getPeerInfoByHandle()`
+  and isn't affected.) `master` also carries `[Breaking]` callback changes
+  (write-callback value parameter, `setCallbacks` renames) that 2.6.0 didn't
+  ship, so the next release, major version included, lands on the next CI
+  build. Decide whether to pin `h2zero/NimBLE-Arduino@~2.6.0` until
+  ESP32-BLE-Gamepad has been checked against the new API. Then move up
+  deliberately and re-run the suite.
 - [ ] **The arm64 target's controller and kernels.** Notes from the Pi PoC
   (2026-11-30); the CI target (`tester/ci-arm64.sh`) already runs functional
   and `sinput` profiles only, with no `--bench` (serial over the network adds
@@ -94,29 +96,30 @@ These ESP32-BLE-Gamepad features have **no firmware command and no test**:
     Parameters Request and found the kept-bond reconnect bug. But a failure
     there could be the controller. A second UB500 is the same controller as
     mimir's, so any difference would be the architecture or the kernel.
-  - Find out why the Pi drops input reports. In the first CI runs
-    (2026-12-01) reconnect was 3/3 on every board, but the Pi lost two
-    reports in a row: an esp32dev button 8 release + button 9 press
-    (8bbe98a), then an esp32c3 button 6 release + button 7 press and one
-    esp32s3 `ry` move (5c69489). mimir passed the same tests each time, so
-    the Pi's onboard controller is the first suspect. It is not Wi-Fi
-    coexistence: on 2026-12-02, five manual `tester/ci-arm64.sh` maxfeat
-    sessions failed `test_every_button_reports_cleanly` once in three with
-    Wi-Fi blocked (esp32c3) and once in two with it on (esp32dev).
-    Reconnect was 3/3 every time. Next: the same sessions with a UB500 on
-    the Pi, which separates the controller from the arm64 kernel and BlueZ.
-    Settle this before turning on the arm64 gate.
-  - linux-hid-sinput ships modules for the Raspberry Pi kernels
-    (`rpt-rpi-v8`). Check that its weekly new-kernel workflow picks up new
-    Pi kernels as well as Ubuntu's, or the target goes red after every Pi
-    kernel bump.
+    Since 2026-12-04 a Nordic "Zephyr USBD BT HCI" dongle (2fe3:000b) is
+    plugged in and left enabled; it enumerates as hci0, so the tests stay on
+    the onboard controller by its pinned address (`hil_bt_adapter`). A third
+    controller to compare with, and the second adapter for the idle soak
+    lanes ("Every board soaking at once" below).
+  - [x] Why the Pi "dropped" input reports (first CI runs, 2026-12-01).
+    Not the controller: the reports reached the HCI on time and then sat in
+    bluetoothd while its main loop was blocked by `fsync` of unchanged GATT
+    cache files on the microSD (#108, `docs/bluez-cache-fsync.md`). Fixed on
+    the Pis by keeping BlueZ state off the card (first `cache/` on tmpfs, now
+    all of `/var/lib/bluetooth` in RAM: `tester/bootstrap-pi-storage.sh`), with
+    `rig.evdev_settle_scale = 2` (#106) as a fallback. Still open: the
+    BlueZ patch sent upstream on 2026-12-04 landing (#107 tracks it), and,
+    with the cause known, a run of green arm64 pushes for the gate above.
+  - [x] linux-hid-sinput's weekly "New kernel .debs" workflow builds the
+    Raspberry Pi kernels (`rpi-v8`) as well as Ubuntu's (checked
+    2026-12-05: scheduled runs green).
+- [ ] **Bench trend history.** `--bench` numbers are only ever compared to the
+  checked-in `docs/bench/` snapshot. A small time series (per board / profile,
+  p50 / p99 / clean-rate) would catch slow drift, not just step regressions.
 - [ ] **Feature-tag markers + a generated coverage gate.** `@pytest.mark.feature("hats")`
   on each test; a script diffs the tag set against a canonical feature list and
   warns (or fails) on anything untested. Self-maintaining version of the list
   above.
-- [ ] **Bench trend history.** `--bench` numbers are only ever compared to the
-  checked-in `docs/bench/` snapshot. A small time series (per board / profile,
-  p50 / p99 / clean-rate) would catch slow drift, not just step regressions.
 - [ ] **Self-healing Bluepad32 lane.** `tester/bp32_hil.py` waits up to 90 s
   for `HIL ready` and then fails the lane. On 2026-11-17 the C3 observer's
   pairing with the esp32dev dropped (`Reason=0x3e`) and the gamepad then
@@ -130,21 +133,34 @@ These ESP32-BLE-Gamepad features have **no firmware command and no test**:
   rather than either a red run or a hidden pass. A kernel-log check for
   `-121` / USB disconnects on the lane's ports would point at the hardware
   directly.
-- [ ] **NimBLE-Arduino after 2.5.2.** `firmware/platformio.ini` leaves
-  `h2zero/NimBLE-Arduino` unpinned, so builds take the latest release (2.5.2,
-  2026-10-25). In 2.5.2, `NimBLEServer::getPeerInfo(index)` returns
-  `m_connectedPeers[count]` instead of the peer it found. So whenever the live
-  link isn't in slot 0, hil_runner's `PEERINFO?` reports all zeros
-  (`interval=0 … mtu=0`) although the link is up. Upstream `master` already
-  has the fix (`getPeerInfoByHandle(peer)`). Until the next release, don't
-  trust an all-zero `PEERINFO?`. `master` also carries `[Breaking]` callback
-  changes (write-callback value parameter, `setCallbacks` renames), and an
-  unpinned dependency picks up the next release, major version included, on
-  the next CI build. So decide whether to pin `h2zero/NimBLE-Arduino@~2.5.2`
-  until ESP32-BLE-Gamepad has been checked against the new API. Then move up
-  deliberately and re-run the suite.
+- [ ] **Live link RSSI on the host side.** The host's view of a board is only
+  its advertising RSSI, before a connect and after a disconnect
+  (`hil/rssilog.py`); the connected link is only seen from the board's side
+  (`STATS?` `rssi=`). The kernel's Get Connection Information (`btmgmt
+  conn-info`: link RSSI, TX power) needs `CAP_NET_ADMIN`, and the bot user gets
+  `Permission Denied`. If the advertising numbers don't explain enough: a
+  root-owned helper that only reads conn-info for an adapter and address, with
+  one sudoers line for it (`tester/bootstrap-host.sh` would install both), sampled with
+  `STATS?`. The Bluepad32 lane needs no permission: the observer can read the
+  link RSSI itself (BTstack `gap_read_rssi`) into its `stats?`.
+- [ ] **Hardware qualification runner (side project).** Telling the bad
+  CP2102 DevKit apart took ad-hoc scripts on 2026-11-18: a serial-only
+  flood, `BURST` with no BLE connection, `BURST` while connected (with the
+  other boards held in reset so only one advertises), and a raw read of
+  what arrives when a reply goes missing. Package that as one command
+  (`tester/qualify.sh <port>`): flash the test firmware, run the three
+  stages, and print one line per stage in the format of
+  [`docs/hardware-tested.md`](hardware-tested.md), so anyone can test a
+  board, bridge, cable or hub port and paste the result into a report.
+  Gotchas found the hard way: a background job in a non-interactive shell
+  ignores SIGINT; releasing DTR/RTS with DTR still asserted boots the ESP32
+  into download mode; boards sharing a name confuse the pairing cache in
+  `~/.cache/esp32-hil/state.json`. Could grow into a standing "plug it in
+  and get a verdict" service on the rig, but that's a bigger design.
 - [ ] **Re-check desktop testing against the current Linux CI/CD flow.**
-  `desktop/` (macOS / Windows) was last touched 2026-10-07 (v0.4.0); the rig
+  `desktop/` (macOS / Windows) was last worked on 2026-10-07 (v0.4.0; on
+  2026-12-03 board identity only added clearing a stored accept list to
+  `conftest.py` and `pair-assist.py`); the rig
   side has moved on since: `sinput` profile + observer matrix, multi-slot
   flashing, power-state (0x2A1A) required by default, `CONFIG?` libsha
   mismatch check, retry/backoff, rig health. Walk `desktop/README.md` end to
@@ -163,6 +179,80 @@ These ESP32-BLE-Gamepad features have **no firmware command and no test**:
   moving a desktop test into `host/tests/` behind a transport fixture over
   keeping a parallel copy, and fold the desktop-only `local` profile into a
   shared one if its only reason to exist is history.
+- [~] **Unity lane on the desktop tester (`-m unity`).** What a Unity game
+  makes of the descriptor, for
+  [ESP32-BLE-Gamepad#364](https://github.com/lemmingDev/ESP32-BLE-Gamepad/pull/364)
+  (8-bit hats crash Input System < 1.20; hats in one collection mirror on
+  Windows). The probe is its own repo, `leenx-foss/unity-inputsystem-probe`
+  (a Unity player writing JSON lines, built in GameCI containers on cylon);
+  `desktop/tests/test_unity.py` drives each hat and checks Unity's view.
+  Left: a Unity licence for the container builds, a first run on the C3,
+  then a flag-off / flag-on pair of firmware images in two OTA slots once
+  the library has the gate, and release builds of the probe in CI.
+- [~] **Unattended macOS runs of the desktop suite.** The Mac runs
+  `desktop/` (including `-m unity`) by itself while idle: a LaunchAgent,
+  `caffeinate`, blueutil reconnects, results saved for the rig. First
+  pairing is the one human step: bleak's connect raises macOS's
+  "Connection Request" dialog, and an AppleScript presses Connect
+  through the Accessibility API, for our board names only (worked
+  2026-12-15; reconnects after reboot, slot switch and Bluetooth off/on
+  needed nothing). Findings and the host checklist: `desktop/README.md`
+  "Unattended macOS runs"; the clicker is `pair-assist.py --auto` (#128). SDL on macOS 27
+  sees the board with `SDL_JOYSTICK_MFI=0` and pygame-ce (GameController
+  claims it, then never surfaces it; `docs/macos-sdl.md`).
+  `desktop/unattended.py` + `unattended/install-agent.sh` ran under launchd
+  on 2026-12-15 (29 passed, 20 skipped before the SDL fix; one Bluetooth
+  prompt for Python), and with the screen locked (4 runs, 41 passed / 8
+  skipped each). Runs now record `observations.json` and ship to
+  `$HIL_RESULTS_COPY_TO` (`desktop/README.md` "What a run records"). Left: a
+  macOS soak cycle, and a report across hosts from the shipped results.
+- [ ] **Board stopped advertising while connected (library `ee5245f`,
+  2026-12-15).** The C3 (`HILmac c3`, `default`) stayed connected to the Mac
+  but no longer advertised, so every GATT test timed out ("no BLE advertisement
+  seen"), though they had passed an hour earlier. `STATS?`: `conn=1 links=3
+  disc=0x08` (supervision timeout) after 61 min up. A `REBOOT` brought
+  advertising back and GATT passed 10/10. Advertising seems not to restart after
+  a reconnect. The library was on `fix-sinput-security-request` (with
+  `b8111aa`, connection parameters after encryption). It happened again the
+  same day (`STATS?`: `conn=1 links=13 disc=0x13` after 2.9 h up): the link
+  had come back after `pair-assist.py --reconnect`, run for the other board,
+  power-cycled the Mac's Bluetooth. A forced run then failed the same 6 GATT
+  tests; `REBOOT` again brought advertising back (GATT 10/10). A power-cycle
+  alone doesn't reproduce it, though: straight after that reboot, 9 cycles
+  (`blueutil --power 0; sleep 2; blueutil --power 1`, wait for `CONN?`, then
+  bleak `find_device_by_name`) each reconnected in about 1 s and still
+  advertised (`links` 2 to 10, `disc=0x13`). Both stalls came after an hour or
+  more up, so time up (or something else that happened in it) seems to matter.
+  On 2026-12-16 the same C3 froze in another way: its USB console stopped
+  reading. The port opened and took a write, but `tcdrain()` never returned,
+  so a forced unattended run hung for 11 min before it reached pytest. The board
+  still advertised and stayed connected. An esptool reset over the USB-Serial/JTAG
+  got "No serial data received" and didn't reboot it; only unplugging it did
+  (`host/hil/serialdev.py` now fails such a port after 5 s instead of hanging). On
+  2026-12-17, about 14 h after that replug (`up=50561598 conn=1 links=5
+  disc=0x08`), it had stopped advertising again: 6 GATT tests failed.
+  To do: repeat those cycles after a few hours up, check on `master`, then
+  report.
+- [ ] **NuS / OTA testing from the old `bluepad32-observer` branch.** The
+  branch (gitea only, 7 commits, kept on purpose) predates the
+  `firmware/observer` rewrite and has hardware-verified work that never landed:
+  a NuS second host mirroring the HIL output and commands, OTA over NuS
+  (authenticated / unauthenticated, arming via GPIO0 / gamepad chord / serial,
+  rollback, factory reset, factory + ota_0 + ota_1 partitions), a NuS access
+  gate, and runners `ota_client.py`, `ota_test.py`, `gate_test.py`,
+  `chord_test.py` plus `PARTITIONS.md` and BLE-vs-serial OTA timings. Worth
+  mining for the **Nordic UART Service** gap above and for an OTA-over-BLE
+  test next to the multi-slot flashing. Port the ideas onto
+  `firmware/observer` / `hil_runner`, don't merge the branch (its layout is
+  obsolete). A second reason since 2026-11-17: the esp32dev's CP2102 loses
+  the odd reply line (and adds a packet of `0xFF` junk) only while the radio
+  is busy, and a NuS copy of the command channel would tell "the serial path
+  lost the line" from "the board never replied" with one command. Keep it a
+  complement to serial, not a replacement, and opt-in (a build flag, off in
+  the CI profiles): it shares the radio and the connection with the HID
+  reports the bench measures, adds a GATT service the descriptor and
+  device-info tests would see, and can't help before pairing, for flashing,
+  or when BLE itself is the fault.
 - [ ] **Android as a host (manual-pair lane, like desktop).** Android is a
   big gamepad platform with its own Bluetooth stack, and nothing tests it
   today. It has the same problem as desktop: the first pairing needs a
@@ -211,40 +301,49 @@ These ESP32-BLE-Gamepad features have **no firmware command and no test**:
   - If desktop's manual-pair flow gets reworked first (item above), shape
     it so the Android lane can reuse it: "pair by hand once, then a
     bonded-only test run" is the same flow on both.
-- [ ] **Hardware qualification runner (side project).** Telling the bad
-  CP2102 DevKit apart took ad-hoc scripts on 2026-11-18: a serial-only
-  flood, `BURST` with no BLE connection, `BURST` while connected (with the
-  other boards held in reset so only one advertises), and a raw read of
-  what arrives when a reply goes missing. Package that as one command
-  (`tester/qualify.sh <port>`): flash the test firmware, run the three
-  stages, and print one line per stage in the format of
-  [`docs/hardware-tested.md`](hardware-tested.md), so anyone can test a
-  board, bridge, cable or hub port and paste the result into a report.
-  Gotchas found the hard way: a background job in a non-interactive shell
-  ignores SIGINT; releasing DTR/RTS with DTR still asserted boots the ESP32
-  into download mode; boards sharing a name confuse the pairing cache in
-  `~/.cache/esp32-hil/state.json`. Could grow into a standing "plug it in
-  and get a verdict" service on the rig, but that's a bigger design.
-- [ ] **NuS / OTA testing from the old `bluepad32-observer` branch.** The
-  branch (gitea only, 7 commits, kept on purpose) predates the
-  `firmware/observer` rewrite and has hardware-verified work that never landed:
-  a NuS second host mirroring the HIL output and commands, OTA over NuS
-  (authenticated / unauthenticated, arming via GPIO0 / gamepad chord / serial,
-  rollback, factory reset, factory + ota_0 + ota_1 partitions), a NuS access
-  gate, and runners `ota_client.py`, `ota_test.py`, `gate_test.py`,
-  `chord_test.py` plus `PARTITIONS.md` and BLE-vs-serial OTA timings. Worth
-  mining for the **Nordic UART Service** gap above and for an OTA-over-BLE
-  test next to the multi-slot flashing. Port the ideas onto
-  `firmware/observer` / `hil_runner`, don't merge the branch (its layout is
-  obsolete). A second reason since 2026-11-17: the esp32dev's CP2102 loses
-  the odd reply line (and adds a packet of `0xFF` junk) only while the radio
-  is busy, and a NuS copy of the command channel would tell "the serial path
-  lost the line" from "the board never replied" with one command. Keep it a
-  complement to serial, not a replacement, and opt-in (a build flag, off in
-  the CI profiles): it shares the radio and the connection with the HID
-  reports the bench measures, adds a GATT service the descriptor and
-  device-info tests would see, and can't help before pairing, for flashing,
-  or when BLE itself is the fault.
+- [x] **Name a board from the serial console, and limit which hosts it accepts,
+  both kept in NVS.** Done: `hil_runner` `NAME`, `ALLOW`, `BAN`/`UNBAN`,
+  `IDENT?`, `SETTINGS?`, `FACTORYRESET`; the harness sets them at setup
+  (`hil/identity.py`, `[board.<b>] ble_name`, `rig.ble_allow`). Two boards of one kind
+  sharing "HILpad esp32dev" let the Pi 4 pair mimir's board mid-CI on
+  2026-12-03; see `docs/serial-protocol.md` and the CHANGELOG.
+- [x] **Setting up a second BLE host without hand steps.** Done
+  (2026-12-05): `tester/bootstrap-host.sh` (`--bt-adapter`,
+  `--disable-usb-bt`, the `bluetooth` / `systemd-journal` groups, a readable
+  kernel log), `tester/bootstrap-pi-storage.sh` and
+  `tester/bootstrap-remote-ssh.sh` (the tunnel and CI hop keys and their
+  restricted `authorized_keys` lines), described in `docs/rig-setup.md`. By
+  hand still: staging the next kernel's `hid-sinput` `.deb` before it boots,
+  and the per-run RFC2217 server and tunnel (the CI job starts them).
+
+## Rig hardware
+
+Physical additions from the 2026-09-11 rig-crash investigation (the USB bus
+wedge on the Pi 3B+). The firmware half (the activity / connection LEDs,
+`TEMP?`) is already in; these need parts and a soldering iron.
+
+- [ ] **Clean power-off button** (Pi tester): `dtoverlay=gpio-shutdown` in the
+  Pi's `config.txt` + a momentary switch on GPIO3/GND. No code: it's built
+  into Raspberry Pi OS and does a proper clean shutdown.
+- [ ] **Wire the per-MCU status LEDs.** Firmware support is in for both
+  activity (`LED ON|OFF` + the automatic pulse-on-command) and connection
+  (steady on while BLE-connected), see `docs/serial-protocol.md`. Still needs
+  an LED + resistor per board per LED: parts list, resistor sizing, a
+  pluggable move-between-boards approach and per-board GPIO conflicts to avoid
+  are in `docs/rig-hardware.md`. Once wired, set
+  `[board.<name>].led_pin` / `.conn_led_pin` in `hil_config.local.toml`, or
+  export `$HIL_LED_PIN_<BOARD>` / `$HIL_CONN_LED_PIN_<BOARD>` before building
+  (wins, no config edit; handy from a CI runner). Both `builder/build.sh` (the
+  bundle path CI and the tester use) and `conftest.py`'s direct-from-source
+  build pick it up.
+- [ ] **Ambient box temperature / humidity sensor** (e.g. a BME280 / SHT31 on
+  I2C to a Pi tester, or a USB one on a PC): cheap, and drops straight into
+  `tester/rig-lock.sh`'s `health-timeline-*.csv` sampler as one more column.
+- [ ] **Hard reset / power-cycle button** (Pi tester): the Pi has no native
+  reset line, so this means a relay or smart plug cutting 5 V. Pair it with
+  `gpio-shutdown` (press = clean shutdown first) rather than a raw kill
+  switch: cutting power to a live system is the same risk as the crash that
+  prompted this list.
 
 ## Idle soak: long-run testing on an idle rig
 
@@ -254,25 +353,6 @@ fragmentation, counters that wrap, reconnect paths that fail on the thousandth
 try, and thermal drift. CI must still win: an idle soak gives the rig up within
 a few minutes of a CI run asking for it.
 
-- [ ] **Preemptible lock holder.** Today `rig.lock` (`tester/rig-lock.sh`, and
-  the raw `flock -w 2700` in `.github/workflows/hil.yml`) has one kind of
-  holder. Add a second: `host/hil/riglock.py write busy` gains
-  `mode=idle-soak preemptible=1 yield_eta_s=N` (plus board, firmware, started), and
-  `tester/rig-status.sh` shows them. Every writer of the busy status needs
-  this, not only `riglock.py`'s callers: `tester/rfc2217_serve.py` takes the
-  lock and writes `busy` itself (`--lock server`, its default). So the server
-  needs a way to pass the fields through (for example `--holder-mode
-  idle-soak`), and a way to get a yield request to a remote runner (the
-  runner checks for it over its ssh link, or the server drops its clients
-  and releases the lock). Until then, an idle soak driven from a remote host
-  is **not** preemptible, and CI waits for it like any other holder.
-- [ ] **CI asks the rig to yield instead of only waiting.** In `hil.yml`, before
-  the `flock`: if `rig-status.json` says the holder is a preemptible idle soak,
-  write a yield request (`~/.cache/esp32-hil/yield-request`, with the run id)
-  and log a notice like `Rig held by idle soak (esp32s3, 14h in); yield
-  requested, expect free in ~4 min`. Then wait on the same `flock` as now. A
-  CI or local holder is never asked to yield, so those runs queue exactly as
-  they do today. Local `tester/test.sh` / `test-all.sh` runs do the same.
 - [ ] **No grab-back race.** `flock` doesn't queue waiters fairly, so a soak
   that releases the lock could take it straight back. CI writes a "pending"
   marker before it waits. CI owns both the marker and the yield request: each
@@ -283,7 +363,119 @@ a few minutes of a CI run asking for it.
   wait timeout (`flock -w 2700`) is stale: the soak ignores and removes it, so
   a job killed too hard for its trap to run (runner lost, `SIGKILL`) can't
   stop idle soaks for good.
-- [ ] **Idle-soak runner (`tester/idle-soak.sh <board>`).** Short cycles (1–5 min) so
+  *Partly built:* the pending marker and yield request, one of each per
+  waiter (`pending.<id>`, `yield-request.<id>`, so waiters can't remove each
+  other's), removal of one's own, and stale files (a local `--wait` longer
+  than 45 min keeps its markers live that long). The cooldown before a soak
+  resumes belongs to the scheduler (not built).
+- [ ] **Rig wear and health.** Near-continuous serial and BLE traffic for
+  20+ hours a day loads a USB bus that has already flaked (CP2102 reply loss,
+  hub port `-121`). The rig-lock health sampler already runs for as long as
+  the lock is held. Have the soak stop itself (and say so in `rig-status.sh`)
+  on USB disconnects, `-121` errors, adapter wedges or a temperature ceiling,
+  rather than burning a week on a hardware fault.
+- [~] **Reporting.** A `host/hil/summarize.py`-style pass per session: duration, cycles,
+  end reason, heap trend (least-squares slope of `heap` and `heap_min` in
+  bytes per hour, ignoring the first ~30 min of warm-up), largest-free-block
+  trend (fragmentation), latency drift and reconnect failures. Flag
+  "free heap falling N B/h" and "heap_min still falling after 6 h". Keep a
+  per-board history so a library bump that starts leaking shows up as a
+  step change between sessions, like the bench trend history above.
+  *Partly built:* `summary.md` per session (#113), and `soak.py report`
+  over every session under a root: totals (soak time, cycles, input events
+  sent and dropped, from a new `events` column), a row per session and a
+  line per board, its heap compared only since the board's last restart.
+  `--since <last release's date>` gives what a release had behind it.
+  `idle-soak.sh` refreshes `<root>/report.md` after each session;
+  `SOAK_ROOT` keeps sessions past a reboot. Ended sessions are filed into
+  per-day records (`<root>/YYYY/MM/YYYY-MM-DD.csv/.jsonl/.md`), three files
+  a day instead of a directory per session, and `report` reads each
+  session's facts from the JSONL rather than every CSV. Not yet: the slope flags,
+  warm-up skip, latency drift, the bench-style history, and the soak totals
+  since the last release in the release notes (`release.yml` runs on
+  GitHub, the sessions live on the rig: they need copying off first).
+- [ ] **Leftovers from #114's review** (Vortex on 1696b7b), edge cases nothing
+  hits today: a signal while `tester/rig-lock.sh` waits for the lock runs
+  only the marker cleanup, not an EXIT trap the caller set first; the CI rig
+  session exits 143 on HUP and INT too; `HIL_RUN_WHO` goes into the marker
+  JSON unescaped (a `"` makes it invalid, and the marker loses `wait_s`).
+- [~] **Scheduling and rotation.** A systemd timer on the rig (every ~10 min)
+  starts or resumes a soak when the rig is idle, nothing is pending and the
+  cooldown has passed. Rotate one board per day (by day of year, mod the
+  enabled boards) so each board gets long runs in turn. Open: pin a board for
+  a targeted investigation, or soak the Bluepad32 observer lanes too. The
+  remote-host tooling (`tester/rfc2217_serve.py`, v0.10.0) lets the arm64 Pi
+  drive the soak over RFC2217 and leave mimir's adapter alone. It must still
+  take the same lock (the server's default `--lock server` does), since the
+  boards are the shared resource.
+  *Partly built:* `hil-idle-soak.timer` (`tester/bootstrap-soak-timer.sh`)
+  runs `tester/soak-scheduler.sh` every 5 min. Cooldown: 5 min after the
+  rig's last CI or local run (`SOAK_COOLDOWN_MIN`); none after a soak that
+  ended by itself. Rotation is per session, not per day, over the boards
+  with a bundle of `SOAK_PROFILE` (maxfeat) in `~/hil-bundles`; each session
+  puts that bundle on the board first, leaving a board that already runs it
+  alone (`flash.py --keep-running`). x64 lanes only (mimir's adapter): no
+  observer or arm64 lanes yet. Running on mimir since 2026-12-05: its first
+  session (esp32c3) gave the rig to CI run 47502094854 within about 7 s of
+  the request, ended `preempted`. Sessions default to 60 min
+  (`SOAK_RUN_MIN`). Next: a longer cooldown (`SOAK_COOLDOWN_MIN=15`).
+- [ ] **Preemptible lock holder.** Today `rig.lock` (`tester/rig-lock.sh`, and
+  the raw `flock -w 2700` in `.github/actions/rig-session/action.yml`) has one kind of
+  holder. Add a second: `host/hil/riglock.py write busy` gains
+  `mode=idle-soak preemptible=1 yield_eta_s=N` (plus board, firmware, started), and
+  `tester/rig-status.sh` shows them. Every writer of the busy status needs
+  this, not only `riglock.py`'s callers: `tester/rfc2217_serve.py` takes the
+  lock and writes `busy` itself (`--lock server`, its default). So the server
+  needs a way to pass the fields through (for example `--holder-mode
+  idle-soak`), and a way to get a yield request to a remote runner (the
+  runner checks for it over its ssh link, or the server drops its clients
+  and releases the lock). Until then, an idle soak driven from a remote host
+  is **not** preemptible, and CI waits for it like any other holder.
+  *Partly built:* `riglock.py` writes `mode`, `preemptible`, `yield_eta_s` and
+  `board` from `HIL_RUN_*` (set by `tester/idle-soak.sh`) and `rig-status.sh`
+  shows them. Not built: the `rfc2217_serve.py` pass-through and remote yield.
+- [ ] **Every board soaking at once, on three host adapters (roadmap,
+  maybe wishful).** The runner soaks one board from one host adapter, so an
+  idle day gives one board-day while the other two of mimir's three boards
+  sit idle. Instead: all three soak at the same time, each paired with a
+  different host adapter: mimir's UB500, and the Pi 3B+'s two adapters (its
+  onboard Broadcom and the Nordic "Zephyr USBD BT HCI" dongle, 2fe3:000b,
+  plugged in since 2026-12-04), driving mimir's boards over RFC2217. That's
+  three times the board-hours a day and three controllers under the same
+  load (Realtek on x86_64 + BlueZ 5.85; Broadcom and Nordic on arm64 + the
+  Pi's BlueZ), so a slow leak or a reconnect failure on only one
+  of them points at the host or controller, not the firmware. Rotation
+  then moves the board ↔ adapter pairing each day, not the board. (The Pi
+  4's own board is for fast feature development, not for soaking.) What it
+  needs:
+  - One lock, one yield. The three boards are one rig under `rig.lock`, and
+    CI wants all of them, so one soak session holds the lock and runs three
+    lanes (like the test matrix runs its cells), and a yield request stops
+    all three. The Pi's two lanes need the remote yield path from the
+    preemptible lock holder above.
+  - Two adapters on one Pi: each lane pinned to its adapter
+    (`HIL_BT_ADAPTER` per lane, by BD address), and checks that pairing,
+    bond clearing and the BlueZ reset on yield touch only that adapter.
+  - Board identity (`NAME` + `ALLOW`, v0.12.0) set per lane, each board
+    accepting only its lane's adapter, so no host takes another lane's board
+    (how the Pi 4 took mimir's esp32dev on 2026-12-03).
+  - All three share the 2.4 GHz air, so latency and reconnect numbers from a
+    concurrent session aren't comparable with a solo one. Record the lane
+    count and the board ↔ adapter pairing in each session, and let reporting
+    split by it.
+  - Per-board history keyed on board + host adapter.
+  - The Pi 3B+ is also the CI arm64 target: a CI arm64 job yields its lanes
+    like any other CI run.
+- [x] **CI asks the rig to yield instead of only waiting.** In `hil.yml`, before
+  the `flock`: if `rig-status.json` says the holder is a preemptible idle soak,
+  write a yield request (`~/.cache/esp32-hil/yield-request`, with the run id)
+  and log a notice like `Rig held by idle soak (esp32s3, 14h in); yield
+  requested, expect free in ~4 min`. Then wait on the same `flock` as now. A
+  CI or local holder is never asked to yield, so those runs queue exactly as
+  they do today. Local `tester/test.sh` / `test-all.sh` runs do the same.
+  *Built:* `.github/actions/rig-session/action.yml` and `tester/rig-lock.sh`
+  (waiting runs only; `--no-wait` never asks).
+- [x] **Idle-soak runner (`tester/idle-soak.sh --board <board>`).** Short cycles (1–5 min) so
   yielding is fast: input bursts across buttons / axes / hats, a
   disconnect / reconnect, battery and Output / Feature report traffic. After
   each cycle, sample `STATS?` (`up`, `heap`, `heap_min`, `heap_big`, `reset`,
@@ -295,7 +487,22 @@ a few minutes of a CI run asking for it.
   matrix bond / observer reset does (the next CI run must not inherit the
   soak's bond or connection), write `ended=preempted run=<id>`, and release
   the lock.
-- [ ] **Same firmware image for the whole session.** A leak test only means
+  *Built (unreleased), first run on the Pi 4's own board:* `tester/idle-soak.sh`,
+  `host/soak/test_idle_soak.py`, `host/hil/soak.py`. Runs of 15 min made of
+  ~60 s cycles; one row per cycle in `<session>/soak.csv` (under
+  `/tmp/esp32-hil-soak`; `--ram-cache` also moves the harness cache there.
+  That cuts SD-card writes, but doesn't end them: the MCU logs in the
+  checkout's `results/` and BlueZ's bond files are still on disk; see
+  `docs/rig-setup.md` "Raspberry Pi hosts: keep the writes off the microSD
+  card" for the host side),
+  `summary.md` per run. The kept-bond reconnect runs every 5th cycle
+  (`--reconnect-every`): each one makes BlueZ rewrite the bond's files,
+  unchanged (in RAM on the Pis since 2026-12-04, see `docs/rig-setup.md`).
+  Still to do: on a yield, the matrix-style BlueZ
+  reset (today the soak disconnects and keeps the bond), and `--copy-to`
+  needs a restricted key on the copy target (rsync only, like
+  `tester/bootstrap-remote-ssh.sh` does for the tunnel).
+- [x] **Same firmware image for the whole session.** A leak test only means
   something if the device keeps running without a reflash or reset. Use the
   ordinary CI firmware (the most honest leak test), not a heap-tracing build.
   CI reflashes when it runs, so a preempted session ends there and the next
@@ -303,25 +510,7 @@ a few minutes of a CI run asking for it.
   clean results. An unexpected `reset=` value (panic, watchdog, brownout)
   mid-session is itself a finding: stop and keep the evidence (serial log,
   `STATS?` history, kernel log).
-- [ ] **Scheduling and rotation.** A systemd timer on the rig (every ~10 min)
-  starts or resumes a soak when the rig is idle, nothing is pending and the
-  cooldown has passed. Rotate one board per day (by day of year, mod the
-  enabled boards) so each board gets long runs in turn. Open: pin a board for
-  a targeted investigation, or soak the Bluepad32 observer lanes too. The
-  remote-host tooling (`tester/rfc2217_serve.py`, v0.10.0) lets the arm64 Pi
-  drive the soak over RFC2217 and leave mimir's adapter alone. It must still
-  take the same lock (the server's default `--lock server` does), since the
-  boards are the shared resource.
-- [ ] **Reporting.** A `host/hil/summarize.py`-style pass per session: duration, cycles,
-  end reason, heap trend (least-squares slope of `heap` and `heap_min` in
-  bytes per hour, ignoring the first ~30 min of warm-up), largest-free-block
-  trend (fragmentation), latency drift and reconnect failures. Flag
-  "free heap falling N B/h" and "heap_min still falling after 6 h". Keep a
-  per-board history so a library bump that starts leaking shows up as a
-  step change between sessions, like the bench trend history above.
-- [ ] **Rig wear and health.** Near-continuous serial and BLE traffic for
-  20+ hours a day loads a USB bus that has already flaked (CP2102 reply loss,
-  hub port `-121`). The rig-lock health sampler already runs for as long as
-  the lock is held. Have the soak stop itself (and say so in `rig-status.sh`)
-  on USB disconnects, `-121` errors, adapter wedges or a temperature ceiling,
-  rather than burning a week on a hardware fault.
+  *Built:* nothing is flashed; the board's uptime going backwards stops the
+  session as a failure, with `reset=` in the CSV (or, for a restart found
+  by the check after the last cycle, in `session.json`'s `final_check`). The serial and kernel logs
+  aren't kept yet.
