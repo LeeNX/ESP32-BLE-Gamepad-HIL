@@ -28,6 +28,12 @@ What a bump means:
 
 ### Changed
 
+- **arm64 gates.** The repo variable `HIL_ARM64_GATE` is `true` since 2026-12-17, so a red arm64 job fails the
+  workflow like x64's. Its earlier red runs were not the lane: the 0/3 reconnects of 2026-12-16 were library builds
+  before `dbcfecc0` (connection parameters requested before encryption, which broke Pi re-encryption; fixed in 0.9.1),
+  and the "never returned" console opens were `write_timeout` on `rfc2217://` (#155, fixed in #163). Unset the
+  variable to make arm64 report-only again. `hil.yml`, `docs/ci.md` and `docs/remote-ble-host.md` say so.
+
 - **`firmware/platformio.ini` pins `h2zero/NimBLE-Arduino@~2.6.0`** (was unpinned). Builds took the latest release
   unchosen; NimBLE's `master` carries `[Breaking]` callback changes for its next release. Patch releases still come
   in. The change to the file also moves the CI PlatformIO cache key, so the first build after it is a cold one.
@@ -56,6 +62,12 @@ What a bump means:
   (esp32dev `sinput`, hid-generic and linux-hid-sinput 0.4.5) gives the same 108 checks and 29 gaps as with v0.2.0.
 
 ### Fixed
+
+- **A signal while `tester/rig-lock.sh` waits for the lock runs the caller's traps.** The wait swapped in its own
+  EXIT and HUP/INT/TERM traps to drop the pending marker, so a caller's EXIT trap (set before `rig_lock_acquire`)
+  never ran on a signal. Now the wait's traps drop the marker, then run the caller's: its signal trap if it set one,
+  then its EXIT trap with the exit status. A signal the caller ignores stays ignored. Edge cases from #114's review.
+- **The CI rig session exits 129 on HUP and 130 on INT** (`.github/actions/rig-session`), not 143 for every signal.
 
 - **`tester/rig-lock.sh` writes its pending and yield-request markers with `json.dumps`.** `HIL_RUN_WHO` went
   into them through `printf` unescaped, so a `"` or `\` in it made the marker invalid JSON, and `host/hil/soak.py`

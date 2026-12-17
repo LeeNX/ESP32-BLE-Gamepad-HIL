@@ -45,8 +45,9 @@ self-hosted runner, no inbound ports on your network:
   summary (`.github/actions/rig-session`). The arm64 job flashes on the rig, then
   the rig ssh's to the Pi with reverse forwards to the boards' consoles
   ([docs/remote-ble-host.md](remote-ble-host.md#the-ci-target)). arm64 is
-  **report-only** for now: its check goes red, the workflow doesn't, until the
-  repo variable `HIL_ARM64_GATE` is `true`.
+  gates like x64 while the repo variable `HIL_ARM64_GATE` is `true` (it has
+  been since 2026-12-17). Unset it and arm64 is report-only: its check goes
+  red, the workflow doesn't.
 
 Each target's job summary opens with its **BLE host** (`host/hil/hostsummary.py`:
 host name, arch, distro, kernel, BlueZ, controller), and the arm64 one with the

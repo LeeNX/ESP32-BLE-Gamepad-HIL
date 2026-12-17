@@ -27,8 +27,8 @@
 #          plus 3 rounds of fresh pair + kept-bond reconnect (sinput: tester/sinput_hil.py). Check "HIL arm64",
 #          artifact hil-results-arm64.
 #            push / repository_dispatch: maxfeat. Schedule: minimal maxfeat sinput. Dispatch: `arm64_profiles`.
-#          Report-only while it proves itself: a red arm64 job doesn't fail the workflow until the repo variable
-#          HIL_ARM64_GATE is "true".
+#          Gates like x64 while the repo variable HIL_ARM64_GATE is "true" (set 2026-12-17). Unset it to make
+#          arm64 report-only again: a red arm64 job then doesn't fail the workflow.
 #
 # Required repo secrets:
 #   TS_OAUTH_CLIENT_ID / TS_OAUTH_SECRET   Tailscale OAuth client (scope:
@@ -473,9 +473,9 @@ jobs:
       !cancelled()
       && needs.plan.outputs.arm64 == 'true'
       && needs.build.result == 'success'
-    # Report-only until the lane has proven stable: a failed run is a warning on a green job (the test step below has
-    # its own continue-on-error), and the workflow doesn't fail; the "HIL arm64" test report still lists the failed
-    # tests. Set the repo variable HIL_ARM64_GATE=true to make it gate like x64.
+    # Gates like x64 while the repo variable HIL_ARM64_GATE is "true" (it is, since 2026-12-17). Unset, arm64 is
+    # report-only: a failed run is a warning on a green job (the test step below has its own continue-on-error), and
+    # the workflow doesn't fail; the "HIL arm64" test report still lists the failed tests.
     continue-on-error: ${{ vars.HIL_ARM64_GATE != 'true' }}
     timeout-minutes: 120  # lock wait + the weekly three profiles, ~35 min (see x64)
     runs-on: ubuntu-latest

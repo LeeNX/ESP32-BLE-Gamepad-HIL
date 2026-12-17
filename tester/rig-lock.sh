@@ -57,13 +57,15 @@ rig_lock_acquire() {
     # starts while the pending marker exists, and one that holds the rig stops within a minute of the yield request.
     # --no-wait (how a soak takes the lock) never asks: a soak must not stop itself.
     # While waiting, a Ctrl-C, kill or exit removes our markers too: a pending marker left behind would keep soaks
-    # off an idle rig until it went stale. The caller's own traps come back once the wait is over.
+    # off an idle rig until it went stale. The caller's traps still run (see _rl_wait_signal), and come back as they
+    # were once the wait is over.
     local saved_traps
     saved_traps=$(trap -p EXIT HUP INT TERM)
-    trap '_rl_unmark' EXIT
-    trap '_rl_unmark; exit 129' HUP
-    trap '_rl_unmark; exit 130' INT
-    trap '_rl_unmark; exit 143' TERM
+    _RL_PREV_EXIT=$(_rl_trap_cmd EXIT)
+    trap '_rl_wait_exit' EXIT
+    _rl_wait_trap HUP 129
+    _rl_wait_trap INT 130
+    _rl_wait_trap TERM 143
     _RL_WAIT=$wait
     _rl_mark "pending.rig-lock-$$"
     _rl_ask_yield
@@ -82,6 +84,42 @@ rig_lock_acquire() {
   _rl_health_start
   trap '_rl_on_exit "$?"' EXIT
   return 0
+}
+
+# The command of the trap set for <signal>, or nothing; "-" when the signal is ignored (`trap '' <signal>`).
+_rl_trap_cmd() {  # <signal>
+  local t
+  t=$(trap -p "$1")
+  [ -n "$t" ] || return 0
+  eval "set -- $t"  # trap -- '<command>' <SIGNAL>
+  printf '%s' "${3:--}"
+}
+
+# During the wait: a signal the caller ignores stays ignored; otherwise remove our markers, run the caller's own trap
+# for it (which may exit), and exit 128+n. Either exit runs _rl_wait_exit, so the caller's EXIT trap runs too.
+_rl_wait_trap() {  # <signal> <exit code>
+  local prev
+  prev=$(_rl_trap_cmd "$1")
+  [ "$prev" = "-" ] && return 0
+  printf -v "_RL_PREV_$1" '%s' "$prev"
+  # shellcheck disable=SC2064  # expand now: the signal name and code are fixed for this trap
+  trap "_rl_wait_signal $1 $2" "$1"
+}
+
+_rl_wait_signal() {  # <signal> <exit code>
+  local var="_RL_PREV_$1"
+  _rl_unmark
+  [ -n "${!var:-}" ] && eval "${!var}"
+  exit "$2"
+}
+
+_rl_wait_exit() {
+  local rc=$?
+  _rl_unmark
+  if [ -n "${_RL_PREV_EXIT:-}" ] && [ "$_RL_PREV_EXIT" != "-" ]; then
+    (exit "$rc")  # the caller's EXIT trap sees the exit status in $?, as it would have without us
+    eval "$_RL_PREV_EXIT"
+  fi
 }
 
 # Our pending marker and yield request (host/hil/soak.py reads them): {"run_id", "ts", "who", "wait_s"}, written
