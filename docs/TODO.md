@@ -223,6 +223,14 @@ and the SInput lanes cover the SInput-only features. What's left:
   bleak `find_device_by_name`) each reconnected in about 1 s and still
   advertised (`links` 2 to 10, `disc=0x13`). Both stalls came after an hour or
   more up, so time up (or something else that happened in it) seems to matter.
+  On 2026-12-16 the same C3 froze in another way: its USB console stopped
+  reading. The port opened and took a write, but `tcdrain()` never returned,
+  so a forced unattended run hung for 11 min before it reached pytest. The board
+  still advertised and stayed connected. An esptool reset over the USB-Serial/JTAG
+  got "No serial data received" and didn't reboot it; only unplugging it did
+  (`host/hil/serialdev.py` now fails such a port after 5 s instead of hanging). On
+  2026-12-17, about 14 h after that replug (`up=50561598 conn=1 links=5
+  disc=0x08`), it had stopped advertising again: 6 GATT tests failed.
   To do: repeat those cycles after a few hours up, check on `master`, then
   report.
 - [ ] **NuS / OTA testing from the old `bluepad32-observer` branch.** The

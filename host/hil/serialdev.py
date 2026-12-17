@@ -5,6 +5,10 @@ import time
 
 import serial
 
+# flush() is tcdrain(): milliseconds normally. A board that has stopped reading its USB console (seen on an
+# esp32c3 after hours up: the port opens and takes writes, the drain never ends) would block it for ever.
+WRITE_TIMEOUT = 5.0
+
 # First token of every command reply. The boot banner ("HIL hil_runner ready
 # ...") is deliberately not here so it gets skipped like any other stray line.
 REPLY_PREFIXES = (
@@ -62,6 +66,8 @@ class SerialDev:
         self.junk_bytes = 0
         # Command attempts that raised SerialError: a lost reply, a timeout, a port drop.
         self.failed_attempts = 0
+        # Set once a write or flush outlives WRITE_TIMEOUT: every later send() raises at once (see _flush()).
+        self.stuck = None
         self.ser = self._open()
         # Opening the port resets the ESP32; give it time to boot before we talk.
         time.sleep(boot_wait)
@@ -85,7 +91,12 @@ class SerialDev:
                 # serial_for_url: a device path, or rfc2217://host:port for a
                 # board on another rig (tester/rfc2217_serve.py).
                 s = serial.serial_for_url(
-                    self.port, self.baud, timeout=0.2, dsrdtr=False, rtscts=False
+                    self.port,
+                    self.baud,
+                    timeout=0.2,
+                    write_timeout=WRITE_TIMEOUT,
+                    dsrdtr=False,
+                    rtscts=False,
                 )
             except (serial.SerialException, OSError) as e:  # noqa: BLE001
                 last[0] = repr(e)
@@ -125,6 +136,8 @@ class SerialDev:
         self.ser.reset_input_buffer()
 
     def close(self):
+        if self.stuck:  # a thread may still be in tcdrain() on this port: leave it to process exit
+            return
         try:
             self.ser.close()
         except Exception:
@@ -196,17 +209,48 @@ class SerialDev:
         as a second command: refused with ValueError before anything is written."""
         if "\n" in cmd or "\r" in cmd:
             raise ValueError(f"serial command must be one line: {cmd!r}")
+        if self.stuck:
+            raise SerialError(self.stuck)
         try:
             self.ser.write((cmd + "\n").encode("ascii"))
             if flush:
-                self.ser.flush()
+                self._flush()
+        except serial.SerialTimeoutException as e:  # the board took nothing: reopening won't help
+            self._stall(f"write of {cmd!r} still blocked after {WRITE_TIMEOUT:g} s ({e})")
         except (serial.SerialException, OSError) as e:
             self._reopen()
             if not replay:
                 raise SerialError(f"write of {cmd!r} failed, not re-sent: {e}") from e
             self.ser.write((cmd + "\n").encode("ascii"))
             if flush:
+                self._flush()
+
+    def _flush(self):
+        """self.ser.flush() with a time limit. pyserial's write_timeout doesn't cover flush(), which is tcdrain() and
+        has none, so it runs in a thread: past WRITE_TIMEOUT the board is taken to have stopped reading its console
+        and SerialError is raised. That thread may stay blocked, so the port is left open (close() skips it) and every
+        later send() fails at once instead of hanging the run -- only a reset or replug of the board brings it back."""
+        done, err = threading.Event(), []
+
+        def drain():
+            try:
                 self.ser.flush()
+            except Exception as e:  # noqa: BLE001 -- handed back to the caller's thread
+                err.append(e)
+            finally:
+                done.set()
+
+        threading.Thread(target=drain, daemon=True).start()
+        if not done.wait(WRITE_TIMEOUT):
+            self._stall(f"flush still waiting after {WRITE_TIMEOUT:g} s")
+        if err:
+            raise err[0]
+
+    def _stall(self, what):
+        self.stuck = (
+            f"{self.port}: the board isn't reading its serial console ({what}): reset or replug it"
+        )
+        raise SerialError(self.stuck)
 
     def reply(self, cmd="", timeout=6.0, prefixes=REPLY_PREFIXES):
         """The reply to the command last sent with send(): the first line with a known prefix."""
