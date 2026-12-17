@@ -59,7 +59,7 @@ What a bump means:
 
 - **`docs/bench/` re-taken for v0.15.0** (run 50077609763, library `165dfb31`, kernel 7.0.0-48, NimBLE-Arduino
   pinned to `~2.6.0`): button medians within ~0.2 ms of the 2026-12-16 snapshot, except the esp32s3's fast row,
-  which moved from `minimal` to `default`; the esp32s3's clean rates ~7–12 Hz higher, the others within ~4 Hz; p99
+  which moved from `minimal` (6.8 to 7.6 ms) to `default` (7.6 to 7.2 ms); the esp32s3's clean rates ~7–12 Hz higher, the others within ~4 Hz; p99
   moved both ways. One one-interval outlier row: esp32dev `default` at 14.65 ms (button) and 14.8 ms (axis), two
   connection intervals, a run-level phase effect seen in earlier snapshots too.
 - **arm64 gates.** The repo variable `HIL_ARM64_GATE` is `true` since 2026-12-17, so a red arm64 job fails the

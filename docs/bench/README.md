@@ -61,8 +61,8 @@ nearly every press lands inside one interval. The esp32dev's p99 is
 Intel's ~17.8–26.7.
 
 **Against the 2026-12-16 snapshot:** same library, kernel and BlueZ; the firmware differs only in NimBLE-Arduino
-being pinned to `~2.6.0`. Apart from the outlier below, the button medians are within ~0.2 ms, and the esp32s3's
-low row moved from `minimal` (6.8 ms) to `default` (7.2 ms). The esp32s3's clean rates are ~7–12 Hz higher
+being pinned to `~2.6.0`. Apart from the outlier below, the button medians are within ~0.2 ms, except the esp32s3's
+`minimal` (6.8 to 7.6 ms) and `default` (7.6 to 7.2 ms): its low row moved from one to the other. The esp32s3's clean rates are ~7–12 Hz higher
 (383–392 Hz); the other boards' are within ~4 Hz. The p99 moved both ways, as it does between runs: the esp32dev's
 `specials` and `maxbtn` went back up to ~12.8–14.6 ms, the esp32c3's `maxbtn` and `default` rose ~2.5 ms and its
 `minimal` came down 2.5 ms.
@@ -86,7 +86,7 @@ its serial bridge, not BLE: paced commands wait for their replies (~16 ms PING
 round trip, against ~1.6–3.6 ms on the CH340 boards; ~2.6–3.9 ms on the Pi).
 
 **Clean rate vs the interval:** the red bar is one report per connection
-interval (1000 ÷ interval, ~133 Hz at 7.5 ms). The esp32s3's 372–383 Hz
+interval (1000 ÷ interval, ~133 Hz at 7.5 ms). The esp32s3's 383–392 Hz
 (389–398 Hz on the Intel) is well above it: NimBLE sends several notifications
 per connection event, so the interval bounds latency, not paced rate. The
 esp32dev's 219–224 Hz (221–226 Hz on the Intel) is above it too. The esp32c3
