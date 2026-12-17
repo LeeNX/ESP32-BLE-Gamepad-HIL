@@ -89,8 +89,9 @@ class SerialDev:
         # dsrdtr/rtscts off so opening a USB-CDC port doesn't block on
         # modem lines and doesn't pulse a UART-bridge board into reset.
         opts = dict(timeout=0.2, dsrdtr=False, rtscts=False)
-        # pyserial's rfc2217:// raises NotImplementedError for any write_timeout. There a write is a socket send, and
-        # _flush()'s own time limit still covers a board that stops reading.
+        # pyserial's rfc2217:// raises NotImplementedError for any write_timeout. It doesn't need one: its socket is
+        # made with a 5 s timeout, so a write the server stops taking raises SerialException ("timed out") after 5 s,
+        # which send() handles like any other port error. _flush()'s own limit covers the flush.
         if not self.port.startswith("rfc2217://"):
             opts["write_timeout"] = WRITE_TIMEOUT
 
