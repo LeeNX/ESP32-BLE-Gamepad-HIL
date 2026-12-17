@@ -92,14 +92,18 @@ records = []
 
 
 lib = "?"  # the board's library commit (CONFIG?'s libsha), for KNOWN's OLDER_LIBRARY entries
-lib_tries = 3  # it may still be booting at the first report; a board that never answers costs 3 x 2 s, not 2 s a check
+# A board that never answers costs at most LIB_TRIES x cmd()'s 2 s over the whole run.
+LIB_TRIES, LIB_RETRY_S = 5, 15.0
+lib_tries, lib_next = LIB_TRIES, 0.0
 
 
 def board_lib():
-    """lib, asked of the board until it answers, at most lib_tries times."""
-    global lib, lib_tries
-    if lib == "?" and lib_tries > 0:
+    """lib, asked of the board until it answers: at most LIB_TRIES times, LIB_RETRY_S apart, so a board that
+    answers late (a lost reply, a reset) is still picked up later in the run."""
+    global lib, lib_tries, lib_next
+    if lib == "?" and lib_tries > 0 and time.monotonic() >= lib_next:
         lib_tries -= 1
+        lib_next = time.monotonic() + LIB_RETRY_S
         lib = (re.search(r"libsha=(\S+)", cmd("CONFIG?") or "") or [None, "?"])[1]
     return lib
 
