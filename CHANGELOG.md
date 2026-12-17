@@ -18,6 +18,12 @@ What a bump means:
 
 ## [Unreleased]
 
+### Fixed
+
+- **The job summary's "Skipped — worth a look" box no longer lists the SInput power tests on every other profile.**
+  `test_sinput_power.py` skips with "profile has no SInput power reporting (use --profile sinput)", which
+  `summarize.py`'s `ROUTINE_SKIP` already treats as routine; the old reason put 90 entries in the box on a full run.
+
 ## [0.14.0] — 2026-12-16
 
 ### Added

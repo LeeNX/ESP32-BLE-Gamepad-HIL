@@ -32,7 +32,7 @@ def sinput(connected_dut, bt_mac):
     """(dut, hidraw node, library default heartbeat period, or None without one). RESET before and after: the
     heartbeat a test sets doesn't outlive the module, and a run doesn't start from one an earlier run left."""
     if connected_dut.config().get("profile") != "sinput":
-        pytest.skip("SInput power reporting: use --profile sinput")
+        pytest.skip("profile has no SInput power reporting (use --profile sinput)")
     node = hidraw.find_node(SINPUT_VID, SINPUT_PID, mac=bt_mac)
     if node is None:
         pytest.skip("no /dev/hidraw node for the DUT")
