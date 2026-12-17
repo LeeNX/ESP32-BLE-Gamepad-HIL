@@ -30,6 +30,15 @@ and the SInput lanes cover the SInput-only features. What's left:
 - [ ] **Nordic UART Service** (`sendDataOverNUS`, NUS receive callback) — the
   HIL firmware uses a *wired* serial channel, so this needs a BLE-side test.
   Prior art on the `bluepad32-observer` branch (see below).
+- [ ] **SDL's battery at open: mark the KNOWN gap as older-library once #375 ships.**
+  ESP32-BLE-Gamepad#375 (merged 2026-12-16, after 0.9.1) sends the SInput report about
+  300 ms and 1.5 s after SDL's FEATURES command, so SDL has the battery within about 1 s of
+  opening the gamepad. Until then it waits for the next input or the 60 s heartbeat. The
+  `fact:battery_at_open` entry in `host/hil/sdl3probe.py` `KNOWN` still describes the old
+  library, and `desktop/tests/test_sinput.py::test_battery_known_soon_after_open` xfails on
+  it. Once a library release has #375: mark the entry `OLDER_LIBRARY` (as #156 did for
+  `fact:battery`), so the fixed library reads `ok` and an older one stays a known gap. Then
+  update the sdl3-sinput-probe README's corner case 2 ("merged after 0.9.1, unreleased").
 - [x] **SInput protocol** (`setEnableSInput`). The `sinput` profile, checked
   by `tester/sinput_hil.py` through hid-generic (raw reports) and the
   LeeNX/linux-hid-sinput driver (evdev, IMU, touchpad, power_supply, force
