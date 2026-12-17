@@ -61,7 +61,9 @@ times button presses on all four paths.
 It's **report-only**. A difference prints as `GAP <path> <check>` and is
 tagged `(known: …)` when `KNOWN` in `host/hil/sdl3probe.py` already explains
 that symptom. A known gap that stops appearing prints `FIXED?`, so it can be
-dropped from the list. The exit code is 0 whatever the gaps. The observer
+dropped from the list, or marked `OLDER_LIBRARY` when only an older library
+still shows it: such an entry still explains the gap there, and a match is
+plain `ok`. The exit code is 0 whatever the gaps. The observer
 matrix runs it in the `sinput` BlueZ lane right after `sinput_hil.py` (own log
 `*-sdl3-*.log`, an `INFO … lane=sdl3` verdict line, and a path table in the
 job summary). `HIL_SDL3=0` skips it.
