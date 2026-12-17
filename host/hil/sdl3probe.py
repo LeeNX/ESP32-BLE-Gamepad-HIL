@@ -198,19 +198,40 @@ KNOWN = [
         "SDL learns the battery only from an input report after it opens the gamepad: the library sends none on"
         " open, so it waits for input or the SInput heartbeat (60 s by default)",
     ),
+    # SDL's evdev backend reads sensors from a separate accelerometer input device (INPUT_PROP_ACCELEROMETER) whose
+    # uniq (EVIOCGUNIQ) equals the gamepad node's. Under hid-generic there's no such device; the sinput driver makes
+    # one but, up to 0.4.5, leaves uniq unset on every node, so EVIOCGUNIQ fails (ENOENT) and SDL pairs nothing.
     (
-        "evdev@*",
+        "evdev@hid-generic",
         "fact:sensors",
         "accel=0 gyro=0",
-        "SDL's evdev backend doesn't use the separate IMU input device",
+        "hid-generic makes no separate accelerometer input device, the only place SDL's evdev backend reads sensors",
+    ),
+    (
+        "evdev@hid-generic",
+        "step:MOTION*",
+        "saw no events",
+        "no sensors on the evdev path under hid-generic",
+    ),
+    (
+        "evdev@sinput",
+        "fact:sensors",
+        "accel=0 gyro=0",
+        "linux-hid-sinput 0.4.5 and older leave the input devices' uniq unset, and SDL's evdev backend pairs the IMU"
+        " device with the gamepad by uniq (fixed in LeeNX/linux-hid-sinput fix/input-uniq)",
+    ),
+    (
+        "evdev@sinput",
+        "step:MOTION*",
+        "saw no events",
+        "no sensors on the evdev path: linux-hid-sinput 0.4.5 and older leave uniq unset, so SDL can't pair the IMU",
     ),
     (
         "evdev@*",
         "fact:touchpad",
         "touchpads=0",
-        "SDL's evdev backend doesn't use the separate touchpad input device",
+        "SDL's evdev backend has no touchpad support (the sinput driver's touchpad device goes unused)",
     ),
-    ("evdev@*", "step:MOTION*", "saw no events", "no sensors on the evdev path"),
     ("evdev@*", "step:TOUCH*", "saw no events", "no touchpad on the evdev path"),
     ("evdev@*", "out:led", "sdl=0 ", "SDL's evdev backend has no LED path"),
     ("evdev@*", "out:player", "recv=0", "SDL's evdev backend has no player-LED path"),
