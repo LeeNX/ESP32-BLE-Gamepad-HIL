@@ -104,11 +104,26 @@ level never reaches SDL. Button latency p50 is 8.4–10.6 ms on every path.
 evdev reads about 1 ms faster only because SDL stamps an evdev event with the
 kernel's time but a HIDAPI report with when it read it.
 
+**LEDs and battery on evdev (2026-12-17).** From sdl3-sinput-probe
+[v0.4.0-rc1](https://github.com/LeeNX/sdl3-sinput-probe/releases/tag/v0.4.0-rc1)
+(SDL 3.4.22), the probe's Linux build carries a fork-only SDL patch
+(LeeNX/SDL `sinput-evdev-sysfs-3.4`): SDL's evdev backend finds the sinput
+driver's LED class devices and `power_supply` under the HID device in sysfs.
+It sets the RGB indicator (`multi_intensity`), lights the first *index + 1*
+player LEDs, and reads `capacity`/`status` when it opens the gamepad and then
+every second. `evdev@sinput` then passes `fact:battery`, `out:player` and
+`out:led`. The board gets the RGB at the driver's 6-bit scale, (v·63+127)/255,
+so `--led 10 20 30` arrives as `2 5 7`. HIDAPI sends 10/20/30 unchanged.
+Checked plain against patched 3.4.22 on the Pi 4, the Pi 3B+ and mimir: the
+three gaps close and no others appear
+([#169](https://github.com/LeeNX/ESP32-BLE-Gamepad-HIL/pull/169)). Under
+hid-generic they stay: it registers no LEDs and no battery.
+
 ## SDL3 on macOS
 
 The same probe runs on macOS: `tester/bootstrap-sdl3.sh` installs
-sdl3-sinput-probe's [v0.3.0](https://github.com/LeeNX/sdl3-sinput-probe/releases/tag/v0.3.0)
-universal build there (its own SDL 3.4.18, like the rig's), with nothing to
+sdl3-sinput-probe's [v0.4.0-rc1](https://github.com/LeeNX/sdl3-sinput-probe/releases/tag/v0.4.0-rc1)
+universal build there (its own SDL 3.4.22, like the rig's), with nothing to
 build. SDL's SInput driver takes the
 gamepad over Bluetooth through IOKit. Two things differ from Linux. A board
 flashed from another profile to `sinput` keeps the Mac's old HID descriptor
