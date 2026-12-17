@@ -34,7 +34,8 @@ def sinput(connected_dut, bt_mac):
     if connected_dut.config().get("profile") != "sinput":
         pytest.skip("profile has no SInput power reporting (use --profile sinput)")
     # linux-hid-sinput can still be binding: it recreates the hidraw node and its FEATURES command makes the board
-    # send its report twice more (report-on-open), which a test counting reports would take for the heartbeat's
+    # send its report twice more (report-on-open), which a test counting reports would take for heartbeats.
+    # Wait for the driver here, and for the reports to stop (_quiet, below), before the first test.
     sinput_driver.settle_driver()
     node = hidraw.find_node(SINPUT_VID, SINPUT_PID, mac=bt_mac)
     if node is None:
