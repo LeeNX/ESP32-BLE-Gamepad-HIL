@@ -19,7 +19,7 @@ import time
 
 import pytest
 
-from hil import hidraw
+from hil import hidraw, sinput_driver
 
 SINPUT_VID, SINPUT_PID = 0x2E8A, 0x10C6
 REPORT_ID = 0x01
@@ -33,6 +33,9 @@ def sinput(connected_dut, bt_mac):
     heartbeat a test sets doesn't outlive the module, and a run doesn't start from one an earlier run left."""
     if connected_dut.config().get("profile") != "sinput":
         pytest.skip("SInput power reporting: use --profile sinput")
+    # linux-hid-sinput can still be binding: it recreates the hidraw node and its FEATURES command makes the board
+    # send its report twice more (report-on-open), which a test counting reports would take for the heartbeat's
+    sinput_driver.settle_driver()
     node = hidraw.find_node(SINPUT_VID, SINPUT_PID, mac=bt_mac)
     if node is None:
         pytest.skip("no /dev/hidraw node for the DUT")
@@ -43,6 +46,8 @@ def sinput(connected_dut, bt_mac):
         pytest.skip(f"{node} not readable -- run bootstrap-host.sh for the udev rule")
     connected_dut.reset()  # RESET puts the heartbeat back to the library default, whatever an earlier run left
     period = connected_dut.heartbeat()
+    with hidraw.HidRaw(node) as h:
+        _quiet(h)
     yield connected_dut, node, period
     connected_dut.reset()
     connected_dut.power_state(0, 0, 0, 0)
@@ -70,6 +75,13 @@ def _reports(h, seconds):
 
 def _drain(h):
     _reports(h, 0.3)
+
+
+def _quiet(h, gap=2.0, timeout=8.0):
+    """Read until no report has come for `gap` s: report-on-open's two reports are 1.2 s apart."""
+    end = time.monotonic() + timeout
+    while _reports(h, min(gap, max(0.0, end - time.monotonic()))) and time.monotonic() < end:
+        pass
 
 
 @pytest.mark.parametrize(
