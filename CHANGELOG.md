@@ -20,6 +20,12 @@ What a bump means:
 
 ### Changed
 
+- **SDL3 comparison: the seven `evdev@hid-generic` gaps are known, with their cause.** hid-generic numbers SInput's
+  buttons and axes in report order, and SDL guesses a Linux/Xbox mapping for that evdev device: Back arrives as
+  `BTN_TRIGGER_HAPPY2` (left out of the guess), dpad up as `BTN_WEST` (read as `y`), the right stick X as `ABS_Z` and
+  the left trigger as `ABS_RX` (read the other way round). Four `KNOWN` entries in `host/hil/sdl3probe.py`, each
+  pinned to its symptom; checked on the Pi 4 with its esp32dev (`known 29, new 0, fixed?=0`). `docs/sinput.md` gives
+  the cause.
 - **`docs/bluez-cache-fsync.md` documents the BlueZ patch as sent and applied upstream** (lore/patchwork links,
   raspberrypi/trixie-feedback#125, the diff against bluez.git master and its A/B numbers; v2 applied to master as
   `ed06d3c33` on 2026-12-09, in no release yet), and no longer says to add a `Signed-off-by`, which BlueZ
