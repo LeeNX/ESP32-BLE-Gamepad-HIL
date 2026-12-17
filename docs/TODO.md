@@ -68,24 +68,20 @@ and the SInput lanes cover the SInput-only features. What's left:
   branch push cancels it.
 - [ ] **Gate on arm64.** Once the arm64 target has a run of green pushes, set
   the repo variable `HIL_ARM64_GATE=true` so a red arm64 job fails the workflow.
-- [ ] **NimBLE-Arduino: unpinned, and `getPeerInfo()` still broken in 2.6.0.**
-  `firmware/platformio.ini` leaves `h2zero/NimBLE-Arduino` unpinned, so
-  builds take the latest release: 2.6.0 (2026-11-27) since then, picked up
-  without anyone choosing it. Its one breaking change
-  (`CONFIG_BT_NIMBLE_EXT_ADV` → `MYNEWT_VAL_BLE_EXT_ADV`) doesn't touch this
-  firmware. But 2.6.0, like 2.5.2, has `NimBLEServer::getPeerInfo(index)`
-  return `m_connectedPeers[count]` instead of the peer it found, so whenever
-  the live link isn't in slot 0, hil_runner's `PEERINFO?` (through
+- [ ] **NimBLE-Arduino: pinned to `~2.6.0`, and `getPeerInfo()` still broken in 2.6.0.**
+  `firmware/platformio.ini` pins `h2zero/NimBLE-Arduino@~2.6.0` (since
+  2026-12-17; before that it was unpinned and took 2.6.0 unchosen). 2.6.0,
+  like 2.5.2, has `NimBLEServer::getPeerInfo(index)` return
+  `m_connectedPeers[count]` instead of the peer it found, so whenever the
+  live link isn't in slot 0, hil_runner's `PEERINFO?` (through
   `bleGamepad.getPeerInfo()`) reports all zeros (`interval=0 … mtu=0`)
   although the link is up. Upstream `master` has the fix
   (`getPeerInfoByHandle(peer)`); until a release has it, don't trust an
   all-zero `PEERINFO?`. (`banCheck()` already uses `getPeerInfoByHandle()`
   and isn't affected.) `master` also carries `[Breaking]` callback changes
-  (write-callback value parameter, `setCallbacks` renames) that 2.6.0 didn't
-  ship, so the next release, major version included, lands on the next CI
-  build. Decide whether to pin `h2zero/NimBLE-Arduino@~2.6.0` until
-  ESP32-BLE-Gamepad has been checked against the new API. Then move up
-  deliberately and re-run the suite.
+  (write-callback value parameter, `setCallbacks` renames). Still to do:
+  when a release has the fix, check ESP32-BLE-Gamepad against its API, move
+  the pin up and re-run the suite.
 - [ ] **The arm64 target's controller and kernels.** Notes from the Pi PoC
   (2026-11-30); the CI target (`tester/ci-arm64.sh`) already runs functional
   and `sinput` profiles only, with no `--bench` (serial over the network adds

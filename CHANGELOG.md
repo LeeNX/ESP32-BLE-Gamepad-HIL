@@ -20,6 +20,9 @@ What a bump means:
 
 ### Changed
 
+- **`firmware/platformio.ini` pins `h2zero/NimBLE-Arduino@~2.6.0`** (was unpinned). Builds took the latest release
+  unchosen; NimBLE's `master` carries `[Breaking]` callback changes for its next release. Patch releases still come
+  in. The change to the file also moves the CI PlatformIO cache key, so the first build after it is a cold one.
 - **SDL3 comparison: the seven `evdev@hid-generic` gaps are known, with their cause.** hid-generic numbers SInput's
   buttons and axes in report order, and SDL guesses a Linux/Xbox mapping for that evdev device: Back arrives as
   `BTN_TRIGGER_HAPPY2` (left out of the guess), dpad up as `BTN_WEST` (read as `y`), the right stick X as `ABS_Z` and
