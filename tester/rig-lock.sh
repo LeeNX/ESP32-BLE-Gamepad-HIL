@@ -89,10 +89,14 @@ rig_lock_acquire() {
 # removes only ours, never another waiter's. wait_s keeps a soak from taking a long --wait's marker for stale.
 _rl_mark() {  # <file name>
   # json.dumps, not printf: HIL_RUN_WHO is free text, and a `"` or `\` in it made the marker invalid JSON.
-  python3 -c 'import json, sys
+  local tmp="$_RL_CACHE/$1.$$.tmp"
+  if ! python3 -c 'import json, sys
 print(json.dumps({"run_id": "rig-lock-" + sys.argv[1], "ts": sys.argv[2], "who": sys.argv[3], "wait_s": int(sys.argv[4])}))' \
-    "$$" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "${HIL_RUN_WHO:-${USER:-?}@$(hostname -s)}" "${_RL_WAIT:-0}" \
-    >"$_RL_CACHE/$1.$$.tmp" && mv -f "$_RL_CACHE/$1.$$.tmp" "$_RL_CACHE/$1"
+    "$$" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "${HIL_RUN_WHO:-${USER:-?}@$(hostname -s)}" "${_RL_WAIT:-0}" >"$tmp"; then
+    rm -f "$tmp"  # no half-written temp file left in the cache dir
+    return 1
+  fi
+  mv -f "$tmp" "$_RL_CACHE/$1"
 }
 
 _rl_unmark() {
