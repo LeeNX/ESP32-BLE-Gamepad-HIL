@@ -18,6 +18,14 @@ What a bump means:
 
 ## [Unreleased]
 
+### Fixed
+
+- `host/tests/test_sinput_power.py`: `test_heartbeat_adds_nothing_while_input_flows` counted one report too many when
+  it ran first after the board connected (alone with `-k`, straight after a flash). linux-hid-sinput was still
+  binding: udev loads it a few seconds after hid-generic, it recreates the hidraw node, and its FEATURES command
+  makes a library with report-on-open (ESP32-BLE-Gamepad#375) send its report twice more. The fixture now waits for
+  the driver (`hil.sinput_driver.settle_driver()`), then for 2 s without a report, before the first test.
+
 ## [0.14.0] — 2026-12-16
 
 ### Added
