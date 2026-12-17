@@ -353,10 +353,16 @@ try:
                 "recv=1 left=200 right=40" in rumble,
                 f"sdl={f.get('rumble')} board={rumble!r} {via}",
             )
+            # SInput's RGB is 6-bit (0-63) on the wire. SDL's HIDAPI driver writes SDL's 0-255 values as they are;
+            # on evdev, SDL writes them to the sinput driver's LED class device (0-255), and the driver scales them
+            # to 0-63 ((v*63+127)/255): 10 20 30 arrive as 2 5 7.
+            want = (10, 20, 30)
+            if p.label == "evdev@sinput":
+                want = tuple((v * 63 + 127) // 255 for v in want)
             report(
                 p.label,
                 "out:led",
-                "recv=1 r=10 g=20 b=30" in rgb,
+                "recv=1 r={} g={} b={}".format(*want) in rgb,
                 f"sdl={f.get('led')} board={rgb!r} {via}",
             )
             # SDL's player index is 0-based, SInput's player LED 1-based: --player 2 arrives as LED 3.
