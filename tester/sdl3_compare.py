@@ -91,8 +91,19 @@ def cmd(c, timeout=2.0):
 records = []
 
 
+lib = "?"  # the board's library commit (CONFIG?'s libsha), for KNOWN's OLDER_LIBRARY entries
+
+
+def board_lib():
+    """lib, asked of the board until it answers (it may still be booting when the run starts)."""
+    global lib
+    if lib == "?":
+        lib = (re.search(r"libsha=(\S+)", cmd("CONFIG?") or "") or [None, "?"])[1]
+    return lib
+
+
 def report(path, check, ok, detail=""):
-    why = sp.known(path, check, None if ok else detail)
+    why = sp.known(path, check, None if ok else detail, board_lib())
     if ok and why:
         print(f"FIXED? {path} {check}: matches now, but KNOWN says: {why}", flush=True)
     elif ok:
@@ -109,8 +120,7 @@ def section(title):
 def versions(sdl="?"):
     mod = "/sys/module/sinput/version"
     drv = open(mod).read().strip() if os.path.exists(mod) else "not loaded"
-    lib = (re.search(r"libsha=(\S+)", cmd("CONFIG?") or "") or [None, "?"])[1]
-    return f"kernel={os.uname().release} sinput={drv} sdl={sdl} fw=sinput/{lib} probe={exe}"
+    return f"kernel={os.uname().release} sinput={drv} sdl={sdl} fw=sinput/{board_lib()} probe={exe}"
 
 
 # ---------------------------------------------------------------------------------------------------------------

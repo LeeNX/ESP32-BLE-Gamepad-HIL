@@ -12,13 +12,16 @@ to the serial write that caused it. `observe()` / `evaluate()` turn one step's e
 
 import contextlib
 import fnmatch
+import functools
 import json
 import os
 import pathlib
+import re
 import signal
 import subprocess
 import threading
 import time
+import urllib.request
 
 # Where tester/bootstrap-sdl3.sh installs it: $HIL_SDL3_ROOT (default ~/sdl3), then current/bin/sdl3probe.
 DEFAULT_PROBE = (
@@ -159,9 +162,14 @@ AXIS_TOL = 256  # evdev rescales the descriptor's range into SDL's; allow a litt
 # What a path is expected to lack, so a report shows new differences apart from ones already understood -- and a
 # known gap that stops showing up is reported as possibly fixed. (path glob, check glob, detail substring or None):
 # the substring pins an entry to the symptom it explains, so the same check failing another way still counts as new.
-# An optional 5th field, OLDER_LIBRARY, marks a gap the current library has fixed but an older one still shows: it
-# still explains the gap, but a match is just a match, not a possible fix.
+# An optional 5th field, OLDER_LIBRARY, marks a gap the current library has fixed but an older one still shows; a 6th
+# names the library commit that fixed it. A match is just a match, not a possible fix. A gap explains itself only on a
+# library without that commit (known()'s lib, the board's CONFIG? libsha): on one with it, the gap is new; when that
+# can't be told (no lib, no local clone, GitHub unreachable), the reason reads "possibly: ...".
 OLDER_LIBRARY = "older library"
+LIB_GITHUB = os.environ.get(
+    "HIL_LIB_GITHUB", "LeeNX/ESP32-BLE-Gamepad"
+)  # for the compare API, without a clone
 KNOWN = [
     (
         "*",
@@ -176,6 +184,7 @@ KNOWN = [
         "library before the report-on-open change (LeeNX/ESP32-BLE-Gamepad#375): triggers read 16383 (half) at"
         " rest, for the same reason: SInput's released trigger is -32768, the library sends 0",
         OLDER_LIBRARY,
+        "165dfb31208a9ea8848c719f68b85e3a3dcbea86",  # Merge #375 (sinput-report-on-open)
     ),
     # SDL's evdev backend reads the battery and drives the RGB/player LEDs through the sinput driver's power_supply
     # and LED class devices: sdl3-sinput-probe v0.4.0-rc1's Linux build carries that patch (LeeNX/SDL
@@ -193,6 +202,7 @@ KNOWN = [
         "library before the SInput power-status fix (LeeNX/ESP32-BLE-Gamepad sinput-power-status) reports plug"
         " status UNKNOWN unless charging state is set, and SDL then drops the level",
         OLDER_LIBRARY,
+        "e4e66fdb3d886957afd6e960320feedf94b3f6ba",  # Merge #368 (sinput-power-status)
     ),
     (
         "*",
@@ -275,16 +285,55 @@ KNOWN = [
 ]
 
 
-def known(path, check, detail=None):
+@functools.cache
+def library_has(fix, lib):
+    """True if library commit lib (CONFIG?'s libsha) contains commit fix, False if not, None if that can't be told.
+    Asks the rig's library clone (rig.lib_dir, as builder/build.sh), then GitHub's compare API."""
+    if not lib or not re.fullmatch(r"[0-9a-f]{7,40}", lib):
+        return None  # "?", "unknown" (a build without -D HIL_LIB_SHA)
+    from hil import config  # noqa: PLC0415 -- only when an OLDER_LIBRARY entry is in question
+
+    clone = pathlib.Path(
+        config.get("rig.lib_dir") or pathlib.Path.home() / "src/ESP32-BLE-Gamepad"
+    ).expanduser()
+    if (clone / ".git").exists():
+        r = subprocess.run(
+            ["git", "-C", str(clone), "merge-base", "--is-ancestor", fix, lib],
+            capture_output=True,
+            check=False,
+        )
+        if r.returncode in (0, 1):
+            return r.returncode == 0
+        # 128: a commit this clone doesn't have (not fetched since): ask GitHub
+    req = urllib.request.Request(
+        f"https://api.github.com/repos/{LIB_GITHUB}/compare/{fix}...{lib}",
+        headers={"Accept": "application/vnd.github+json", "User-Agent": "hil-sdl3probe"},
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=10) as f:
+            return json.load(f)["status"] in ("ahead", "identical")
+    except Exception:  # noqa: BLE001 -- offline, rate-limited, unknown commit: can't tell
+        return None
+
+
+def known(path, check, detail=None, lib=None):
     """The KNOWN reason for this path/check (and, if the entry pins one, this symptom), or None. With detail=None
     (the check passed) only the path and check are matched, to flag a known gap that may be fixed; OLDER_LIBRARY
-    entries are skipped then."""
+    entries are skipped then. On a gap, an OLDER_LIBRARY entry explains it only if lib (the board's library commit)
+    lacks the entry's fix: with the fix, the gap is new; can't tell, its reason reads "possibly: ..."."""
     for pglob, cglob, symptom, why, *flags in KNOWN:
         if not (fnmatch.fnmatchcase(path, pglob) and fnmatch.fnmatchcase(check, cglob)):
             continue
-        if detail is None and OLDER_LIBRARY in flags:
+        older = OLDER_LIBRARY in flags
+        if detail is None and older:
             continue  # the current library fixed it: a match is expected
         if detail is None or symptom is None or symptom in detail:
+            if older:
+                has = library_has(flags[1], lib)
+                if has:
+                    continue  # this library has the fix: something else is wrong
+                if has is None:
+                    return f"possibly: {why}"
             return why
     return None
 

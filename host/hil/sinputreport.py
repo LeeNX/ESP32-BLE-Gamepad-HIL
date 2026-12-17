@@ -40,9 +40,16 @@ def _repo_link(path):
     )
 
 
-def gaps_by_path(checks):
+def _lib(report):
+    """The run's library commit, from its versions line (fw=sinput/<libsha>), or None."""
+    m = re.search(r"\bfw=\w+/([0-9a-f]{7,40})\b", report.get("versions", ""))
+    return m[1] if m else None
+
+
+def gaps_by_path(checks, lib=None):
     """{path: (n checks, [(mark, reason or None, [(check, detail)])])}: each path's gaps (~ known, ✗ new) and
-    known gaps that now match (!), grouped by reason, in check order. A new gap has no reason: one group each."""
+    known gaps that now match (!), grouped by reason, in check order. A new gap has no reason: one group each.
+    lib: the run's library commit, for KNOWN's OLDER_LIBRARY entries."""
     out = {}
     for r in checks:
         n, groups = out.setdefault(r["path"], [0, []])
@@ -54,7 +61,7 @@ def gaps_by_path(checks):
         if r["known"]:
             # the run's KNOWN list flagged it; this checkout's may since have dropped the entry
             detail = None if r["ok"] else r["detail"]
-            why = sdl3probe.known(r["path"], r["check"], detail) or _STALE
+            why = sdl3probe.known(r["path"], r["check"], detail, lib) or _STALE
         for g in groups:
             if mark != "✗" and g[0] == mark and g[1] == why:
                 g[2].append((r["check"], r["detail"]))
@@ -83,7 +90,7 @@ def sdl3_section(report):
     if report.get("restore_error"):
         out += [f"> ⚠️ rig restore failed: {report['restore_error']}", ""]
     out += ["### Gaps by path", ""]
-    for path, (n, groups) in gaps_by_path(report["checks"]).items():
+    for path, (n, groups) in gaps_by_path(report["checks"], _lib(report)).items():
         gaps = sum(len(g[2]) for g in groups if g[0] in "~✗")
         if not groups:
             out += [f"**{path}**: all {n} checks match.", ""]
