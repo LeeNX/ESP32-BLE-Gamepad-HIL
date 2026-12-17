@@ -80,12 +80,12 @@ tester/rig-lock.sh -- env PYTHONPATH=host ~/.venvs/hil/bin/python tester/sdl3_co
 First run, 2026-11-24 (esp32c3, library `f97085e5`, SDL 3.4.18, driver 0.4.4,
 kernel 7.0): hidapi matches on both kernel drivers, and so does evdev under
 `sinput`, apart from its known gaps: no touchpad, LEDs or battery, which SDL's
-evdev backend has no code for, and no IMU. The IMU gap is the driver's (checked on
-mimir, 2026-12-17, driver 0.4.5): SDL pairs a gamepad with its accelerometer input
-device by `uniq` (`EVIOCGUNIQ`), and linux-hid-sinput 0.4.5 and older leave `uniq`
-unset on every node it makes, so that ioctl fails with `ENOENT` and SDL finds no
-sensors. A driver with `uniq` set should turn those two `KNOWN` entries into
-`FIXED?`. **evdev under hid-generic** is where SDL goes wrong. Its
+evdev backend has no code for. It had no IMU either, up to driver 0.4.5: SDL pairs
+a gamepad with its accelerometer input device by `uniq` (`EVIOCGUNIQ`), and the
+driver left `uniq` unset on every node it made, so that ioctl failed with `ENOENT`
+(checked on mimir, 2026-12-17). Driver 0.4.6 sets it, and SDL's evdev path gets
+the accelerometer and gyro (Pi 4, 2026-12-17); on an older driver those checks show
+as new gaps. **evdev under hid-generic** is where SDL goes wrong. Its
 guessed mapping turns the hat into `y` and swaps the `z` axis (right stick X)
 with `rx` (left trigger). The special buttons never arrive, and there's no
 rumble. The cause (checked on the Pi 4 on 2026-12-17): hid-generic numbers SInput's
