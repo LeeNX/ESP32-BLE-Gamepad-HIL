@@ -88,9 +88,9 @@ buttons and axes in report order, and SDL, with no SInput mapping for that
 evdev device, guesses one from Linux and Xbox conventions. Back arrives as
 `BTN_TRIGGER_HAPPY2`, which the guess leaves out; dpad up as `BTN_WEST`, read
 as `y`; the right stick X as `ABS_Z` and the left trigger as `ABS_RX`, read
-the other way round. The West and North face buttons come out as nothing and
-`x`, though no step checks them. `KNOWN` lists these, so they show as known
-gaps. Known on every path: a released trigger reads 16383, and the battery
+the other way round. `KNOWN` lists those four, so they show as known gaps.
+The West and North face buttons come out as nothing and `x` too, but no step
+checks them, so they're not in `KNOWN`. Known on every path: a released trigger reads 16383, and the battery
 level never reaches SDL. Button latency p50 is 8.4–10.6 ms on every path.
 evdev reads about 1 ms faster only because SDL stamps an evdev event with the
 kernel's time but a HIDAPI report with when it read it.
