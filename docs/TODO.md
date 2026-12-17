@@ -11,14 +11,6 @@ The suite covers the gamepad core well (buttons, hats, axes, special buttons,
 HID descriptor, Device Info / PnP, battery, Feature / Output reports, latency),
 and the SInput lanes cover the SInput-only features. What's left:
 
-- [ ] **Connection interval actually granted.** `test_conn_interval_recorded`
-  (`host/tests/test_latency.py`) accepts 5-100 ms, and its comment says the
-  library doesn't request an interval, which isn't true: it asks for
-  7.5-8.75 ms (after encryption since LeeNX/ESP32-BLE-Gamepad#4). If the
-  request stopped working, only the weekly bench numbers would drift. Assert
-  the requested range on the default builds, or read `PEERINFO?` on every
-  run (only trustworthy once NimBLE-Arduino releases its `getPeerInfo()`
-  fix; 2.6.0 doesn't have it, see "NimBLE-Arduino" below).
 - [ ] **TX power level** (`setTXPowerLevel`) — checkable from the advertising
   data during a scan.
 - [ ] **Simulation controls on the BlueZ host.** `SIM` exists and the

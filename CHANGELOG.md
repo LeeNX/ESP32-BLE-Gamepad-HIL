@@ -18,6 +18,14 @@ What a bump means:
 
 ## [Unreleased]
 
+### Added
+
+- **`test_conn_params_granted`** (`host/tests/test_connection.py`, every run): the host granted the 7.5-8.75 ms
+  interval and zero slave latency the library asks for once the link is encrypted. Until now only the `--bench`
+  sweep recorded the interval, against a 5-100 ms sanity bound, under a comment saying the library requests none.
+  mimir's UB500 grants 7.5 ms, the Pi 4's Broadcom 8.75 ms (checked on rp4b-ble-hil). An all-zero `PEERINFO?` on
+  a live link is NimBLE-Arduino 2.6.0's `getPeerInfo()` slot bug: an xfail.
+
 ### Changed
 
 - **`firmware/platformio.ini` pins `h2zero/NimBLE-Arduino@~2.6.0`** (was unpinned). Builds took the latest release
