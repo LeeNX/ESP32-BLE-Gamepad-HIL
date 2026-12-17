@@ -26,6 +26,11 @@ What a bump means:
   marked `OLDER_LIBRARY`: they still explain the gap against an older library (a `known` gap on the rig, an xfail on
   the desktop), and a match is plain `ok`. The evdev paths, which still read the battery as unknown with the fixed
   library, get their own `fact:battery` entry.
+- **`tester/bootstrap-sdl3.sh` installs sdl3-sinput-probe v0.3.0 on Linux too** (was v0.2.0; macOS was already on
+  it). v0.3.0 prints a `power` event each time SDL reports a battery change, where v0.2.0 gave only the
+  `final.power` / `final.battery` facts. Its `driver` fact now comes from the joystick GUID instead of the device
+  path, which gives the same `hidapi` / `evdev` answers on Linux. `tester/sdl3_compare.py` on the Raspberry Pi 4
+  (esp32dev `sinput`, hid-generic and linux-hid-sinput 0.4.5) gives the same 108 checks and 29 gaps as with v0.2.0.
 
 ### Fixed
 

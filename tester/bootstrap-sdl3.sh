@@ -26,13 +26,13 @@ case ${1:-} in
   *) echo "unknown arg: $1" >&2; exit 2 ;;
 esac
 
-# Per OS (and on Linux per arch): the release, its tarball and that tarball's sha256. Linux stays on v0.2.0, what
-# the rig's SDL3 lane was checked with; v0.3.0 added the macOS builds.
+# Per OS (and on Linux per arch): the release, its tarball and that tarball's sha256. v0.3.0 added the macOS builds
+# and a "power" event on each battery change SDL reports (v0.2.0 gave only the final.power / final.battery facts).
 case $(uname -s)/$(uname -m) in
   Linux/x86_64)
-    TAG=v0.2.0 arch=amd64 sha=6dc837f8ec292d9d8b1f59d3fe190a33ccbcffd89a4a6de86d45299dda1e0a08 ;;
+    TAG=v0.3.0 arch=amd64 sha=4d10f84ded3ee6f64c3d7e149915f401f13639511ba5e5504c74e5e10b83054e ;;
   Linux/aarch64 | Linux/arm64)
-    TAG=v0.2.0 arch=arm64 sha=8906701cf175754a84c762b24e2d12b8b5badb0e1a34008e9c24f1d395188b6b ;;
+    TAG=v0.3.0 arch=arm64 sha=055e3454b75d3fc6eccbe26e44b97d49e7c3ed377d6566c86fc77709936e6804 ;;
   Darwin/x86_64 | Darwin/arm64)
     TAG=v0.3.0 arch=universal sha=8364fa2a122b4f9a10c442264777b9059438ab417f5f9fb612ba7bfcede86594 ;;
   *) echo "sdl3: no release build for $(uname -s) $(uname -m)" >&2; exit 2 ;;
