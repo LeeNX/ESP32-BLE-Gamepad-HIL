@@ -66,7 +66,11 @@ still shows it: such an entry still explains the gap there, and a match is
 plain `ok`. The exit code is 0 whatever the gaps. The observer
 matrix runs it in the `sinput` BlueZ lane right after `sinput_hil.py` (own log
 `*-sdl3-*.log`, an `INFO … lane=sdl3` verdict line, and a path table in the
-job summary). `HIL_SDL3=0` skips it.
+job summary). `HIL_SDL3=0` skips it. The job summary's SDL3 section links to
+the run's **SInput report**, `sinput-report.md` (`host/hil/sinputreport.py`, an
+unzipped artifact of its own). It lists each path's gaps grouped by the `KNOWN`
+reason, so evdev@sinput's list is what SDL's evdev backend still lacks. It also
+has the path table and `sinput_hil.py`'s `GAP` lines.
 
 Setup is per user, no sudo: `tester/bootstrap-sdl3.sh` downloads the pinned
 release (tag + sha256 in the script) to `~/sdl3/current`. The matrix runs it

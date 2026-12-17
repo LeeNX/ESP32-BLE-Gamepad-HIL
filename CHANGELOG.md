@@ -25,6 +25,15 @@ What a bump means:
   sweep recorded the interval, against a 5-100 ms sanity bound, under a comment saying the library requests none.
   mimir's UB500 grants 7.5 ms, the Pi 4's Broadcom 8.75 ms (checked on rp4b-ble-hil). An all-zero `PEERINFO?` on
   a live link is NimBLE-Arduino 2.6.0's `getPeerInfo()` slot bug: an xfail.
+- **SInput report, linked from the bp32 job summary** (`host/hil/sinputreport.py`). For each sinput BlueZ lane:
+  the SDL3 comparison's gaps per path, grouped by the `KNOWN` reason (new gaps and known gaps that now match
+  apart), the path table, and `sinput_hil.py`'s driver `GAP` lines. `hil.yml` uploads it unzipped as
+  `sinput-report.md`, its own artifact, and `matrixsummary.py --sinput-report URL` links it from the SDL3 section.
+  Until now the summary only named the `*-sdl3-*.log` inside the zipped `hil-results-bp32`.
+- **Linkable job-summary sections.** Each heading the summary scripts write ends in a 🔗 anchor
+  (`host/hil/mdanchor.py`), as do the SDL3 section's per-gamepad blocks, so a section can be linked from an issue.
+  The ids are prefixed with the job (`HIL_ANCHOR` in `hil.yml`: `bp32-sdl3`, `x64-rig-health`, `arm64-mcu-health`),
+  since one run page shows every job's summary, and don't change with a heading's counts.
 
 ### Changed
 

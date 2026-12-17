@@ -1,12 +1,13 @@
 """Markdown summary of an observer-matrix run (tester/test-matrix.sh), for CI's job summary.
 
-    python3 host/hil/matrixsummary.py results/
+    python3 host/hil/matrixsummary.py results/ [--sinput-report URL]
 
 Reads results/matrix-verdicts.md (the last `## matrix` section: one verdict line per lane, or an ABORT), the failed
 lanes' failure lines from their results/matrix/*.log (so the summary names what failed, not just a count), and the
 Bluepad32 lanes' GAP lines from results/matrix/*-bp32-*.log -- inputs Bluepad32 doesn't expose, which aren't failures
 but are the observer's findings -- and the sinput lane's report-only SDL3 compare (its INFO line and the path table
-from results/matrix/*-sdl3-*.log). Exits 1 if any lane failed or the run aborted, 2 if there's no matrix result at all.
+from results/matrix/*-sdl3-*.log, under a link to the full SInput report when --sinput-report gives its URL: see
+host/hil/sinputreport.py). Exits 1 if any lane failed or the run aborted, 2 if there's no matrix result at all.
 """
 
 import pathlib
@@ -14,8 +15,10 @@ import re
 import sys
 
 try:
+    from hil.mdanchor import heading, link
     from hil.summarize import flash_totals
 except ImportError:  # run as a script (hil.yml: python3 host/hil/matrixsummary.py results/)
+    from mdanchor import heading, link
     from summarize import flash_totals
 
 _SDL3 = re.compile(
@@ -81,18 +84,19 @@ def _slots(tok):
     return " · ".join(out)
 
 
-def render(results_dir):
-    """(markdown, exit code)."""
+def render(results_dir, sinput_report=None):
+    """(markdown, exit code). `sinput_report`: the SInput report's URL, linked from the SDL3 section."""
     results = pathlib.Path(results_dir)
     verdicts = results / "matrix-verdicts.md"
     run = last_run(verdicts.read_text()) if verdicts.exists() else []
     if not run:
         return (
-            "## Observer matrix\n\nNo matrix result: it didn't run, or produced nothing (see the step log).\n",
+            heading(2, "Observer matrix")
+            + "\n\nNo matrix result: it didn't run, or produced nothing (see the step log).\n",
             2,
         )
 
-    out = ["## Observer matrix", "", f"`{run[0][3:].strip()}`", ""]
+    out = [heading(2, "Observer matrix"), "", f"`{run[0][3:].strip()}`", ""]
     rows, aborts, failed, logs, why, sdl3 = [], [], False, set(), [], []
     for ln in run[1:]:
         m = _SDL3.match(ln)
@@ -132,7 +136,7 @@ def render(results_dir):
     out += [totals, ""] if totals else []
 
     if why:
-        out += ["### Failures", ""]
+        out += [heading(3, "Failures"), ""]
         for cell, log in why:
             lines = failures(results / "matrix" / log)
             out += [f"**{cell}** (`matrix/{log}` in the hil-results-bp32 artifact)", "", "```"]
@@ -142,7 +146,7 @@ def render(results_dir):
     found = gaps(results / "matrix", logs)
     if found:
         out += [
-            "### Bluepad32 gaps",
+            heading(3, "Bluepad32 gaps"),
             "",
             "Inputs the gamepad sends that Bluepad32 doesn't expose (not failures):",
             "",
@@ -150,18 +154,25 @@ def render(results_dir):
         for profile in sorted(found):
             out += [f"- **{profile}**: " + "; ".join(found[profile])]
         out.append("")
-    out += sdl3_section(results / "matrix", sdl3)
+    out += sdl3_section(results / "matrix", sdl3, sinput_report)
     return "\n".join(out), 1 if failed else 0
 
 
-def sdl3_section(matrix_dir, infos):
+def sdl3_section(matrix_dir, infos, sinput_report=None):
     """tester/sdl3_compare.py's results (report-only, never a failure): its summary line and path table per lane."""
     if not infos:
         return []
-    out = ["### SDL3: HIDAPI vs evdev (report-only)", ""]
+    out = [heading(3, "SDL3: HIDAPI vs evdev (report-only)", anchor="sdl3"), ""]
+    if sinput_report:
+        out += [
+            f"📄 [SInput report]({sinput_report}): every gap by path and reason, and the sinput driver's own GAP lines.",
+            "",
+        ]
     for m in infos:
         log = matrix_dir / f"obs-{m['obs']}-{m['profile']}-sdl3-{m['pad']}.log"
-        out += [f"**{m['pad']}** (observer {m['obs']}): {m['rest']}", ""]
+        anchor = link(f"sdl3 {m['pad']} {m['obs']}")
+        pad = f"**{m['pad']}** (observer {m['obs']}) {anchor}"
+        out += [f"{pad}: {m['rest']}", ""]
         table, legend = [], ""
         if log.exists():
             in_table = False
@@ -177,10 +188,14 @@ def sdl3_section(matrix_dir, infos):
 
 
 def main(argv):
-    if len(argv) != 2:
-        print("usage: matrixsummary.py <results dir>", file=sys.stderr)
+    args = argv[1:]
+    url = None
+    if len(args) == 3 and args[1] == "--sinput-report":
+        args, url = args[:1], args[2] or None
+    if len(args) != 1:
+        print("usage: matrixsummary.py <results dir> [--sinput-report URL]", file=sys.stderr)
         return 2
-    md, rc = render(argv[1])
+    md, rc = render(args[0], url)
     print(md)
     return rc
 

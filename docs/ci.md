@@ -33,7 +33,7 @@ self-hosted runner, no inbound ports on your network:
   | target | BLE central | what | check | artifact |
   |---|---|---|---|---|
   | **x64** | the rig (mimir: x86_64, Ubuntu, UB500) | the suite: `test-all.sh --by-board` (push) or `--bench` (schedule); `minimal maxfeat sinput` on a push, `+ specials` on the schedule, or the `profiles` input | HIL x64 | `hil-results` |
-  | **bp32** | each board in turn, as a Bluepad32 observer | the observer matrix, `tester/test-matrix.sh`: quick (1 rotation, sinput) or full (schedule); dispatch `matrix` | (the job's exit code) | `hil-results-bp32` |
+  | **bp32** | each board in turn, as a Bluepad32 observer | the observer matrix, `tester/test-matrix.sh`: quick (1 rotation, sinput) or full (schedule); dispatch `matrix` | (the job's exit code) | `hil-results-bp32`, `sinput-report.md` |
   | **arm64** | a Raspberry Pi 3B+ (arm64, Raspberry Pi OS, Broadcom) | `tester/ci-arm64.sh`: per board the suite + 3 fresh-pair / kept-bond-reconnect rounds; `maxfeat` on a push, `minimal maxfeat sinput` on the schedule, or `arm64_profiles` | HIL arm64 | `hil-results-arm64` |
 
   Each brings up an **ephemeral Tailscale node** for the job
@@ -48,6 +48,12 @@ self-hosted runner, no inbound ports on your network:
   gates like x64 while the repo variable `HIL_ARM64_GATE` is `true` (it has
   been since 2026-12-17). Unset it and arm64 is report-only: its check goes
   red, the workflow doesn't.
+
+Every section of a job summary ends in a 🔗 link to itself: click it and the
+address bar holds a link to that section, to paste into an issue or a chat. The
+ids carry the job's name, from `HIL_ANCHOR` (`host/hil/mdanchor.py`), because a
+run page shows all three jobs' summaries: `#user-content-bp32-sdl3` is the
+bp32 job's SDL3 section and `#user-content-x64-rig-health` x64's rig health.
 
 Each target's job summary opens with its **BLE host** (`host/hil/hostsummary.py`:
 host name, arch, distro, kernel, BlueZ, controller), and the arm64 one with the

@@ -49,6 +49,11 @@ import xml.etree.ElementTree as ET
 from collections import defaultdict
 from pathlib import Path
 
+try:
+    from hil.mdanchor import heading
+except ImportError:  # run as a script: host/hil itself is on sys.path, not host/
+    from mdanchor import heading
+
 # skip reasons that are the suite working as intended -- counted, never listed
 ROUTINE_SKIP = (
     "not in this profile",
@@ -243,7 +248,7 @@ def render(bundles, areas, failures, gap_skips, run_seconds=None, flash_line="",
     if tot["xfail"]:
         head += f" · {tot['xfail']} xfailed"
     n = len(bundles)
-    out = [f"## {title} — {n} bundle{'' if n == 1 else 's'} · {head}", ""]
+    out = [heading(2, f"{title} — {n} bundle{'' if n == 1 else 's'} · {head}", anchor=title), ""]
 
     out += [
         "| board / profile | pass | fail | skip | xfail | retries | flash | test time | wall time |",
@@ -270,7 +275,7 @@ def render(bundles, areas, failures, gap_skips, run_seconds=None, flash_line="",
         by_board[board]["wall"] += b["time"] + b["overhead"]
     if len(by_board) > 1 or next(iter(by_board.values()))["n"] > 1:
         out += [
-            "### Test time per MCU",
+            heading(3, "Test time per MCU"),
             "",
             "| MCU | bundles | test time | wall time |",
             "|---|---:|---:|---:|",
@@ -291,7 +296,12 @@ def render(bundles, areas, failures, gap_skips, run_seconds=None, flash_line="",
             note += " (sum > batch total -- boards likely ran in parallel lanes.)"
         out += [note, ""]
 
-    out += ["### By feature area", "", "| area | pass | fail | skip |", "|---|---:|---:|---:|"]
+    out += [
+        heading(3, "By feature area"),
+        "",
+        "| area | pass | fail | skip |",
+        "|---|---:|---:|---:|",
+    ]
     for area in sorted(areas):
         a = areas[area]
         mark = "✅" if a["fail"] == 0 else "❌"
