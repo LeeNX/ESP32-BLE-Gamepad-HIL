@@ -18,6 +18,15 @@ What a bump means:
 
 ## [Unreleased]
 
+### Changed
+
+- **SDL3 comparison: two known gaps the current library fixed no longer show as `FIXED?`.** `fact:trigger_rest`
+  (triggers at 16383 at rest) matches on all four paths and `fact:battery` (plug status UNKNOWN) on both hidapi paths
+  with library `165dfb31`, which left `fixed?=6` on every run. Their `KNOWN` entries in `host/hil/sdl3probe.py` are now
+  marked `OLDER_LIBRARY`: they still explain the gap against an older library (a `known` gap on the rig, an xfail on
+  the desktop), and a match is plain `ok`. The evdev paths, which still read the battery as unknown with the fixed
+  library, get their own `fact:battery` entry.
+
 ### Fixed
 
 - **A board that stops reading its serial console no longer hangs the run.** `SerialDev` flushed each command
