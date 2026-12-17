@@ -1,5 +1,8 @@
 """BEGIN -> connected -> evdev node appears with a sane capability set."""
 
+import time
+
+import pytest
 from evdev import ecodes
 
 from hil.evdev_utils import HAT_ABS_CODES
@@ -106,3 +109,36 @@ def test_all_input_nodes_listed(all_nodes, rigcfg):
     names = [d.name for d in all_nodes]
     assert names, "no /dev/input nodes matched the DUT name"
     print("DUT nodes:", names)
+
+
+# What ESP32-BLE-Gamepad asks every host for once the link is encrypted (BleConnectionStatus::requestConnParams:
+# updateConnParams(6, 7, 0, 600), the library's default ConnParamsRequest::AfterEncryption; no rig profile changes
+# it): a 7.5-8.75 ms interval, in 1.25 ms units, and no slave latency.
+REQUESTED_INTERVAL_MS = (7.5, 8.75)
+
+
+def test_conn_params_granted(connected_dut, bt_mac):
+    """The host granted the low-latency parameters the library asks for. They set the latency floor and the
+    one-report-per-event ceiling, so a request that stopped working would otherwise only show as drift in the
+    weekly bench. mimir's UB500 grants 7.5 ms, the Pi 4's Broadcom 8.75 ms.
+
+    NimBLE-Arduino 2.6.0's getPeerInfo(index) returns the wrong slot when the live link isn't in slot 0, so
+    PEERINFO? reads all zeros although the link is up (docs/TODO.md "NimBLE-Arduino"): that's an xfail, not a
+    pass."""
+    connected_dut.wait_connected(timeout=30)
+    lo, hi = REQUESTED_INTERVAL_MS
+    # The request goes out after encryption: give the host a moment to apply it.
+    deadline = time.monotonic() + 5
+    while True:
+        peer = connected_dut.peer_info()
+        if lo <= peer["interval_ms"] <= hi or time.monotonic() > deadline:
+            break
+        time.sleep(0.5)
+    if peer["interval_ms"] == 0 and peer["mtu"] == 0:
+        pytest.xfail(
+            f"PEERINFO? all zeros on a live link: NimBLE-Arduino getPeerInfo() slot bug ({peer})"
+        )
+    assert lo <= peer["interval_ms"] <= hi, (
+        f"connection interval {peer['interval_ms']} ms, the library asks for {lo}-{hi} ms ({peer})"
+    )
+    assert peer["latency"] == 0, f"slave latency {peer['latency']}, the library asks for 0 ({peer})"

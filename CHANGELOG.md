@@ -18,8 +18,19 @@ What a bump means:
 
 ## [Unreleased]
 
+### Added
+
+- **`test_conn_params_granted`** (`host/tests/test_connection.py`, every run): the host granted the 7.5-8.75 ms
+  interval and zero slave latency the library asks for once the link is encrypted. Until now only the `--bench`
+  sweep recorded the interval, against a 5-100 ms sanity bound, under a comment saying the library requests none.
+  mimir's UB500 grants 7.5 ms, the Pi 4's Broadcom 8.75 ms (checked on rp4b-ble-hil). An all-zero `PEERINFO?` on
+  a live link is NimBLE-Arduino 2.6.0's `getPeerInfo()` slot bug: an xfail.
+
 ### Changed
 
+- **`firmware/platformio.ini` pins `h2zero/NimBLE-Arduino@~2.6.0`** (was unpinned). Builds took the latest release
+  unchosen; NimBLE's `master` carries `[Breaking]` callback changes for its next release. Patch releases still come
+  in. The change to the file also moves the CI PlatformIO cache key, so the first build after it is a cold one.
 - **SDL3 comparison: the seven `evdev@hid-generic` gaps are known, with their cause.** hid-generic numbers SInput's
   buttons and axes in report order, and SDL guesses a Linux/Xbox mapping for that evdev device: Back arrives as
   `BTN_TRIGGER_HAPPY2` (left out of the guess), dpad up as `BTN_WEST` (read as `y`), the right stick X as `ABS_Z` and
