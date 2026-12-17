@@ -14,7 +14,7 @@
 # Gatekeeper doesn't stop the unsigned build. Runs under macOS's bash 3.2: no associative arrays.
 set -euo pipefail
 
-SDL_VERSION=3.4.18
+SDL_VERSION=3.4.22
 REPO=https://github.com/LeeNX/sdl3-sinput-probe
 ROOT=${HIL_SDL3_ROOT:-$HOME/sdl3}
 
@@ -28,18 +28,21 @@ esac
 
 # Per OS (and on Linux per arch): the release, its tarball and that tarball's sha256. v0.3.0 added the macOS builds
 # and a "power" event on each battery change SDL reports (v0.2.0 gave only the final.power / final.battery facts).
+# v0.4.0-rc1 (a prerelease): SDL 3.4.22, and on Linux its "patched" build, where SDL's evdev backend drives the sinput
+# driver's RGB/player LEDs and reads its battery (LeeNX/SDL sinput-evdev-sysfs-3.4; the release's plain trixie
+# tarballs are the same SDL without it). macOS takes the plain release: there is no evdev there.
 case $(uname -s)/$(uname -m) in
   Linux/x86_64)
-    TAG=v0.3.0 arch=amd64 sha=4d10f84ded3ee6f64c3d7e149915f401f13639511ba5e5504c74e5e10b83054e ;;
+    TAG=v0.4.0-rc1 arch=amd64 sha=7bb158d77184830d879a195211cc75f9c7e13f659513c4e18496d985efb3141c ;;
   Linux/aarch64 | Linux/arm64)
-    TAG=v0.3.0 arch=arm64 sha=055e3454b75d3fc6eccbe26e44b97d49e7c3ed377d6566c86fc77709936e6804 ;;
+    TAG=v0.4.0-rc1 arch=arm64 sha=ce0b2daf53c984563478448399746ab98f42fe33b273377f2db877b58c3d4512 ;;
   Darwin/x86_64 | Darwin/arm64)
-    TAG=v0.3.0 arch=universal sha=8364fa2a122b4f9a10c442264777b9059438ab417f5f9fb612ba7bfcede86594 ;;
+    TAG=v0.4.0-rc1 arch=universal sha=c079040a720ea81c305305054fff97bc87e287dee5547173f5eccc3399c19bea ;;
   *) echo "sdl3: no release build for $(uname -s) $(uname -m)" >&2; exit 2 ;;
 esac
 case $(uname -s) in
   Darwin) name="sdl3-$SDL_VERSION-macos-$arch.tar.gz" ;;
-  *) name="sdl3-$SDL_VERSION-trixie-$arch.tar.gz" ;;
+  *) name="sdl3-$SDL_VERSION-patched-trixie-$arch.tar.gz" ;;
 esac
 dir="$ROOT/sdl3-$SDL_VERSION-$TAG"
 probe="$dir/bin/sdl3probe"

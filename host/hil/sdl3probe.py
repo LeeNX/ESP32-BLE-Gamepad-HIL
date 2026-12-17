@@ -177,11 +177,14 @@ KNOWN = [
         " rest, for the same reason: SInput's released trigger is -32768, the library sends 0",
         OLDER_LIBRARY,
     ),
+    # SDL's evdev backend reads the battery and drives the RGB/player LEDs through the sinput driver's power_supply
+    # and LED class devices: sdl3-sinput-probe v0.4.0-rc1's Linux build carries that patch (LeeNX/SDL
+    # sinput-evdev-sysfs-3.4). hid-generic has neither, and an older probe shows these on evdev@sinput too.
     (
-        "evdev@*",
+        "evdev@hid-generic",
         "fact:battery",
         "power=unknown battery=-1",
-        "no battery on the evdev path: SDL reads power unknown there whatever plug status the library sends",
+        "hid-generic exposes no power_supply for SInput's battery, so SDL's evdev backend has nothing to read",
     ),
     (
         "*",
@@ -221,8 +224,18 @@ KNOWN = [
         "SDL's evdev backend has no touchpad support (the sinput driver's touchpad device goes unused)",
     ),
     ("evdev@*", "step:TOUCH*", "saw no events", "no touchpad on the evdev path"),
-    ("evdev@*", "out:led", "sdl=0 ", "SDL's evdev backend has no LED path"),
-    ("evdev@*", "out:player", "recv=0", "SDL's evdev backend has no player-LED path"),
+    (
+        "evdev@hid-generic",
+        "out:led",
+        "sdl=0 ",
+        "hid-generic registers no LED class device for SDL's evdev backend",
+    ),
+    (
+        "evdev@hid-generic",
+        "out:player",
+        "recv=0",
+        "hid-generic registers no player LED class devices for SDL's evdev backend",
+    ),
     (
         "evdev@hid-generic",
         "out:rumble",

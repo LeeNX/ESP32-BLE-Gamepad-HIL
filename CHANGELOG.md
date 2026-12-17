@@ -20,6 +20,15 @@ What a bump means:
 
 ### Added
 
+- **SDL's evdev path gets the sinput driver's LEDs and battery** (`tester/sdl3_compare.py`'s `evdev@sinput`):
+  `tester/bootstrap-sdl3.sh` installs sdl3-sinput-probe v0.4.0-rc1, a prerelease (SDL 3.4.22, was v0.3.0 / 3.4.18).
+  On Linux it installs the release's `patched` build: SDL's evdev backend sets the RGB indicator and player LEDs
+  through the driver's LED class devices, and reads its `power_supply` (fork-only, LeeNX/SDL
+  `sinput-evdev-sysfs-3.4`). `fact:battery`, `out:led` and `out:player` now pass on `evdev@sinput`. Their `KNOWN`
+  entries now cover `evdev@hid-generic` only. On `evdev@sinput`, an older probe then shows `out:led` and
+  `out:player` as new gaps; run `tester/bootstrap-sdl3.sh`. Its `fact:battery` gap stays known, through the `*`
+  OLDER_LIBRARY battery entry. `out:led` there expects the driver's 6-bit scaling: `--led 10 20 30` arrives as
+  `2 5 7` (#169). macOS takes the plain 3.4.22 build.
 - **`test_conn_params_granted`** (`host/tests/test_connection.py`, every run): the host granted the 7.5-8.75 ms
   interval and zero slave latency the library asks for once the link is encrypted. Until now only the `--bench`
   sweep recorded the interval, against a 5-100 ms sanity bound, under a comment saying the library requests none.
