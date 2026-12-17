@@ -18,6 +18,8 @@ What a bump means:
 
 ## [Unreleased]
 
+## [0.15.0] — 2026-12-17
+
 ### Added
 
 - **`KNOWN`'s `OLDER_LIBRARY` entries check the board's library** (`host/hil/sdl3probe.py`): each names the
@@ -55,6 +57,12 @@ What a bump means:
 
 ### Changed
 
+- **`docs/bench/` re-taken for v0.15.0** (run 50077609763, library `165dfb31`, kernel 7.0.0-48, NimBLE-Arduino
+  pinned to `~2.6.0`): button medians within ~0.2 ms of the 2026-12-16 snapshot, except two. The esp32s3's fast
+  row moved from `minimal` (6.8 to 7.6 ms) to `default` (7.6 to 7.2 ms). esp32dev `default` is a one-interval
+  outlier at 14.65 ms (button) and 14.8 ms (axis), two connection intervals against ~7.6 ms on the board's other
+  rows: a run-level phase effect seen in earlier snapshots too. The esp32s3's clean rates are ~7–12 Hz higher, the
+  others within ~4 Hz; p99 moved both ways.
 - **arm64 gates.** The repo variable `HIL_ARM64_GATE` is `true` since 2026-12-17, so a red arm64 job fails the
   workflow like x64's. Its earlier red runs were not the lane: the 0/3 reconnects of 2026-12-16 were library builds
   before `dbcfecc0` (connection parameters requested before encryption, which broke Pi re-encryption; fixed in 0.9.1),
@@ -95,7 +103,6 @@ What a bump means:
   never ran on a signal. Now the wait's traps drop the marker, then run the caller's: its signal trap if it set one,
   then its EXIT trap with the exit status. A signal the caller ignores stays ignored. Edge cases from #114's review.
 - **The CI rig session exits 129 on HUP and 130 on INT** (`.github/actions/rig-session`), not 143 for every signal.
-
 - **`tester/rig-lock.sh` writes its pending and yield-request markers with `json.dumps`.** `HIL_RUN_WHO` went
   into them through `printf` unescaped, so a `"` or `\` in it made the marker invalid JSON, and `host/hil/soak.py`
   lost its `wait_s`. A leftover from #114's review.
@@ -1554,7 +1561,8 @@ descriptor + latency suite, and the Tailscale-based CI. Plus:
   `HIL_RIG_ENABLED=true` is set — so a fork with no tester wired gets a clean
   skipped run, not a failure on the missing Tailscale secret.
 
-[Unreleased]: https://github.com/LeeNX/ESP32-BLE-Gamepad-HIL/compare/v0.14.0...HEAD
+[Unreleased]: https://github.com/LeeNX/ESP32-BLE-Gamepad-HIL/compare/v0.15.0...HEAD
+[0.15.0]: https://github.com/LeeNX/ESP32-BLE-Gamepad-HIL/releases/tag/v0.15.0
 [0.14.0]: https://github.com/LeeNX/ESP32-BLE-Gamepad-HIL/releases/tag/v0.14.0
 [0.13.0]: https://github.com/LeeNX/ESP32-BLE-Gamepad-HIL/releases/tag/v0.13.0
 [0.12.0]: https://github.com/LeeNX/ESP32-BLE-Gamepad-HIL/releases/tag/v0.12.0
