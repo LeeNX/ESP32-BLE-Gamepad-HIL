@@ -3,12 +3,14 @@
 // rig's host firmware (leenx-foss/antBot-hil host/), minus its NuS and OTA, which the observer never used.
 //
 // Output:
-//   HIL ready idx=<n> type=<type> vid=<hex> pid=<hex> name="<name>"
+//   HIL ready idx=<n> type=<type> vid=<hex> pid=<hex> addr=<addr> name="<name>"
 //   HIL state idx=<n> btn=<hex> misc=<hex> dpad=<hex> lx=<n> ly=<n> rx=<n> ry=<n> brake=<n> thr=<n> bat=<n>
 //             ax=<n> ay=<n> az=<n> gx=<n> gy=<n> gz=<n>    (accel in mm/s^2, gyro in mrad/s, Bluepad32's frame)
 //   HIL features proto=<n> caps0=<hex> caps1=<hex> poll=<us> accel=<g> gyro=<dps>   (or "HIL features none")
 //   HIL extra_info <Bluepad32 parser's device_extra_info text>   (or "HIL extra_info none"; follows every features line)
 //   HIL discovered addr=<addr> name="<name>" | HIL connected idx=<n> | HIL disconnected idx=<n>
+//   HIL rejected idx=<n> addr=<addr> name="<name>"   (a device that isn't the allowed address, refused at ready)
+//   HIL dropped idx=<n> addr=<addr>                  (a connected device that `allow` no longer admits)
 //   HIL init-complete | HIL version <version>
 //   HIL ok <command> | HIL err <reason>
 //
@@ -25,7 +27,8 @@
 //   statusled on|off|<r> <g> <b>   manual status-LED colour until the next other command (wiring check)
 //   rumble <weak> <strong> <ms>   dual rumble, magnitudes 0..255, for ms milliseconds (0 = stop)
 //   features?           print the device's feature response, then its extra_info line
-//   allow <addr>|any    only pair with this Bluetooth address (any = clear the filter)
+//   allow <addr>|any    only pair with this Bluetooth address (any = clear the filter); drops any other device
+//                       already connected
 //   SLOTS?              OTA app slots: HIL slots running=<n> boot=<n> count=<n> <i>=<sha256>/<state>/<proj>/<ver>
 //   BOOT <n> [WIPE]     boot OTA slot n next (WIPE: erase NVS too), reply HIL ok boot <n>, restart
 //                       (multi-slot PoC, docs/multislot-ota.md; same commands as hil_runner)
@@ -38,6 +41,9 @@
 // with "HILpad" (the rig's gamepads), or that advertise no name at all (which a rig gamepad can do before its scan
 // response arrives), are ignored, so the observer only takes the gamepad bp32_hil.py allows. A default address can be
 // baked in with -DHIL_ALLOW_ADDR="AA:BB:..".
+// The address is checked three times: at discovery (scan), at ready (which also covers a connection that didn't come
+// from the scan), and when `allow` is set (dropping a device taken before it: any other gamepad in range that isn't
+// named HILpad*, such as a developer's desk board, can connect in the moments between boot and `allow`).
 //
 // Device names are printed with '"', '\' and non-printable characters replaced by '?', so a nearby device's name
 // can't break a line or inject one. The observer is a BLE central only: it doesn't enable Bluepad32's BLE service.
@@ -179,6 +185,23 @@ static void print_help(void) {
         printf("%s\n", lines[i]);
 }
 
+// True when addr passes the allow filter (or there is none).
+static bool addr_allowed(bd_addr_t addr) {
+    return !g_allow_addr[0] || strcasecmp(bd_addr_to_str(addr), g_allow_addr) == 0;
+}
+
+// Disconnect every connected device the allow filter no longer admits: one that connected before `allow` was set.
+// Its "HIL disconnected" line follows when the link goes down.
+static void drop_disallowed(void) {
+    for (int i = 0; i < CONFIG_BLUEPAD32_MAX_DEVICES; i++) {
+        uni_hid_device_t* d = uni_hid_device_get_instance_for_idx(i);
+        if (d && uni_bt_conn_is_connected(&d->conn) && !addr_allowed(d->conn.btaddr)) {
+            printf("HIL dropped idx=%d addr=%s\n", i, bd_addr_to_str(d->conn.btaddr));
+            uni_bt_disconnect_device_safe(i);
+        }
+    }
+}
+
 static void handle_command(char* line) {
     unsigned a, b, c;
     char addr[32], extra[8];
@@ -283,6 +306,7 @@ static void handle_command(char* line) {
             return;
         }
         printf("HIL ok allow %s\n", g_allow_addr[0] ? g_allow_addr : "any");
+        drop_disallowed();
     } else {
         hil_err("unknown command");
     }
@@ -321,7 +345,7 @@ static uni_error_t hil_on_device_discovered(bd_addr_t addr, const char* name, ui
     ARG_UNUSED(rssi);
 
     if (g_allow_addr[0]) {
-        if (strcasecmp(bd_addr_to_str(addr), g_allow_addr) != 0)
+        if (!addr_allowed(addr))
             return UNI_ERROR_IGNORE_DEVICE;
     } else if (!name || !name[0] || strncmp(name, HIL_IGNORE_NAME_PREFIX, strlen(HIL_IGNORE_NAME_PREFIX)) == 0) {
         return UNI_ERROR_IGNORE_DEVICE;
@@ -351,13 +375,21 @@ static void hil_on_device_disconnected(uni_hid_device_t* d) {
 }
 
 static uni_error_t hil_on_device_ready(uni_hid_device_t* d) {
+    char safe[64];
+    // A connection that didn't come through the scan (the gamepad reconnecting on its own) never met the discovery
+    // filter. Refusing here makes Bluepad32 disconnect and delete the device.
+    if (!addr_allowed(d->conn.btaddr)) {
+        printf("HIL rejected idx=%d addr=%s name=\"%s\"\n", uni_hid_device_get_idx_for_instance(d),
+               bd_addr_to_str(d->conn.btaddr), safe_name(d->name, safe, sizeof(safe)));
+        return UNI_ERROR_IGNORE_DEVICE;
+    }
     if (!g_dev)
         g_dev = d;
     set_ready(d, true);
     update_led_state();
-    char safe[64];
-    printf("HIL ready idx=%d type=%d vid=0x%04x pid=0x%04x name=\"%s\"\n", uni_hid_device_get_idx_for_instance(d),
-           (int)d->controller_type, d->vendor_id, d->product_id, safe_name(d->name, safe, sizeof(safe)));
+    printf("HIL ready idx=%d type=%d vid=0x%04x pid=0x%04x addr=%s name=\"%s\"\n",
+           uni_hid_device_get_idx_for_instance(d), (int)d->controller_type, d->vendor_id, d->product_id,
+           bd_addr_to_str(d->conn.btaddr), safe_name(d->name, safe, sizeof(safe)));
     print_features(d);
     return UNI_ERROR_SUCCESS;
 }

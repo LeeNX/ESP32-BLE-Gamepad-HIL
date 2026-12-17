@@ -121,6 +121,10 @@ class Bluepad32:
             self.rst.open()
         self.lock = threading.Lock()
         self.state, self.ready, self.features, self.log = None, None, None, []
+        # The gamepad's address once `allow` is sent: a "HIL ready" for any other device (one that connected before the
+        # filter was set, which the observer then drops) isn't the gamepad being ready. An observer image older than
+        # the addr= field gives no address: its line is taken as before.
+        self.want_addr = ""
         # "HIL extra_info": the parser's device_extra_info text, None for "none", NO_EXTRA_INFO until a line arrives
         # (an observer built against Bluepad32 older than 5.0.0-beta1 never prints one).
         self.extra_info = NO_EXTRA_INFO
@@ -143,7 +147,13 @@ class Bluepad32:
                     if line.startswith("HIL state"):
                         self.state = {k: int(v, 0) for k, v in re.findall(r"(\w+)=(-?\w+)", line)}
                     elif line.startswith("HIL ready"):
-                        self.ready = line
+                        if not self._addr_mismatch(line, self.want_addr):
+                            self.ready = line
+                    elif line.startswith("HIL disconnected") and self.ready:
+                        # The ready device left (the observer dropped it, or its link went): wait for the next one.
+                        idx = re.search(r"\bidx=(\d+)", line)
+                        if idx and re.search(rf"\bidx={idx[1]}\b", self.ready):
+                            self.ready = None
                     elif line.startswith("HIL extra_info "):
                         text = line[len("HIL extra_info ") :]
                         self.extra_info = None if text == "none" else text
@@ -155,6 +165,18 @@ class Bluepad32:
                         )
                 except ValueError:
                     continue
+
+    @staticmethod
+    def _addr_mismatch(line, want):
+        got = re.search(r"\baddr=(\S+)", line)
+        return bool(want and got and got[1].lower() != want.lower())
+
+    def set_want_addr(self, addr):
+        # A device already ready that isn't the gamepad: the observer is about to drop it.
+        with self.lock:
+            self.want_addr = addr
+            if self.ready and self._addr_mismatch(self.ready, addr):
+                self.ready = None
 
     def release_reset(self):
         self.ser.rts = False
@@ -303,11 +325,16 @@ cmd("RESET")
 
 bp = Bluepad32(args.bp32_port, args.bp32_reset_port)
 time.sleep(0.5)
+booted = bp.mark()
 bp.release_reset()
 section("Bluepad32 pairs with the gamepad")
 if addr:
-    # The observer ignores HILpad* names until told otherwise; its filter runs on every advertisement.
-    time.sleep(2.5)
+    # The observer ignores HILpad* names until told otherwise; its filter runs on every advertisement. Until `allow`
+    # arrives it takes any other gamepad in range (a desk board named "HILmac c3" did, on 2026-12-17), so send it as
+    # soon as the console is up: "HIL init-complete", or 2.5 s on a board that doesn't reset here. The observer drops
+    # a device that connected before it, and refuses any other at ready.
+    bp.wait_for("HIL init-complete", booted, timeout=2.5)
+    bp.set_want_addr(addr)
     m = bp.mark()
     bp.send(f"allow {addr}")
     check("Bluepad32: allow filter set", bp.wait_for("HIL ok allow", m) is not None)
@@ -315,6 +342,10 @@ for _ in range(90):
     if bp.ready:
         break
     time.sleep(1)
+with bp.lock:
+    for line in bp.log[booted:]:
+        if line.startswith(("HIL dropped", "HIL rejected")):
+            print(f"      {line}  (another device in range, not the gamepad)")
 print(f"      {bp.ready}")
 m = bp.mark()
 bp.send("version?")
