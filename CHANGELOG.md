@@ -46,6 +46,9 @@ What a bump means:
 
 ### Fixed
 
+- **`tester/rig-lock.sh` writes its pending and yield-request markers with `json.dumps`.** `HIL_RUN_WHO` went
+  into them through `printf` unescaped, so a `"` or `\` in it made the marker invalid JSON, and `host/hil/soak.py`
+  lost its `wait_s`. A leftover from #114's review.
 - **A board that stops reading its serial console no longer hangs the run.** `SerialDev` flushed each command
   with pyserial's `flush()` (`tcdrain()`), which has no time limit. An esp32c3 whose USB console had stopped reading
   hung a desktop unattended run in it, holding the lock that every board's agent shares. Writes and flushes now give

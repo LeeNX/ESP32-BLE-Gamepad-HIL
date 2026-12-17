@@ -398,8 +398,8 @@ a few minutes of a CI run asking for it.
 - [ ] **Leftovers from #114's review** (Vortex on 1696b7b), edge cases nothing
   hits today: a signal while `tester/rig-lock.sh` waits for the lock runs
   only the marker cleanup, not an EXIT trap the caller set first; the CI rig
-  session exits 143 on HUP and INT too; `HIL_RUN_WHO` goes into the marker
-  JSON unescaped (a `"` makes it invalid, and the marker loses `wait_s`).
+  session exits 143 on HUP and INT too. (`HIL_RUN_WHO` going into the
+  marker JSON unescaped is fixed.)
 - [~] **Scheduling and rotation.** A systemd timer on the rig (every ~10 min)
   starts or resumes a soak when the rig is idle, nothing is pending and the
   cooldown has passed. Rotate one board per day (by day of year, mod the
