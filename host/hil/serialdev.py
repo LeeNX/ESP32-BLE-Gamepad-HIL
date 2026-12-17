@@ -5,9 +5,19 @@ import time
 
 import serial
 
+try:
+    import termios
+except ImportError:  # Windows (the desktop suite): no termios
+    termios = None
+
 # flush() is tcdrain(): milliseconds normally. A board that has stopped reading its USB console (seen on an
 # esp32c3 after hours up: the port opens and takes writes, the drain never ends) would block it for ever.
 WRITE_TIMEOUT = 5.0
+
+# What an open attempt may raise for a port that's absent, busy or mid-reset: retried. pyserial's POSIX open() wraps
+# tcgetattr() failures in SerialException but not tcsetattr()'s, so a USB-CDC port that drops mid-reset (EIO) can
+# surface as termios.error, which isn't an OSError.
+PORT_ERRORS = (serial.SerialException, OSError) + ((termios.error,) if termios else ())
 
 # First token of every command reply. The boot banner ("HIL hil_runner ready
 # ...") is deliberately not here so it gets skipped like any other stray line.
@@ -100,7 +110,7 @@ class SerialDev:
                 # serial_for_url: a device path, or rfc2217://host:port for a
                 # board on another rig (tester/rfc2217_serve.py).
                 s = serial.serial_for_url(self.port, self.baud, **opts)
-            except (serial.SerialException, OSError) as e:  # noqa: BLE001
+            except PORT_ERRORS as e:
                 last[0] = repr(e)
                 return
             except Exception as e:  # noqa: BLE001 -- not a port that's absent or busy: retrying won't help
