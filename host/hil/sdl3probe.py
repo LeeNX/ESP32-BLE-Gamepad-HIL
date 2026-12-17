@@ -220,6 +220,36 @@ KNOWN = [
         "sdl=0 ",
         "hid-generic: no force-feedback usage in the SInput descriptor",
     ),
+    # Under hid-generic, SDL has no SInput mapping for the evdev device and guesses one from Linux gamepad
+    # conventions, while hid-generic just numbers SInput's buttons (usage n -> BTN_A + n-1, from the 17th on
+    # BTN_TRIGGER_HAPPY*) and axes in report order. linux-hid-sinput and SDL's own SInput driver (hidapi) map it.
+    (
+        "evdev@hid-generic",
+        "step:SPECIAL*",
+        "saw no events",
+        "hid-generic gives SInput's Back BTN_TRIGGER_HAPPY2, which SDL's guessed evdev mapping leaves out",
+    ),
+    (
+        "evdev@hid-generic",
+        "step:HAT*",
+        "saw y",
+        "SInput's dpad is buttons, not a hat: hid-generic gives dpad up BTN_WEST, which SDL's guessed evdev"
+        " mapping reads as y",
+    ),
+    (
+        "evdev@hid-generic",
+        "step:AXIS z 12345",
+        "saw lefttrigger",
+        "hid-generic gives SInput's right stick X ABS_Z, which SDL's guessed evdev mapping reads as the left"
+        " trigger (the Xbox layout)",
+    ),
+    (
+        "evdev@hid-generic",
+        "step:AXIS rx *",
+        "saw rightx",
+        "hid-generic gives SInput's left trigger ABS_RX, which SDL's guessed evdev mapping reads as the right"
+        " stick X (the Xbox layout)",
+    ),
 ]
 
 
