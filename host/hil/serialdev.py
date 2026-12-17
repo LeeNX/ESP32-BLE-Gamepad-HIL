@@ -212,18 +212,22 @@ class SerialDev:
         if self.stuck:
             raise SerialError(self.stuck)
         try:
-            self.ser.write((cmd + "\n").encode("ascii"))
-            if flush:
-                self._flush()
-        except serial.SerialTimeoutException as e:  # the board took nothing: reopening won't help
-            self._stall(f"write of {cmd!r} still blocked after {WRITE_TIMEOUT:g} s ({e})")
+            self._put(cmd, flush)
         except (serial.SerialException, OSError) as e:
             self._reopen()
             if not replay:
                 raise SerialError(f"write of {cmd!r} failed, not re-sent: {e}") from e
+            self._put(cmd, flush)
+
+    def _put(self, cmd, flush):
+        """Write one line and, with flush, wait for the board to take it. A write or flush that outlives WRITE_TIMEOUT
+        marks the port stuck and raises SerialError (see _flush()); other port errors go to the caller."""
+        try:
             self.ser.write((cmd + "\n").encode("ascii"))
-            if flush:
-                self._flush()
+        except serial.SerialTimeoutException as e:  # the board took nothing: reopening won't help
+            self._stall(f"write of {cmd!r} still blocked after {WRITE_TIMEOUT:g} s ({e})")
+        if flush:
+            self._flush()
 
     def _flush(self):
         """self.ser.flush() with a time limit. pyserial's write_timeout doesn't cover flush(), which is tcdrain() and
