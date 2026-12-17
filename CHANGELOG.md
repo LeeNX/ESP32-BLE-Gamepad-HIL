@@ -58,10 +58,11 @@ What a bump means:
 ### Changed
 
 - **`docs/bench/` re-taken for v0.15.0** (run 50077609763, library `165dfb31`, kernel 7.0.0-48, NimBLE-Arduino
-  pinned to `~2.6.0`): button medians within ~0.2 ms of the 2026-12-16 snapshot, except the esp32s3's fast row,
-  which moved from `minimal` (6.8 to 7.6 ms) to `default` (7.6 to 7.2 ms); the esp32s3's clean rates ~7–12 Hz higher, the others within ~4 Hz; p99
-  moved both ways. One one-interval outlier row: esp32dev `default` at 14.65 ms (button) and 14.8 ms (axis), two
-  connection intervals, a run-level phase effect seen in earlier snapshots too.
+  pinned to `~2.6.0`): button medians within ~0.2 ms of the 2026-12-16 snapshot, except two. The esp32s3's fast
+  row moved from `minimal` (6.8 to 7.6 ms) to `default` (7.6 to 7.2 ms). esp32dev `default` is a one-interval
+  outlier at 14.65 ms (button) and 14.8 ms (axis), two connection intervals against ~7.6 ms on the board's other
+  rows: a run-level phase effect seen in earlier snapshots too. The esp32s3's clean rates are ~7–12 Hz higher, the
+  others within ~4 Hz; p99 moved both ways.
 - **arm64 gates.** The repo variable `HIL_ARM64_GATE` is `true` since 2026-12-17, so a red arm64 job fails the
   workflow like x64's. Its earlier red runs were not the lane: the 0/3 reconnects of 2026-12-16 were library builds
   before `dbcfecc0` (connection parameters requested before encryption, which broke Pi re-encryption; fixed in 0.9.1),
