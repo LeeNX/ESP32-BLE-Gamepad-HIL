@@ -20,6 +20,16 @@ What a bump means:
 
 ### Fixed
 
+- **A board that stops reading its serial console no longer hangs the run.** `SerialDev` flushed each command
+  with pyserial's `flush()` (`tcdrain()`), which has no time limit. An esp32c3 whose USB console had stopped reading
+  hung a desktop unattended run in it, holding the lock that every board's agent shares. Writes and flushes now give
+  up after 5 s (`WRITE_TIMEOUT`) with a `SerialError` that says to reset or replug the board; later commands on that
+  port fail at once.
+- `host/tests/test_sinput_power.py`: `test_heartbeat_adds_nothing_while_input_flows` counted one report too many when
+  it ran first after the board connected (alone with `-k`, straight after a flash). linux-hid-sinput was still
+  binding: udev loads it a few seconds after hid-generic, it recreates the hidraw node, and its FEATURES command
+  makes a library with report-on-open (ESP32-BLE-Gamepad#375) send its report twice more. The fixture now waits for
+  the driver (`hil.sinput_driver.settle_driver()`), then for 2 s without a report, before the first test.
 - **The job summary's "Skipped — worth a look" box no longer lists the SInput power tests on every other profile.**
   `test_sinput_power.py` skips with "profile has no SInput power reporting (use --profile sinput)", which
   `summarize.py`'s `ROUTINE_SKIP` already treats as routine; the old reason put 90 entries in the box on a full run.
