@@ -18,6 +18,8 @@ What a bump means:
 
 ## [Unreleased]
 
+## [0.15.0] — 2026-12-17
+
 ### Added
 
 - **`KNOWN`'s `OLDER_LIBRARY` entries check the board's library** (`host/hil/sdl3probe.py`): each names the
@@ -1554,7 +1556,8 @@ descriptor + latency suite, and the Tailscale-based CI. Plus:
   `HIL_RIG_ENABLED=true` is set — so a fork with no tester wired gets a clean
   skipped run, not a failure on the missing Tailscale secret.
 
-[Unreleased]: https://github.com/LeeNX/ESP32-BLE-Gamepad-HIL/compare/v0.14.0...HEAD
+[Unreleased]: https://github.com/LeeNX/ESP32-BLE-Gamepad-HIL/compare/v0.15.0...HEAD
+[0.15.0]: https://github.com/LeeNX/ESP32-BLE-Gamepad-HIL/releases/tag/v0.15.0
 [0.14.0]: https://github.com/LeeNX/ESP32-BLE-Gamepad-HIL/releases/tag/v0.14.0
 [0.13.0]: https://github.com/LeeNX/ESP32-BLE-Gamepad-HIL/releases/tag/v0.13.0
 [0.12.0]: https://github.com/LeeNX/ESP32-BLE-Gamepad-HIL/releases/tag/v0.12.0
