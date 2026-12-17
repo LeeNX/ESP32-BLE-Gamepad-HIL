@@ -181,7 +181,7 @@ KNOWN = [
         "evdev@*",
         "fact:battery",
         "power=unknown battery=-1",
-        "no battery on the evdev path: SDL reads power unknown there even with the library's power-status fix",
+        "no battery on the evdev path: SDL reads power unknown there whatever plug status the library sends",
     ),
     (
         "*",
