@@ -30,6 +30,9 @@ What a bump means:
   binding: udev loads it a few seconds after hid-generic, it recreates the hidraw node, and its FEATURES command
   makes a library with report-on-open (ESP32-BLE-Gamepad#375) send its report twice more. The fixture now waits for
   the driver (`hil.sinput_driver.settle_driver()`), then for 2 s without a report, before the first test.
+- **The job summary's "Skipped — worth a look" box no longer lists the SInput power tests on every other profile.**
+  `test_sinput_power.py` skips with "profile has no SInput power reporting (use --profile sinput)", which
+  `summarize.py`'s `ROUTINE_SKIP` already treats as routine; the old reason put 90 entries in the box on a full run.
 
 ## [0.14.0] — 2026-12-16
 

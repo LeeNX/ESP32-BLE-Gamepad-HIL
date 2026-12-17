@@ -32,7 +32,7 @@ def sinput(connected_dut, bt_mac):
     """(dut, hidraw node, library default heartbeat period, or None without one). RESET before and after: the
     heartbeat a test sets doesn't outlive the module, and a run doesn't start from one an earlier run left."""
     if connected_dut.config().get("profile") != "sinput":
-        pytest.skip("SInput power reporting: use --profile sinput")
+        pytest.skip("profile has no SInput power reporting (use --profile sinput)")
     # linux-hid-sinput can still be binding: it recreates the hidraw node and its FEATURES command makes the board
     # send its report twice more (report-on-open), which a test counting reports would take for the heartbeat's
     sinput_driver.settle_driver()
