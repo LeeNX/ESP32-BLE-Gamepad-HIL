@@ -37,7 +37,9 @@ rest sit each rotation out. The four-board rig:
   firmware family, gamepad ↔ observer, so a gamepad keeps the bond its observer
   holds across profiles.
 - The observer is reset when each Bluepad32 lane starts, and wipes its bonds and
-  `allow` filter on boot. The reset uses RTS → EN on its console bridge, or the
+  `allow` filter on boot. `bp32_hil.py` sets `allow` to the gamepad's address as soon as the observer's console
+  is up; the observer then drops any other device that connected in the meantime and refuses one at ready
+  (`HIL dropped` / `HIL rejected` in the lane's log), so another gamepad in range can't stand in for the rig's. The reset uses RTS → EN on its console bridge, or the
   board's native USB when the bridge has no EN wiring (the esp32c3's FTDI). A
   board sitting a rotation out is reset first, since it's the previous observer,
   and every observer is reset when the run ends. Otherwise an observer can stay
