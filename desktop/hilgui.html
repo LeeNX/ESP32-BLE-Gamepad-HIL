@@ -1,0 +1,290 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>HIL Desktop</title>
+<style>
+  :root {
+    --bg: #f6f6f4; --card: #fff; --ink: #1d1d1b; --muted: #6b6b66; --line: #e2e2dd;
+    --accent: #2f5fd0; --pass: #1f7a3d; --fail: #b3261e; --warn: #a86400; --soft: #eef1f8;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #161615; --card: #20201e; --ink: #ecebe6; --muted: #9a9a93; --line: #34342f;
+      --accent: #7ea2ff; --pass: #5cc27e; --fail: #ff8a80; --warn: #f0b45a; --soft: #262a36;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink);
+         font: 14px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
+  header { display: flex; align-items: center; gap: 12px; padding: 14px 22px;
+           border-bottom: 1px solid var(--line); background: var(--card); position: sticky; top: 0; z-index: 2; }
+  header h1 { font-size: 17px; margin: 0; font-weight: 600; }
+  header .status { margin-left: auto; color: var(--muted); }
+  main { max-width: 1180px; margin: 0 auto; padding: 18px 22px 60px; display: grid; gap: 18px; }
+  section { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; }
+  section > h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted);
+                 margin: 0 0 10px; display: flex; align-items: center; gap: 8px; }
+  section > h2 .grow { flex: 1; }
+  .boards { display: grid; grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); gap: 14px; }
+  .board { border: 1px solid var(--line); border-radius: 9px; padding: 12px 14px; display: grid; gap: 8px; }
+  .board h3 { margin: 0; font-size: 16px; display: flex; align-items: center; gap: 8px; }
+  .board .port { color: var(--muted); font: 12px ui-monospace, Menlo, monospace; }
+  .kv { display: grid; grid-template-columns: 92px 1fr; gap: 2px 10px; font-size: 13px; }
+  .kv dt { color: var(--muted); }
+  .kv dd { margin: 0; overflow-wrap: anywhere; }
+  .row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+  button { font: inherit; font-size: 13px; padding: 5px 11px; border-radius: 6px; cursor: pointer;
+           border: 1px solid var(--line); background: var(--soft); color: var(--ink); }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  button.danger { color: var(--fail); }
+  button:disabled { opacity: .45; cursor: default; }
+  select, input { font: inherit; font-size: 13px; padding: 4px 6px; border-radius: 6px;
+                  border: 1px solid var(--line); background: var(--card); color: var(--ink); }
+  input[type=number] { width: 70px; }
+  .pill { display: inline-block; padding: 1px 8px; border-radius: 99px; font-size: 12px; font-weight: 600;
+          border: 1px solid currentColor; white-space: nowrap; }
+  .pass { color: var(--pass); } .fail, .error { color: var(--fail); } .warn { color: var(--warn); }
+  .muted { color: var(--muted); }
+  .dot { width: 9px; height: 9px; border-radius: 50%; display: inline-block; background: var(--muted); }
+  .dot.on { background: var(--pass); }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  th { text-align: left; color: var(--muted); font-weight: 500; border-bottom: 1px solid var(--line); padding: 4px 8px; }
+  td { border-bottom: 1px solid var(--line); padding: 5px 8px; vertical-align: top; }
+  tr.click { cursor: pointer; } tr.click:hover td { background: var(--soft); }
+  pre { margin: 0; background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 10px;
+        font: 12px/1.4 ui-monospace, Menlo, monospace; max-height: 360px; overflow: auto; white-space: pre-wrap; }
+  .checks li { margin: 3px 0; list-style: none; }
+  .checks { padding: 0; margin: 0; }
+  details > summary { cursor: pointer; color: var(--muted); font-size: 13px; }
+  .hint { color: var(--muted); font-size: 12px; }
+  dialog { border: 1px solid var(--line); border-radius: 10px; background: var(--card); color: var(--ink);
+           width: min(1000px, 94vw); padding: 16px; }
+  dialog::backdrop { background: rgba(0,0,0,.35); }
+  #toast { position: fixed; bottom: 18px; left: 50%; transform: translateX(-50%); background: var(--ink);
+           color: var(--bg); padding: 8px 14px; border-radius: 8px; display: none; max-width: 80vw; }
+</style>
+</head>
+<body>
+<header>
+  <h1>HIL Desktop</h1>
+  <span class="muted">macOS desktop test runs</span>
+  <span class="status" id="status">connecting…</span>
+</header>
+<main>
+  <section id="job-section">
+    <h2><span>Activity</span><span class="grow"></span>
+      <button class="danger" id="stop" disabled>Stop</button></h2>
+    <div id="job-head" class="row muted">Nothing running.</div>
+    <pre id="job-log" style="margin-top:8px; display:none"></pre>
+  </section>
+
+  <section>
+    <h2><span>Boards</span><span class="grow"></span><span class="hint">plugged in over USB; Check asks each one what it is</span></h2>
+    <div class="boards" id="boards"></div>
+  </section>
+
+  <section>
+    <h2>Soak</h2>
+    <div class="row" id="soak-boards"></div>
+    <div class="row" style="margin-top:8px">
+      <label>Rounds <input type="number" id="soak-rounds" min="0" value="10"></label>
+      <span class="hint">0 = until Stop</span>
+      <label>Pause between rounds <input type="number" id="soak-gap" min="0" step="0.5" value="1"> min</label>
+      <label>Only tests <input id="soak-markers" placeholder="all (e.g. sdl or hid)" size="18"></label>
+      <button class="primary" id="soak-start">Start soak</button>
+    </div>
+    <p class="hint">Each round runs the full desktop suite once on every ticked board, one after the other. Results
+      land in the run list below, like any other run.</p>
+  </section>
+
+  <section>
+    <h2><span>Recent runs</span><span class="grow"></span><button id="ship">Send results now</button></h2>
+    <table><thead><tr><th>Started</th><th>Board</th><th>Profile</th><th>Result</th><th>Link</th></tr></thead>
+      <tbody id="runs"></tbody></table>
+  </section>
+
+  <section>
+    <h2><span>Setup</span><span class="grow"></span><button id="recheck">Check again</button></h2>
+    <ul class="checks" id="checks"></ul>
+    <div class="row" style="margin-top:10px">
+      <label>Send results to <input id="ship-to" size="34" placeholder="host:dir (blank = keep them here)"></label>
+      <button id="ship-save">Save</button>
+      <span class="hint">used by runs started here and by agents installed from here</span>
+    </div>
+  </section>
+</main>
+
+<dialog id="runlog">
+  <div class="row"><strong id="runlog-title"></strong><span class="grow" style="flex:1"></span>
+    <button onclick="document.getElementById('runlog').close()">Close</button></div>
+  <p class="hint" id="runlog-dir"></p>
+  <pre id="runlog-text" style="max-height:70vh"></pre>
+</dialog>
+<div id="toast"></div>
+
+<script>
+const TOKEN = new URLSearchParams(location.hash.slice(1)).get("t") || "";
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const short = (p) => (p || "").split("/").pop();
+let S = null, jobId = null, jobNext = 0, soakTicked = new Set(), soakInit = false;
+
+function toast(msg) {
+  const t = $("toast"); t.textContent = msg; t.style.display = "block";
+  clearTimeout(toast.h); toast.h = setTimeout(() => (t.style.display = "none"), 5000);
+}
+async function api(path, body) {
+  const r = await fetch(path, body === undefined ? {headers: {"X-HIL-Token": TOKEN}} :
+    {method: "POST", headers: {"X-HIL-Token": TOKEN, "Content-Type": "application/json"}, body: JSON.stringify(body)});
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.error || r.statusText);
+  return j;
+}
+async function act(body, confirmText) {
+  if (confirmText && !confirm(confirmText)) return;
+  try {
+    const r = await api("/api/action", body);
+    refresh();
+  } catch (e) { toast(e.message); }
+}
+function when(iso) {
+  if (!iso) return "";
+  const d = new Date(iso), mins = (Date.now() - d) / 60000;
+  const t = d.toLocaleString([], {month: "short", day: "numeric", hour: "2-digit", minute: "2-digit"});
+  return mins < 60 ? `${t} (${Math.max(0, Math.round(mins))} min ago)` : t;
+}
+function pill(status) { return `<span class="pill ${esc(status)}">${esc(status)}</span>`; }
+
+function boardCard(b) {
+  const i = b.info, a = b.agent, port = b.port, last = b.last_run, busy = S.job && S.job.state === "running";
+  const title = i ? esc(i.name || "hil_runner") : (last ? esc(last.name) : "Not checked yet");
+  const boardKind = i ? i.board : "";
+  const bundles = S.bundles.filter((x) => !boardKind || x.board === boardKind);
+  const agentId = a ? a.board : (boardKind ? boardKind.replace(/^esp32(?=c3|s3)/, "") : "");
+  const dis = busy ? "disabled" : "";
+  let html = `<div class="board"><h3>${i ? `<span class="dot ${i.connected && i.bonds.length ? "on" : ""}"></span>` : ""}${title}</h3>
+    <div class="port">${esc(port)}</div><dl class="kv">`;
+  if (i) {
+    html += `<dt>Firmware</dt><dd>${esc(i.id)}</dd>
+      <dt>Profile</dt><dd>${esc(i.profile)}</dd>
+      <dt>Paired</dt><dd>${i.bonds.length ? (i.connected ? '<span class="pass">yes, connected</span>' : '<span class="warn">yes, not connected</span>') : '<span class="fail">no</span>'}</dd>
+      <dt>LED</dt><dd>${i.led ? esc(i.led) : '<span class="muted">none in this build</span>'}</dd>`;
+  }
+  html += `<dt>Last run</dt><dd>${last ? `${pill(last.status)} ${esc(when(last.started))}<br><span class="muted">${esc(last.error || last.result)}</span>` : '<span class="muted">none</span>'}</dd>
+    <dt>Agent</dt><dd>${a ? `${a.loaded ? '<span class="pass">on</span>' : '<span class="warn">installed, not loaded</span>'} · every ${a.every_min} min, after ${esc(a.idle_min)} min idle, ${esc(a.cooldown_h)} h apart<br><span class="muted">${esc(a.last_log)}</span>` : '<span class="muted">none (runs only when started here)</span>'}</dd></dl>
+    <div class="row">
+      <button ${dis} onclick='act({action:"check",port:${JSON.stringify(port)}})'>Check</button>
+      <button ${dis} onclick='act({action:"identify",port:${JSON.stringify(port)}})'>Blink LED</button>
+      <button class="primary" ${dis} onclick='act({action:"run",port:${JSON.stringify(port)}})'>Run tests</button>
+      <button ${dis} onclick='act({action:"pair",port:${JSON.stringify(port)}})'>Pair</button>
+      <button ${dis} onclick='act({action:"forget",port:${JSON.stringify(port)}}, "Forget this board on the Mac and pair it again? System Settings will open and click itself; keep the screen unlocked.")'>Forget &amp; re-pair</button>
+    </div>
+    <details><summary>Flash firmware</summary><div class="row" style="margin-top:6px">
+      <select id="fl-${esc(short(port))}">${bundles.map((x) => `<option value="${esc(x.path)}">${esc(x.path)} · ${esc(x.name || "")} · rig ${esc(x.rig)} · lib ${esc(x.lib)}${x.usb_console ? " · USB console" : ""}</option>`).join("") || "<option value=''>no bundles in bundles/</option>"}</select>
+      <button ${dis} onclick='act({action:"flash",port:${JSON.stringify(port)},bundle:$("fl-${esc(short(port))}").value}, "Flash this firmware? A board still on the old one-slot layout loses its pairing.")'>Flash</button>
+      </div><p class="hint">${boardKind ? "Only bundles for " + esc(boardKind) + " are listed." : "Check the board first to list only its bundles."}</p></details>
+    <details><summary>Automatic runs (launchd agent)</summary><div class="row" style="margin-top:6px">
+      <label>Name <input id="ag-id-${esc(short(port))}" size="9" value="${esc(agentId)}"></label>
+      <label>every <input type="number" id="ag-every-${esc(short(port))}" value="${a ? a.every_min : 15}"> min</label>
+      <label>after <input type="number" id="ag-idle-${esc(short(port))}" value="${a ? esc(a.idle_min || 15) : 15}"> min idle</label>
+      <label>at most every <input type="number" id="ag-cd-${esc(short(port))}" value="${a ? esc(a.cooldown_h || 4) : 4}"> h</label>
+      <button ${dis} onclick='installAgent(${JSON.stringify(port)})'>${a ? "Update" : "Install"}</button>
+      ${a ? `<button ${dis} onclick='act({action:"agent_kick",board:${JSON.stringify(a.board)}})'>Run now</button>
+             <button class="danger" ${dis} onclick='act({action:"agent_remove",board:${JSON.stringify(a.board)}}, "Remove the agent for this board? Automatic runs stop.")'>Remove</button>` : ""}
+      </div><p class="hint">The agent runs the tests by itself while nobody uses the Mac.</p></details>
+  </div>`;
+  return html;
+}
+function installAgent(port) {
+  const s = short(port);
+  act({action: "agent_install", port, board: $("ag-id-" + s).value.trim(), every: $("ag-every-" + s).value,
+       idle: $("ag-idle-" + s).value, cooldown: $("ag-cd-" + s).value});
+}
+
+function render() {
+  const busy = S.job && S.job.state === "running";
+  $("status").innerHTML = busy ? `<span class="warn">● ${esc(S.job.title)}</span>` :
+    (S.busy_elsewhere ? '<span class="warn">● an agent run is using the boards</span>' : '<span class="pass">● idle</span>');
+  // Don't rebuild the board cards while someone is typing in or using one of their controls.
+  const a = document.activeElement;
+  const editing = a && $("boards").contains(a) && a.tagName !== "BUTTON";
+  const openDetails = [...document.querySelectorAll("#boards details")].map((d, i) => d.open ? i : -1).filter((i) => i >= 0);
+  if (!editing) {
+    $("boards").innerHTML = S.boards.length ? S.boards.map(boardCard).join("") :
+      '<p class="muted">No board found. Plug one in over USB; it shows up here within a few seconds.</p>';
+    const ds = document.querySelectorAll("#boards details"); openDetails.forEach((i) => ds[i] && (ds[i].open = true));
+  }
+  // Soak board ticks
+  if (!soakInit && S.boards.length) { S.boards.forEach((b) => soakTicked.add(b.port)); soakInit = true; }
+  $("soak-boards").innerHTML = "Boards: " + (S.boards.map((b) => {
+    const name = b.info ? b.info.name : (b.last_run ? b.last_run.name : short(b.port));
+    return `<label><input type="checkbox" ${soakTicked.has(b.port) ? "checked" : ""} onchange='tick(${JSON.stringify(b.port)}, this.checked)'> ${esc(name)}</label>`;
+  }).join(" ") || '<span class="muted">none</span>');
+  $("soak-start").disabled = busy;
+  $("stop").disabled = !busy;
+  $("ship").disabled = busy;
+  // Runs
+  $("runs").innerHTML = S.runs.map((r) => `<tr class="click" onclick='showRun(${JSON.stringify(r.run)})'>
+    <td>${esc(when(r.started))}</td><td>${esc(r.name || short(r.port))}</td><td>${esc(r.profile)}</td>
+    <td>${pill(r.status)} <span class="muted">${esc(r.error || r.result)}</span></td><td class="muted">${esc(r.link)}</td></tr>`).join("") ||
+    '<tr><td colspan="5" class="muted">No runs yet.</td></tr>';
+  // Setup
+  $("checks").innerHTML = S.setup.map((c) => {
+    const mark = c.ok === true ? '<span class="pass">✓</span>' : c.ok === false ? '<span class="fail">✗</span>' : '<span class="muted">•</span>';
+    const btn = c.action ? ` <button onclick='act({action:${JSON.stringify(c.action)}})'>${c.action === "bluetooth_on" ? "Turn on" : "Open settings"}</button>` : "";
+    return `<li>${mark} <strong>${esc(c.name)}</strong> <span class="muted">${esc(c.detail)}</span>${c.ok === false && c.fix ? `<br><span class="hint">${esc(c.fix)}</span>` : ""}${btn}</li>`;
+  }).join("");
+  if (document.activeElement !== $("ship-to")) $("ship-to").value = (S.settings && S.settings.ship_to) || "";
+  // Job
+  const j = S.job;
+  if (j) {
+    if (j.id !== jobId) { jobId = j.id; jobNext = 0; $("job-log").textContent = ""; }
+    const cls = {running: "warn", done: "pass", stopped: "warn"}[j.state] || "fail";
+    $("job-head").innerHTML = `<span class="pill ${cls}">${esc(j.state)}</span>
+      <strong>${esc(j.title)}</strong> <span>${esc(j.progress)}</span> <span class="muted">started ${esc(when(j.started))}</span>`;
+    $("job-log").style.display = "block";
+  }
+}
+function tick(port, on) { on ? soakTicked.add(port) : soakTicked.delete(port); }
+
+async function refresh() {
+  try { S = await api("/api/state"); render(); }
+  catch (e) { $("status").innerHTML = `<span class="fail">● ${esc(e.message)}</span>`; }
+}
+async function pollJob() {
+  if (jobId) {
+    try {
+      const r = await api(`/api/job?id=${jobId}&since=${jobNext}`);
+      if (r.lines.length) {
+        const pre = $("job-log"), atEnd = pre.scrollTop + pre.clientHeight >= pre.scrollHeight - 20;
+        pre.textContent += r.lines.join("\n") + "\n"; jobNext = r.next;
+        if (atEnd) pre.scrollTop = pre.scrollHeight;
+      }
+    } catch (e) { /* the job list moved on; the next state refresh picks the current one */ }
+  }
+  setTimeout(pollJob, 1000);
+}
+async function showRun(run) {
+  try {
+    const r = await api(`/api/runlog?run=${encodeURIComponent(run)}`);
+    $("runlog-title").textContent = `${r.summary.name || ""} ${r.summary.profile || ""} · ${run}`;
+    $("runlog-dir").textContent = r.dir;
+    $("runlog-text").textContent = r.log;
+    $("runlog").showModal();
+    $("runlog-text").scrollTop = $("runlog-text").scrollHeight;
+  } catch (e) { toast(e.message); }
+}
+
+$("stop").onclick = () => act({action: "stop"});
+$("ship").onclick = () => act({action: "ship"});
+$("recheck").onclick = () => act({action: "refresh_setup"});
+$("ship-save").onclick = () => act({action: "settings", ship_to: $("ship-to").value}).then(() => toast("Saved."));
+$("soak-start").onclick = () => act({action: "soak", ports: [...soakTicked],
+  rounds: +$("soak-rounds").value, gap_min: +$("soak-gap").value, markers: $("soak-markers").value});
+if (!TOKEN) $("status").innerHTML = '<span class="fail">● open the address HIL Desktop printed (it carries a key)</span>';
+refresh(); setInterval(refresh, 3000); pollJob();
+</script>
+</body>
+</html>

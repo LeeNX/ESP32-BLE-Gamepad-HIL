@@ -113,6 +113,33 @@ python3.13 -m venv .venv        # a 3.10-3.13 interpreter; `uv venv` needs --see
 .venv/bin/pip install -r requirements.txt        # Windows: .venv\Scripts\pip
 ```
 
+## HIL Desktop: the same, point and click (macOS)
+
+For anyone who'd rather not use Terminal: double-click **`HIL Desktop.command`** in this folder (Finder). The first
+time, it makes the `.venv` and installs `requirements.txt`, then opens a page in the browser. Keep its Terminal
+window open while you use the page; closing it quits. By hand: `.venv/bin/python hilgui.py`.
+
+The page shows:
+
+- **Boards**: every board plugged in over USB. **Check** asks one what it runs and whether it's paired to this
+  Mac; **Blink LED** flashes its activity LED, so you know which board is which (a build with
+  `HIL_LED_PIN_<BOARD>`, see [docs/rig-hardware.md](../docs/rig-hardware.md); `2` on most esp32dev boards).
+  **Run tests** is one full run. **Pair** and **Forget & re-pair** are `pair-assist.py --auto` and
+  `--forget --auto`. **Flash firmware** flashes a bundle from `../bundles/`; it won't flash a UART-console C3/S3
+  bundle to a board on its USB port (see "Unattended macOS runs" below). **Automatic runs** installs, updates,
+  starts or removes the board's launchd agent (`unattended/install-agent.sh`).
+- **Soak**: rounds of runs, one per ticked board per round, with a pause between rounds. Stop ends it after the
+  current run writes its results.
+- **Recent runs**: `results/unattended/runs.jsonl`, newest first. Click one for its `pytest.log`.
+- **Setup**: the parts of the host checklist below that a program can check, and where results are sent
+  (`HIL_RESULTS_COPY_TO`, used by runs started here and by agents installed from here).
+
+It wraps the same scripts this README describes and adds no test logic. A run started from the page is an
+`unattended.py --force` run, so its results land where every other run's do. One job runs at a time; while it
+talks to a board it holds `unattended.py`'s lock, so an agent's run waits instead of opening the same port. The
+page is served on 127.0.0.1 only, and its address carries a key made at each start: another web page can't start
+anything.
+
 ## Firmware — use the `local` profile
 
 The tester never compiles (same rule as the rig) — it flashes a **bundle**.
