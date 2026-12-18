@@ -364,12 +364,17 @@ static void hil_on_device_connected(uni_hid_device_t* d) {
 }
 
 static void hil_on_device_disconnected(uni_hid_device_t* d) {
-    if (d == g_dev)
-        g_dev = NULL;
     forget_state(d);
     if (g_conns > 0)
         g_conns--;
     set_ready(d, false);
+    if (d == g_dev) {
+        // Console commands go to another device still ready, if there is one (`allow` dropped the first).
+        g_dev = NULL;
+        for (int i = 0; i < CONFIG_BLUEPAD32_MAX_DEVICES && !g_dev; i++)
+            if (g_ready[i])
+                g_dev = uni_hid_device_get_instance_for_idx(i);
+    }
     update_led_state();
     printf("HIL disconnected idx=%d\n", uni_hid_device_get_idx_for_instance(d));
 }
