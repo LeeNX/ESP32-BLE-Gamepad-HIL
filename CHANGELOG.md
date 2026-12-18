@@ -25,7 +25,7 @@ What a bump means:
   on USB (checked by themselves when they show up; blink the activity LED, pair, Forget & re-pair, flash a bundle
   for that board's type only, boot another OTA slot, install the launchd agent),
   starts a test run or a soak of rounds across boards, shows recent runs with their logs, and checks the host
-  setup. Standard library only; it wraps `unattended.py`, `pair-assist.py`, `tester/flash.py` and
+  setup. No new dependencies (the standard library and the desktop venv's own); it wraps `unattended.py`, `pair-assist.py`, `tester/flash.py` and
   `install-agent.sh`, holding `unattended.py`'s lock while it talks to a board.
 
 ### Fixed

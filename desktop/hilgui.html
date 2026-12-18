@@ -149,9 +149,10 @@ async function api(path, body) {
 async function act(body, confirmText) {
   if (confirmText && !confirm(confirmText)) return;
   try {
-    const r = await api("/api/action", body);
+    await api("/api/action", body);
     refresh();
-  } catch (e) { toast(e.message); }
+    return true;
+  } catch (e) { toast(e.message); return false; }
 }
 function when(iso) {
   if (!iso) return "";
@@ -302,9 +303,14 @@ async function showRun(run) {
 $("stop").onclick = () => act({action: "stop"});
 $("ship").onclick = () => act({action: "ship"});
 $("recheck").onclick = () => act({action: "refresh_setup"});
-$("ship-save").onclick = () => act({action: "settings", ship_to: $("ship-to").value}).then(() => toast("Saved."));
-$("soak-start").onclick = () => act({action: "soak", ports: [...soakTicked],
-  rounds: +$("soak-rounds").value, gap_min: +$("soak-gap").value, markers: $("soak-markers").value});
+$("ship-save").onclick = () => act({action: "settings", ship_to: $("ship-to").value}).then((ok) => ok && toast("Saved."));
+$("soak-start").onclick = () => {
+  const rounds = $("soak-rounds").value.trim(), gap = $("soak-gap").value.trim();
+  // A blank field would read as 0, and 0 rounds means "until Stop": ask for a number instead.
+  if (!/^\d+$/.test(rounds) || !/^\d+(\.\d+)?$/.test(gap)) return toast("Rounds and pause need a number (0 rounds = until Stop).");
+  act({action: "soak", ports: [...soakTicked], rounds: +rounds, gap_min: +gap, markers: $("soak-markers").value},
+      rounds === "0" ? "Soak until you press Stop?" : undefined);
+};
 if (!TOKEN) $("status").innerHTML = '<span class="fail">● open the address HIL Desktop printed (it carries a key)</span>';
 refresh(); setInterval(refresh, 3000); pollJob();
 </script>

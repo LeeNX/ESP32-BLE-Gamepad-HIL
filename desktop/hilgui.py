@@ -786,6 +786,17 @@ def job_boot(job, port, slot):
     return bool(got and got.get("running") == slot)
 
 
+def job_ship(job):
+    """unattended.py --ship-only; it skips with exit 0 while a run holds the lock, which is no success."""
+    rc, out = job.run([PY, HERE / "unattended.py", "--ship-only"], env=run_env())
+    if "another run holds the lock" in out:
+        job.log(
+            "not sent: a test run is using the boards. It sends everything itself when it ends."
+        )
+        return False
+    return rc == 0
+
+
 def job_agent(job, args):
     rc, _ = job.run(["bash", HERE / "unattended" / "install-agent.sh", *args])
     _loaded_cache["at"] = 0
@@ -851,7 +862,9 @@ def act(a):
         sp = [need_port({"port": p}) for p in a.get("ports", [])]
         if not sp:
             raise ValueError("pick at least one board")
-        rounds, gap = int(a.get("rounds", 0)), float(a.get("gap_min", 1))
+        if a.get("rounds") is None or a.get("gap_min") is None:
+            raise ValueError("rounds and pause are required (0 rounds = until Stop)")
+        rounds, gap = int(a["rounds"]), float(a["gap_min"])
         if rounds < 0 or gap < 0:
             raise ValueError("rounds and pause can't be negative")
         m = str(a.get("markers", "")).strip()
@@ -914,11 +927,7 @@ def act(a):
             lambda job: job_agent(job, ["--board", bid, "--kick", "--now"]),
         )
     elif kind == "ship":
-        j = JOBS.start(
-            "Send results",
-            kind,
-            lambda job: job.run([PY, HERE / "unattended.py", "--ship-only"], env=run_env())[0] == 0,
-        )
+        j = JOBS.start("Send results", kind, job_ship)
     else:
         raise ValueError(f"unknown action {kind!r}")
     return {"ok": True, "job": j.summary()}
