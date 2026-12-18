@@ -27,6 +27,13 @@ What a bump means:
   setup. Standard library only; it wraps `unattended.py`, `pair-assist.py`, `tester/flash.py` and
   `install-agent.sh`, holding `unattended.py`'s lock while it talks to a board.
 
+### Fixed
+
+- **Forget works on macOS 27.3** (`desktop/forget-device.swift`, so `pair-assist.py --forget`): System Settings
+  now answers `AXWindows` with an empty list, so every Forget failed with "no device rows in the Bluetooth pane".
+  It falls back to the app's window children, `AXMainWindow` and `AXFocusedWindow`. A press on the confirmation
+  that reports an error no longer fails a Forget that happened: the paired list decides.
+
 ## [0.15.0] — 2026-12-17
 
 ### Added
