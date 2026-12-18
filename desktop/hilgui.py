@@ -103,23 +103,29 @@ def run_env():
 
 
 @contextlib.contextmanager
-def board_lock():
-    """unattended.py's lock, held while this page's job talks to a board: an agent start then skips."""
+def board_lock(wait=10.0):
+    """unattended.py's lock, held while this page's job talks to a board: an agent start then skips. Waits up to
+    `wait` s for it (the page's own automatic check holds it for a few seconds); a test run holds it far longer."""
     RESULTS.mkdir(parents=True, exist_ok=True)
     with open(RESULTS / ".lock", "w") as f:
-        try:
-            fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
-            raise Busy(
-                "a test run is using the boards (an agent's, or one from a terminal)"
-            ) from None
+        end = time.monotonic() + wait
+        while True:
+            try:
+                fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                if time.monotonic() >= end:
+                    raise Busy(
+                        "a test run is using the boards (an agent's, or one from a terminal)"
+                    ) from None
+                time.sleep(0.5)
         yield
 
 
 def lock_held():
     """True while someone (an agent's run, usually) holds unattended.py's lock."""
     try:
-        with board_lock():
+        with board_lock(wait=0):
             return False
     except Busy:
         return True
@@ -182,27 +188,47 @@ def usb_console(firmware):
         return False
 
 
+def image_sha256(firmware, chip):
+    """The app image's digest as SLOTS? reports it, so a slot can be named by the bundle it came from."""
+    try:
+        from hil import multislot as ms
+
+        return ms.parse_image(firmware.read_bytes(), chip)["image_sha256"]
+    except (OSError, ValueError, KeyError, ImportError):
+        return ""
+
+
+_bundle_cache = {}  # manifest path -> (mtime, entry): firmware.bin is read once, not at every page refresh
+
+
 def list_bundles():
     out = []
     # build.sh writes one level down, or two for a single-profile build (bundles/<dir>/matrix/<bundle>).
     found = [m for depth in ("*", "*/*", "*/*/*") for m in BUNDLES.glob(f"{depth}/manifest.json")]
     for m in sorted(found):
         try:
+            mtime = m.stat().st_mtime
+            if _bundle_cache.get(m, (None,))[0] == mtime:
+                out.append(_bundle_cache[m][1])
+                continue
             j = json.loads(m.read_text())
         except (OSError, ValueError):
             continue
-        out.append(
-            {
-                "path": str(m.parent.relative_to(BUNDLES)),
-                "board": j.get("board"),
-                "profile": j.get("profile"),
-                "name": j.get("device_name") or "",
-                "rig": j.get("rig_describe") or (j.get("rig_sha") or "")[:8],
-                "lib": j.get("lib_describe") or (j.get("lib_sha") or "")[:8],
-                "built": j.get("built_at"),
-                "usb_console": usb_console(m.parent / "firmware.bin"),
-            }
-        )
+        fw = m.parent / "firmware.bin"
+        entry = {
+            "path": str(m.parent.relative_to(BUNDLES)),
+            "board": j.get("board"),
+            "chip": j.get("chip"),
+            "profile": j.get("profile"),
+            "name": j.get("device_name") or "",
+            "rig": j.get("rig_describe") or (j.get("rig_sha") or "")[:8],
+            "lib": j.get("lib_describe") or (j.get("lib_sha") or "")[:8],
+            "built": j.get("built_at"),
+            "usb_console": usb_console(fw),
+            "image_sha256": image_sha256(fw, j.get("chip", "")),
+        }
+        _bundle_cache[m] = (mtime, entry)
+        out.append(entry)
     out.sort(key=lambda b: b.get("built") or "", reverse=True)
     return out
 
@@ -363,8 +389,62 @@ def probe(port):
         }
     finally:
         d.close()
+    info["slots"] = read_slots(port)
     BOARDS[port] = info
     return info
+
+
+def read_slots(port):
+    """The board's OTA slots (SLOTS?), each named by the bundle whose image it holds, else by flash.py's record of
+    what it wrote there. None on a board without the multi-slot layout. Call with the board lock held."""
+    from hil import multislot as ms
+
+    con = ms.Console(port)
+    try:
+        got = con.slots(timeout=4.0, retries=2)
+    finally:
+        con.close()
+    if not got or not got.get("slots"):
+        return None
+    by_sha = {}
+    for b in list_bundles():
+        if b["image_sha256"]:
+            by_sha.setdefault(b["image_sha256"], b)
+    record = ms.load_state(port)
+    out = []
+    for i, v in sorted(got["slots"].items()):
+        row = {"slot": i, "running": got.get("running") == i, "next_boot": got.get("boot") == i}
+        if v is None:
+            row.update(empty=True, label="empty")
+        else:
+            b = by_sha.get(v["sha256"])
+            rec = record.get(i, {})
+            if b:
+                label = f"{b['rig']} · {b['profile']} · {b['name'] or b['board']}"
+            elif rec.get("sha256") == v["sha256"]:
+                label = rec.get("label", "")
+            else:
+                label = ""
+            row.update(
+                empty=False,
+                known=bool(label),
+                label=label or "unknown image (not flashed from here)",
+                bundle=b["path"] if b else "",
+            )
+        out.append(row)
+    return out
+
+
+def board_mismatch(port, bundle):
+    """Why `bundle` must not go on the board at `port`, or "" if it may. Uses the last check."""
+    info = BOARDS.get(port) or {}
+    have = info.get("board")
+    if have and bundle["board"] != have:
+        return (
+            f"this bundle is for {bundle['board']}, but the board on {port} is {have}: "
+            "pick a bundle for that board"
+        )
+    return ""
 
 
 # --- jobs ----------------------------------------------------------------------------------------------------------
@@ -520,9 +600,50 @@ def unattended_once(job, port, markers=""):
     return "error"
 
 
+def check_board(port, wait=10.0):
+    """probe() under the lock; a board that doesn't answer is recorded as such (a blank chip, other firmware)."""
+    with board_lock(wait):
+        try:
+            return probe(port)
+        except Exception as e:
+            BOARDS[port] = {"error": f"{type(e).__name__}: {e}", "checked": now_iso()}
+            raise
+
+
+def auto_check():
+    """Check each board once by itself when it shows up, so its card and firmware list are right without a click.
+    A board that didn't answer is tried again after two minutes. Never while a job runs or a run holds the lock."""
+    while True:
+        time.sleep(3)
+        present = set(ports())
+        for p in list(BOARDS):
+            if p not in present:
+                BOARDS.pop(p, None)
+        j = JOBS.current
+        if j and j.state == "running":
+            continue
+        for p in sorted(present):
+            old = BOARDS.get(p)
+            if old and not (old.get("error") and _age(old.get("checked")) > 120):
+                continue
+            try:
+                check_board(p, wait=0)
+            except Busy:
+                break
+            except Exception:
+                pass
+
+
+def _age(iso):
+    try:
+        then = datetime.datetime.fromisoformat(iso)
+        return (datetime.datetime.now(datetime.timezone.utc) - then).total_seconds()
+    except (TypeError, ValueError):
+        return 1e9
+
+
 def job_check(job, port):
-    with board_lock():
-        info = probe(port)
+    info = check_board(port)
     job.log(json.dumps(info, indent=2))
     if not info["bonds"] or not info["connected"]:
         job.log(
@@ -600,8 +721,19 @@ def job_soak(job, soak_ports, rounds, gap_min, markers):
     return all(t["fail"] == 0 and t["error"] == 0 for t in tally.values())
 
 
-def job_flash(job, port, bundle):
+def job_flash(job, port, bundle, entry):
     with board_lock():
+        # Ask again right before writing: the board on this port may have been swapped since the page last looked.
+        try:
+            probe(port)
+        except Exception as e:  # a blank board, or other firmware: esptool still checks the chip
+            job.log(
+                f"the board didn't answer ({e}); esptool checks it is a {entry['chip']} before writing"
+            )
+        why = board_mismatch(port, entry)
+        if why:
+            job.log(f"not flashing: {why}")
+            return False
         rc, out = job.run(
             [PY, REPO / "tester" / "flash.py", f"--port={port}", f"--console-port={port}", bundle]
         )
@@ -617,6 +749,41 @@ def job_flash(job, port, bundle):
             "the board has no pairing now: if this Mac still lists it, use Forget & re-pair; else Pair"
         )
     return True
+
+
+def job_boot(job, port, slot):
+    """Restart the board into another OTA slot with BOOT <n>. NVS -- the pairing -- is shared by the slots and kept."""
+    from hil import multislot as ms
+
+    with board_lock():
+        before = (BOARDS.get(port) or {}).get("profile")
+        con = ms.Console(port)
+        try:
+            ok, why = con.boot(slot)
+            if not ok:
+                job.log(f"the board refused: {why}")
+                return False
+            job.log(f"BOOT {slot}: OK, restarting")
+            got = con.wait_running(slot)
+        finally:
+            con.close()
+        if not got or got.get("running") != slot:
+            job.log(
+                f"the board didn't come back in slot {slot} (it may have fallen back to another one)"
+            )
+        st = ms.load_state(port)
+        if slot in st:  # flash.py evicts the least recently used slot: this one is in use now
+            st[slot]["used"] = time.time()
+            ms.save_state(port, st)
+        time.sleep(1)
+        info = probe(port)
+    job.log(f"now: {info['id']}  ({info['name']}, slot {slot})")
+    if before and info.get("profile") != before:
+        job.log(
+            f"profile changed ({before} -> {info.get('profile')}): if a run shows the old buttons, "
+            "Forget & re-pair so macOS reads the new HID layout"
+        )
+    return bool(got and got.get("running") == slot)
 
 
 def job_agent(job, args):
@@ -698,6 +865,12 @@ def act(a):
         b = known.get(a.get("bundle", ""))
         if not b:
             raise ValueError("pick a bundle from the list")
+        info = BOARDS.get(p)
+        if not info:
+            raise ValueError("Check the board first, so only firmware for its type is offered")
+        why = board_mismatch(p, b)
+        if why:
+            raise ValueError(why)
         if "usbmodem" in p and b["board"] in ("esp32c3", "esp32s3") and not b["usb_console"]:
             raise ValueError(
                 "this bundle talks on UART0 pins, not USB: over a USB-C cable alone the board would go silent. "
@@ -705,7 +878,15 @@ def act(a):
             )
         path = BUNDLES / b["path"]
         j = JOBS.start(
-            f"Flash {b['path']} to {short(p)}", kind, lambda job: job_flash(job, p, path), [p]
+            f"Flash {b['path']} to {short(p)}", kind, lambda job: job_flash(job, p, path, b), [p]
+        )
+    elif kind == "boot_slot":
+        p = need_port(a)
+        slot = a.get("slot")
+        if not isinstance(slot, int) or not 0 <= slot <= 9:
+            raise ValueError("slot: 0-9")
+        j = JOBS.start(
+            f"Boot slot {slot} on {short(p)}", kind, lambda job: job_boot(job, p, slot), [p]
         )
     elif kind == "agent_install":
         p, bid = need_port(a), need_board_id(a)
@@ -880,6 +1061,7 @@ def main(argv=None):
     a = ap.parse_args(argv)
 
     Handler.token = secrets.token_urlsafe(16)
+    threading.Thread(target=auto_check, daemon=True).start()
     srv = http.server.ThreadingHTTPServer(("127.0.0.1", a.port), Handler)
     url = f"http://127.0.0.1:{srv.server_port}/#t={Handler.token}"
     print(

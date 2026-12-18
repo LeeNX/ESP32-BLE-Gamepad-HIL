@@ -22,7 +22,8 @@ What a bump means:
 
 - **HIL Desktop, a point-and-click page for the macOS desktop runs** (`desktop/hilgui.py`, `desktop/hilgui.html`,
   `desktop/HIL Desktop.command`): double-click to set up the venv and open it in the browser. It lists the boards
-  on USB (check, blink the activity LED, pair, Forget & re-pair, flash a bundle, install the launchd agent),
+  on USB (checked by themselves when they show up; blink the activity LED, pair, Forget & re-pair, flash a bundle
+  for that board's type only, boot another OTA slot, install the launchd agent),
   starts a test run or a soak of rounds across boards, shows recent runs with their logs, and checks the host
   setup. Standard library only; it wraps `unattended.py`, `pair-assist.py`, `tester/flash.py` and
   `install-agent.sh`, holding `unattended.py`'s lock while it talks to a board.

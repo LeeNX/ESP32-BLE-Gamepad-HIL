@@ -125,8 +125,13 @@ The page shows:
   Mac; **Blink LED** flashes its activity LED, so you know which board is which (a build with
   `HIL_LED_PIN_<BOARD>`, see [docs/rig-hardware.md](../docs/rig-hardware.md); `2` on most esp32dev boards).
   **Run tests** is one full run. **Pair** and **Forget & re-pair** are `pair-assist.py --auto` and
-  `--forget --auto`. **Flash firmware** flashes a bundle from `../bundles/`; it won't flash a UART-console C3/S3
-  bundle to a board on its USB port (see "Unattended macOS runs" below). **Automatic runs** installs, updates,
+  `--forget --auto`. **Flash firmware** flashes a bundle from `../bundles/`. Boards are checked by themselves
+  when they show up, and only bundles for the board's own type are offered: the page and the flash job both
+  refuse another board's bundle (a board that doesn't answer gets every bundle, and esptool's chip check). It
+  also won't flash a UART-console C3/S3 bundle to a board on its USB port (see "Unattended macOS runs" below).
+  **Boot slot** lists the board's OTA slots (multi-slot layout, [docs/multislot-ota.md](../docs/multislot-ota.md))
+  by the bundle each holds, and restarts it into another one (`BOOT <n>`, pairing kept), so a run can test an
+  older or newer firmware without flashing. **Automatic runs** installs, updates,
   starts or removes the board's launchd agent (`unattended/install-agent.sh`).
 - **Soak**: rounds of runs, one per ticked board per round, with a pause between rounds. Stop ends it after the
   current run writes its results.

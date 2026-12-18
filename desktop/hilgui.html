@@ -162,10 +162,13 @@ function when(iso) {
 function pill(status) { return `<span class="pill ${esc(status)}">${esc(status)}</span>`; }
 
 function boardCard(b) {
-  const i = b.info, a = b.agent, port = b.port, last = b.last_run, busy = S.job && S.job.state === "running";
-  const title = i ? esc(i.name || "hil_runner") : (last ? esc(last.name) : "Not checked yet");
+  const i0 = b.info, i = i0 && !i0.error ? i0 : null, a = b.agent, port = b.port, last = b.last_run, busy = S.job && S.job.state === "running";
+  const title = i ? esc(i.name || "hil_runner") : (i0 ? "Not answering" : (last ? esc(last.name) : "Checking…"));
   const boardKind = i ? i.board : "";
-  const bundles = S.bundles.filter((x) => !boardKind || x.board === boardKind);
+  // Known board: its own type only. Not answering (blank, other firmware): everything, esptool checks the chip.
+  const bundles = boardKind ? S.bundles.filter((x) => x.board === boardKind) : (i0 ? S.bundles : []);
+  const inSlot = {};
+  ((i && i.slots) || []).forEach((sl) => { if (sl.bundle) inSlot[sl.bundle] = sl.slot; });
   const agentId = a ? a.board : (boardKind ? boardKind.replace(/^esp32(?=c3|s3)/, "") : "");
   const dis = busy ? "disabled" : "";
   let html = `<div class="board"><h3>${i ? `<span class="dot ${i.connected && i.bonds.length ? "on" : ""}"></span>` : ""}${title}</h3>
@@ -175,6 +178,8 @@ function boardCard(b) {
       <dt>Profile</dt><dd>${esc(i.profile)}</dd>
       <dt>Paired</dt><dd>${i.bonds.length ? (i.connected ? '<span class="pass">yes, connected</span>' : '<span class="warn">yes, not connected</span>') : '<span class="fail">no</span>'}</dd>
       <dt>LED</dt><dd>${i.led ? esc(i.led) : '<span class="muted">none in this build</span>'}</dd>`;
+  } else if (i0) {
+    html += `<dt>Firmware</dt><dd><span class="warn">doesn't answer</span> <span class="muted">${esc(i0.error)}</span></dd>`;
   }
   html += `<dt>Last run</dt><dd>${last ? `${pill(last.status)} ${esc(when(last.started))}<br><span class="muted">${esc(last.error || last.result)}</span>` : '<span class="muted">none</span>'}</dd>
     <dt>Agent</dt><dd>${a ? `${a.loaded ? '<span class="pass">on</span>' : '<span class="warn">installed, not loaded</span>'} · every ${a.every_min} min, after ${esc(a.idle_min)} min idle, ${esc(a.cooldown_h)} h apart<br><span class="muted">${esc(a.last_log)}</span>` : '<span class="muted">none (runs only when started here)</span>'}</dd></dl>
@@ -185,11 +190,17 @@ function boardCard(b) {
       <button ${dis} onclick='act({action:"pair",port:${JSON.stringify(port)}})'>Pair</button>
       <button ${dis} onclick='act({action:"forget",port:${JSON.stringify(port)}}, "Forget this board on the Mac and pair it again? System Settings will open and click itself; keep the screen unlocked.")'>Forget &amp; re-pair</button>
     </div>
-    <details><summary>Flash firmware</summary><div class="row" style="margin-top:6px">
-      <select id="fl-${esc(short(port))}">${bundles.map((x) => `<option value="${esc(x.path)}" title="${esc(x.path)} · ${esc(x.name || "")} · rig ${esc(x.rig)} · lib ${esc(x.lib)}${x.usb_console ? " · USB console" : ""}">${esc(x.rig)} · ${esc(x.profile)} · ${esc(x.name || x.path.split("/").pop())}${x.usb_console ? " · USB" : ""}</option>`).join("") || "<option value=''>no bundles in bundles/</option>"}</select>
-      <button ${dis} onclick='act({action:"flash",port:${JSON.stringify(port)},bundle:$("fl-${esc(short(port))}").value}, "Flash this firmware? A board still on the old one-slot layout loses its pairing.")'>Flash</button>
-      </div><p class="hint">${boardKind ? "Only bundles for " + esc(boardKind) + " are listed." : "Check the board first to list only its bundles."}</p></details>
-    <details><summary>Automatic runs (launchd agent)</summary><div class="row" style="margin-top:6px">
+    ${i && i.slots ? `<details data-k="${esc(port)}|slots"><summary>Boot slot (now ${i.slots.filter((x) => x.running).map((x) => x.slot).join("") || "?"})</summary>
+      <table style="margin-top:6px">${i.slots.map((sl) => `<tr><td>${sl.slot}</td>
+        <td>${sl.running ? '<span class="pass">running</span>' : ""}</td>
+        <td class="${sl.known === false || sl.empty ? "muted" : ""}">${esc(sl.label)}</td>
+        <td>${sl.running || sl.empty ? "" : `<button ${dis} onclick='act({action:"boot_slot",port:${JSON.stringify(port)},slot:${sl.slot}}, ${JSON.stringify(sl.known ? "Restart the board into slot " + sl.slot + "? Its pairing is kept." : "Slot " + sl.slot + " holds an image this Mac didn't put there. Boot it anyway?")})'>Boot</button>`}</td></tr>`).join("")}</table>
+      <p class="hint">Each slot holds one firmware; booting another keeps the pairing. Flash writes into the least recently used slot.</p></details>` : ""}
+    <details data-k="${esc(port)}|flash"><summary>Flash firmware</summary><div class="row" style="margin-top:6px">
+      <select id="fl-${esc(short(port))}">${bundles.map((x) => `<option value="${esc(x.path)}" title="${esc(x.path)} · ${esc(x.name || "")} · rig ${esc(x.rig)} · lib ${esc(x.lib)}${x.usb_console ? " · USB console" : ""}">${esc(x.rig)} · ${esc(x.profile)} · ${esc(x.name || x.path.split("/").pop())}${x.usb_console ? " · USB" : ""}${x.path in inSlot ? " · in slot " + inSlot[x.path] : ""}</option>`).join("") || `<option value=''>${i || i0 ? "no bundles for this board in bundles/" : "checking the board…"}</option>`}</select>
+      <button ${dis || (bundles.length ? "" : "disabled")} onclick='act({action:"flash",port:${JSON.stringify(port)},bundle:$("fl-${esc(short(port))}").value}, "Flash this firmware? A board still on the old one-slot layout loses its pairing.")'>Flash</button>
+      </div><p class="hint">${boardKind ? "Only bundles for " + esc(boardKind) + " are listed. A bundle already in a slot is booted, not written again." : i0 ? "The board doesn't answer, so every bundle is listed: esptool refuses one built for another chip." : "Waiting for the board to answer…"}</p></details>
+    <details data-k="${esc(port)}|agent"><summary>Automatic runs (launchd agent)</summary><div class="row" style="margin-top:6px">
       <label>Name <input id="ag-id-${esc(short(port))}" size="9" value="${esc(agentId)}"></label>
       <label>every <input type="number" id="ag-every-${esc(short(port))}" value="${a ? a.every_min : 15}"> min</label>
       <label>after <input type="number" id="ag-idle-${esc(short(port))}" value="${a ? esc(a.idle_min || 15) : 15}"> min idle</label>
@@ -217,11 +228,15 @@ function render() {
   // Don't rebuild the board cards while someone is typing in or using one of their controls.
   const a = document.activeElement;
   const editing = a && $("boards").contains(a) && a.tagName !== "BUTTON";
-  const openDetails = [...document.querySelectorAll("#boards details")].map((d, i) => d.open ? i : -1).filter((i) => i >= 0);
+  const picked = Object.fromEntries([...document.querySelectorAll("#boards select")].map((x) => [x.id, x.value]));
+  const openDetails = new Set([...document.querySelectorAll("#boards details[open]")].map((d) => d.dataset.k));
   if (!editing) {
     $("boards").innerHTML = S.boards.length ? S.boards.map(boardCard).join("") :
       '<p class="muted">No board found. Plug one in over USB; it shows up here within a few seconds.</p>';
-    const ds = document.querySelectorAll("#boards details"); openDetails.forEach((i) => ds[i] && (ds[i].open = true));
+    document.querySelectorAll("#boards details").forEach((d) => { if (openDetails.has(d.dataset.k)) d.open = true; });
+    document.querySelectorAll("#boards select").forEach((x) => {
+      if (picked[x.id] && [...x.options].some((o) => o.value === picked[x.id])) x.value = picked[x.id];
+    });
   }
   // Soak board ticks
   if (!soakInit && S.boards.length) { S.boards.forEach((b) => soakTicked.add(b.port)); soakInit = true; }
