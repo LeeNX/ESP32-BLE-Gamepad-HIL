@@ -128,7 +128,9 @@ The page shows:
   `--forget --auto`. **Flash firmware** flashes a bundle from `../bundles/`. Boards are checked by themselves
   when they show up, and only bundles for the board's own type are offered: the page and the flash job both
   refuse another board's bundle (a board that doesn't answer gets every bundle, and esptool's chip check). It
-  also won't flash a UART-console C3/S3 bundle to a board on its USB port (see "Unattended macOS runs" below).
+  hides UART-console C3/S3 bundles from a board on its USB port (see "Unattended macOS runs" below). On a
+  multi-slot board you pick the slot it goes into (`flash.py --slot`), or leave it to a free or the least
+  recently used one; the pairing is kept either way.
   **Boot slot** lists the board's OTA slots (multi-slot layout, [docs/multislot-ota.md](../docs/multislot-ota.md))
   by the bundle each holds, and restarts it into another one (`BOOT <n>`, pairing kept), so a run can test an
   older or newer firmware without flashing. **Automatic runs** installs, updates,

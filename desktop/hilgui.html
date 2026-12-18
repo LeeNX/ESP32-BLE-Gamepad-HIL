@@ -169,7 +169,11 @@ function boardCard(b) {
   const title = i ? esc(i.name || "hil_runner") : (i0 ? "Not answering" : (last ? esc(last.name) : "Checking…"));
   const boardKind = i ? i.board : "";
   // Known board: its own type only. Not answering (blank, other firmware): everything, esptool checks the chip.
-  const bundles = boardKind ? S.bundles.filter((x) => x.board === boardKind) : (i0 ? S.bundles : []);
+  const typed = boardKind ? S.bundles.filter((x) => x.board === boardKind) : (i0 ? S.bundles : []);
+  // A C3/S3 on its own USB port (usbmodem) only answers a USB-console build: hide the others rather than refuse them.
+  const usbOnly = port.includes("usbmodem");
+  const bundles = typed.filter((x) => !(usbOnly && ["esp32c3", "esp32s3"].includes(x.board) && !x.usb_console));
+  const hidden = typed.length - bundles.length;
   const inSlot = {};
   ((i && i.slots) || []).forEach((sl) => { if (sl.bundle) inSlot[sl.bundle] = sl.slot; });
   const agentId = a ? a.board : (boardKind ? boardKind.replace(/^esp32(?=c3|s3)/, "") : "");
@@ -201,8 +205,11 @@ function boardCard(b) {
       <p class="hint">Each slot holds one firmware; booting another keeps the pairing. Flash writes into the least recently used slot.</p></details>` : ""}
     <details data-k="${esc(port)}|flash"><summary>Flash firmware</summary><div class="row" style="margin-top:6px">
       <select id="fl-${esc(short(port))}">${bundles.map((x) => `<option value="${esc(x.path)}" title="${esc(x.path)} · ${esc(x.name || "")} · rig ${esc(x.rig)} · lib ${esc(x.lib)}${x.usb_console ? " · USB console" : ""}">${esc(x.rig)} · ${esc(x.profile)} · ${esc(x.name || x.path.split("/").pop())}${x.usb_console ? " · USB" : ""}${x.path in inSlot ? " · in slot " + inSlot[x.path] : ""}</option>`).join("") || `<option value=''>${i || i0 ? "no bundles for this board in bundles/" : "checking the board…"}</option>`}</select>
-      <button ${dis || (bundles.length ? "" : "disabled")} onclick='act({action:"flash",port:${JSON.stringify(port)},bundle:$("fl-${esc(short(port))}").value}, "Flash this firmware? A board still on the old one-slot layout loses its pairing.")'>Flash</button>
-      </div><p class="hint">${boardKind ? "Only bundles for " + esc(boardKind) + " are listed. A bundle already in a slot is booted, not written again." : i0 ? "The board doesn't answer, so every bundle is listed: esptool refuses one built for another chip." : "Waiting for the board to answer…"}</p></details>
+      ${i && i.slots ? `<select id="fs-${esc(short(port))}" title="which slot to put it in">
+        <option value="">into: a free or least recently used slot</option>
+        ${i.slots.map((sl) => `<option value="${sl.slot}">into slot ${sl.slot}: ${esc(sl.empty ? "empty" : sl.label)}${sl.running ? " (running)" : ""}</option>`).join("")}</select>` : ""}
+      <button ${dis || (bundles.length ? "" : "disabled")} onclick='flashClick(${JSON.stringify(port)})'>Flash</button>
+      </div><p class="hint">${hidden ? hidden + " bundle(s) for " + esc(boardKind) + " hidden: they talk on the UART pins, and this board is on its USB port. " : ""}${boardKind ? "Only bundles for " + esc(boardKind) + " are listed. A bundle already in a slot is booted, not written again." : i0 ? "The board doesn't answer, so every bundle is listed: esptool refuses one built for another chip." : "Waiting for the board to answer…"}</p></details>
     <details data-k="${esc(port)}|agent"><summary>Automatic runs (launchd agent)</summary><div class="row" style="margin-top:6px">
       <label>Name <input id="ag-id-${esc(short(port))}" size="9" value="${esc(agentId)}"></label>
       <label>every <input type="number" id="ag-every-${esc(short(port))}" value="${a ? a.every_min : 15}"> min</label>
@@ -214,6 +221,26 @@ function boardCard(b) {
       </div><p class="hint">The agent runs the tests by itself while nobody uses the Mac.</p></details>
   </div>`;
   return html;
+}
+function flashClick(port) {
+  const s = short(port), b = S.boards.find((x) => x.port === port), i = b && b.info;
+  const path = $("fl-" + s).value, sel = $("fs-" + s), slotTxt = sel ? sel.value : "";
+  const slot = slotTxt === "" ? null : +slotTxt;
+  const slots = (i && !i.error && i.slots) || null;
+  let q;
+  if (!slots) {
+    q = "This board isn't on the multi-slot layout yet: flashing converts it and erases its pairing " +
+        "(use Forget & re-pair afterwards). Flash?";
+  } else {
+    const holder = slots.find((x) => x.bundle === path);
+    const target = slot === null ? null : slots.find((x) => x.slot === slot);
+    if (slot === null && holder) q = `Slot ${holder.slot} already holds this firmware: restart the board into it?`;
+    else if (target && target.bundle === path) q = `Slot ${slot} already holds this firmware: restart the board into it?`;
+    else if (target && !target.empty) q = `Replace slot ${slot} (${target.label}) with this firmware and boot it? The pairing is kept.`;
+    else if (target) q = `Write this firmware into slot ${slot} and boot it? The pairing is kept.`;
+    else q = "Write this firmware into a free or the least recently used slot and boot it? The pairing is kept.";
+  }
+  act({action: "flash", port, bundle: path, slot}, q);
 }
 function installAgent(port) {
   const s = short(port);

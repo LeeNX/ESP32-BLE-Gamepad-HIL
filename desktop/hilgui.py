@@ -721,7 +721,7 @@ def job_soak(job, soak_ports, rounds, gap_min, markers):
     return all(t["fail"] == 0 and t["error"] == 0 for t in tally.values())
 
 
-def job_flash(job, port, bundle, entry):
+def job_flash(job, port, bundle, entry, slot=None):
     with board_lock():
         # Ask again right before writing: the board on this port may have been swapped since the page last looked.
         try:
@@ -734,9 +734,10 @@ def job_flash(job, port, bundle, entry):
         if why:
             job.log(f"not flashing: {why}")
             return False
-        rc, out = job.run(
-            [PY, REPO / "tester" / "flash.py", f"--port={port}", f"--console-port={port}", bundle]
-        )
+        cmd = [PY, REPO / "tester" / "flash.py", f"--port={port}", f"--console-port={port}", bundle]
+        if slot is not None:
+            cmd.append(f"--slot={slot}")
+        rc, out = job.run(cmd)
         if rc != 0:
             return False
         if "NVS wiped" in out:
@@ -889,9 +890,16 @@ def act(a):
                 "this bundle talks on UART0 pins, not USB: over a USB-C cable alone the board would go silent. "
                 "Build a USB-console bundle (desktop/README.md, 'The C3 needs a USB-console build')."
             )
+        slot = a.get("slot")
+        if slot is not None and (not isinstance(slot, int) or not 0 <= slot <= 9):
+            raise ValueError("slot: 0-9, or none for the least recently used one")
         path = BUNDLES / b["path"]
+        where = "" if slot is None else f" slot {slot}"
         j = JOBS.start(
-            f"Flash {b['path']} to {short(p)}", kind, lambda job: job_flash(job, p, path, b), [p]
+            f"Flash {b['path']} to {short(p)}{where}",
+            kind,
+            lambda job: job_flash(job, p, path, b, slot),
+            [p],
         )
     elif kind == "boot_slot":
         p = need_port(a)
