@@ -147,6 +147,38 @@ talks to a board it holds `unattended.py`'s lock, so an agent's run waits instea
 page is served on 127.0.0.1 only, and its address carries a key made at each start: another web page can't start
 anything.
 
+### Bundles for this Mac
+
+The page's Flash list reads `../bundles/` (gitignored: local to this Mac), and so does `tester/flash.py`. Building
+needs PlatformIO and a library checkout (the builder's setup; [docs/rig-setup.md](../docs/rig-setup.md)). For a
+release's firmware, make a worktree of the rig at the tag and one of the library at the release's `lib_sha` (any
+release bundle's `manifest.json`), and give the rig worktree a `hil_config.local.toml` whose `[rig] lib_dir` is the
+library worktree. Then, from the rig worktree's root (`<repo>` is this checkout):
+
+```bash
+# esp32dev: activity LED on the onboard GPIO2
+HIL_LED_PIN_ESP32DEV=2 HIL_BUNDLES=<repo>/bundles/mac builder/build.sh --boards esp32dev \
+  --profiles "default minimal maxbtn maxfeat specials sinput" --name "HILmac esp32dev"
+
+# ESP32-C3 on its USB-C port: the USB-console build, LED on GPIO8
+PLATFORMIO_BUILD_FLAGS="-DARDUINO_USB_MODE=1 -DARDUINO_USB_CDC_ON_BOOT=1 -DHIL_BATTERY_SWEEP_MS=15000" \
+  HIL_LED_PIN_ESP32C3=8 HIL_BUNDLES=<repo>/bundles/mac builder/build.sh --boards esp32c3 \
+  --profiles "default minimal maxbtn maxfeat specials sinput" --name "HILmac c3"
+```
+
+- **Profiles** are described at the top of [hil_config.toml](../hil_config.toml). `sinput` bundles land in
+  `bundles/mac/matrix/`.
+- **The name** keeps a desk board apart from the rig's `HILpad` boards. Bluetooth reaches between rooms: in the
+  v0.15.0 validation a rig observer took a desk C3 for one of its own (CHANGELOG, Unreleased).
+- **The LED** is optional (`docs/rig-hardware.md`): left out, the build has none and Blink LED says so. A C3
+  SuperMini's LED is wired the other way round, so it stays lit and blinks off.
+- **A C3 or S3 on its USB-C port** needs the USB-console flags. A build without them talks on the UART pins and
+  goes silent over the cable; the page hides such bundles for a board on its USB port.
+- **Release bundles** (the release's firmware tarball) are rig builds: `HILpad` names and UART-console C3/S3. They
+  work on an esp32dev; rename it afterwards with `NAME <text>`.
+- **Another profile changes the HID layout** the Mac has stored: after flashing or booting one, use **Forget &
+  re-pair** (or `pair-assist.py --reconnect`, step 4 of "Re-flashing a board on the Mac" below).
+
 ## Firmware — use the `local` profile
 
 The tester never compiles (same rule as the rig) — it flashes a **bundle**.
