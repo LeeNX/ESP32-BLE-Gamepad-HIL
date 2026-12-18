@@ -21,6 +21,7 @@
   header { display: flex; align-items: center; gap: 12px; padding: 14px 22px;
            border-bottom: 1px solid var(--line); background: var(--card); position: sticky; top: 0; z-index: 2; }
   header h1 { font-size: 17px; margin: 0; font-weight: 600; }
+  header .version { font-size: 12px; font-weight: 500; color: var(--muted); margin-left: 4px; }
   header .status { margin-left: auto; color: var(--muted); }
   main { max-width: 1180px; margin: 0 auto; padding: 18px 22px 60px; display: grid; gap: 18px; }
   section { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; }
@@ -28,7 +29,10 @@
                  margin: 0 0 10px; display: flex; align-items: center; gap: 8px; }
   section > h2 .grow { flex: 1; }
   .boards { display: grid; grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); gap: 14px; }
-  .board { border: 1px solid var(--line); border-radius: 9px; padding: 12px 14px; display: grid; gap: 8px; }
+  .board { border: 1px solid var(--line); border-radius: 9px; padding: 12px 14px; display: grid; gap: 8px;
+           min-width: 0; }
+  .board > * { min-width: 0; }
+  .board select { flex: 1 1 200px; min-width: 0; max-width: 100%; text-overflow: ellipsis; }
   .board h3 { margin: 0; font-size: 16px; display: flex; align-items: center; gap: 8px; }
   .board .port { color: var(--muted); font: 12px ui-monospace, Menlo, monospace; }
   .kv { display: grid; grid-template-columns: 92px 1fr; gap: 2px 10px; font-size: 13px; }
@@ -68,7 +72,7 @@
 </head>
 <body>
 <header>
-  <h1>HIL Desktop</h1>
+  <h1>HIL Desktop <span id="version" class="version"></span></h1>
   <span class="muted">macOS desktop test runs</span>
   <span class="status" id="status">connecting…</span>
 </header>
@@ -182,7 +186,7 @@ function boardCard(b) {
       <button ${dis} onclick='act({action:"forget",port:${JSON.stringify(port)}}, "Forget this board on the Mac and pair it again? System Settings will open and click itself; keep the screen unlocked.")'>Forget &amp; re-pair</button>
     </div>
     <details><summary>Flash firmware</summary><div class="row" style="margin-top:6px">
-      <select id="fl-${esc(short(port))}">${bundles.map((x) => `<option value="${esc(x.path)}">${esc(x.path)} · ${esc(x.name || "")} · rig ${esc(x.rig)} · lib ${esc(x.lib)}${x.usb_console ? " · USB console" : ""}</option>`).join("") || "<option value=''>no bundles in bundles/</option>"}</select>
+      <select id="fl-${esc(short(port))}">${bundles.map((x) => `<option value="${esc(x.path)}" title="${esc(x.path)} · ${esc(x.name || "")} · rig ${esc(x.rig)} · lib ${esc(x.lib)}${x.usb_console ? " · USB console" : ""}">${esc(x.rig)} · ${esc(x.profile)} · ${esc(x.name || x.path.split("/").pop())}${x.usb_console ? " · USB" : ""}</option>`).join("") || "<option value=''>no bundles in bundles/</option>"}</select>
       <button ${dis} onclick='act({action:"flash",port:${JSON.stringify(port)},bundle:$("fl-${esc(short(port))}").value}, "Flash this firmware? A board still on the old one-slot layout loses its pairing.")'>Flash</button>
       </div><p class="hint">${boardKind ? "Only bundles for " + esc(boardKind) + " are listed." : "Check the board first to list only its bundles."}</p></details>
     <details><summary>Automatic runs (launchd agent)</summary><div class="row" style="margin-top:6px">
@@ -204,6 +208,9 @@ function installAgent(port) {
 }
 
 function render() {
+  if (S.version && $("version").textContent !== S.version) {
+    $("version").textContent = S.version; document.title = `HIL Desktop ${S.version}`;
+  }
   const busy = S.job && S.job.state === "running";
   $("status").innerHTML = busy ? `<span class="warn">● ${esc(S.job.title)}</span>` :
     (S.busy_elsewhere ? '<span class="warn">● an agent run is using the boards</span>' : '<span class="pass">● idle</span>');

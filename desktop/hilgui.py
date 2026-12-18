@@ -743,6 +743,22 @@ def act(a):
     return {"ok": True, "job": j.summary()}
 
 
+def rig_version():
+    """This checkout's rig version: `git describe` (v0.15.0, or v0.15.0-3-gabc1234 past the tag), else the newest
+    release in CHANGELOG.md (a copy without .git)."""
+    rc, out = sh(["git", "-C", str(REPO), "describe", "--tags", "--always", "--dirty"])
+    if rc == 0 and out.strip():
+        return out.strip()
+    try:
+        m = re.search(r"^## \[(\d+\.\d+\.\d+)\]", (REPO / "CHANGELOG.md").read_text(), re.M)
+        return f"v{m.group(1)}" if m else ""
+    except OSError:
+        return ""
+
+
+VERSION = rig_version()
+
+
 def state():
     agents = read_agents()
     by_port = {a["port"]: a for a in agents}
@@ -761,6 +777,7 @@ def state():
     running = bool(job and job.state == "running")
     return {
         "now": now_iso(),
+        "version": VERSION,
         "boards": boards,
         "agents": agents,
         "runs": runs,
