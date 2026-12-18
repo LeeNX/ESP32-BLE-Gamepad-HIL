@@ -101,7 +101,7 @@ Set on GitHub as repository rulesets (Settings → Rules). They hold for everyon
   only when merging a pull request (a stuck check, say), never to push to `main` directly.
 - **HIL** doesn't run on pull requests: the rig is one shared resource. It runs on a push to `main` or to a `hil-*`
   branch (to try a change on the rig before it merges), unless every changed file is on `hil.yml`'s `paths-ignore`
-  list (`*.md`, `docs/`, the idle soak's and Pi storage's own files).
+  list (`*.md`, `docs/`, `desktop/`, the idle soak's and Pi storage's own files).
 - **`v*` tags (`Protect-Release-Tags`)**: only admins create them (`scripts/release.sh --tag`); nobody updates or
   deletes one, so a published release always points at what was validated. An admin can still bypass this, for a
   broken tag that hasn't been published.

@@ -1,0 +1,363 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>HIL Desktop</title>
+<style>
+  :root {
+    --bg: #f6f6f4; --card: #fff; --ink: #1d1d1b; --muted: #6b6b66; --line: #e2e2dd;
+    --accent: #2f5fd0; --pass: #1f7a3d; --fail: #b3261e; --warn: #a86400; --soft: #eef1f8;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #161615; --card: #20201e; --ink: #ecebe6; --muted: #9a9a93; --line: #34342f;
+      --accent: #7ea2ff; --pass: #5cc27e; --fail: #ff8a80; --warn: #f0b45a; --soft: #262a36;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink);
+         font: 14px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
+  header { display: flex; align-items: center; gap: 12px; padding: 14px 22px;
+           border-bottom: 1px solid var(--line); background: var(--card); position: sticky; top: 0; z-index: 2; }
+  header h1 { font-size: 17px; margin: 0; font-weight: 600; }
+  header .version { font-size: 12px; font-weight: 500; color: var(--muted); margin-left: 4px; }
+  header .status { margin-left: auto; color: var(--muted); }
+  main { max-width: 1180px; margin: 0 auto; padding: 18px 22px 60px; display: grid; gap: 18px; }
+  section { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; }
+  section > h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted);
+                 margin: 0 0 10px; display: flex; align-items: center; gap: 8px; }
+  section > h2 .grow { flex: 1; }
+  .boards { display: grid; grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); gap: 14px; }
+  /* align-content: a card stretched to its row's height (the other card opened a section) keeps its contents at
+     the top instead of spreading the spare height between them. */
+  .board { border: 1px solid var(--line); border-radius: 9px; padding: 12px 14px; display: grid; gap: 8px;
+           min-width: 0; align-content: start; }
+  .board > * { min-width: 0; }
+  .board select { flex: 1 1 200px; min-width: 0; max-width: 100%; text-overflow: ellipsis; }
+  .board h3 { margin: 0; font-size: 16px; display: flex; align-items: center; gap: 8px; }
+  .board .port { color: var(--muted); font: 12px ui-monospace, Menlo, monospace; }
+  .kv { display: grid; grid-template-columns: 92px 1fr; gap: 2px 10px; font-size: 13px; }
+  .kv dt { color: var(--muted); }
+  .kv dd { margin: 0; overflow-wrap: anywhere; }
+  .row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+  button { font: inherit; font-size: 13px; padding: 5px 11px; border-radius: 6px; cursor: pointer;
+           border: 1px solid var(--line); background: var(--soft); color: var(--ink); }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  button.danger { color: var(--fail); }
+  button:disabled { opacity: .45; cursor: default; }
+  select, input { font: inherit; font-size: 13px; padding: 4px 6px; border-radius: 6px;
+                  border: 1px solid var(--line); background: var(--card); color: var(--ink); }
+  input[type=number] { width: 70px; }
+  .pill { display: inline-block; padding: 1px 8px; border-radius: 99px; font-size: 12px; font-weight: 600;
+          border: 1px solid currentColor; white-space: nowrap; }
+  .pass { color: var(--pass); } .fail, .error { color: var(--fail); } .warn { color: var(--warn); }
+  .muted { color: var(--muted); }
+  .dot { width: 9px; height: 9px; border-radius: 50%; display: inline-block; background: var(--muted); }
+  .dot.on { background: var(--pass); }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  th { text-align: left; color: var(--muted); font-weight: 500; border-bottom: 1px solid var(--line); padding: 4px 8px; }
+  td { border-bottom: 1px solid var(--line); padding: 5px 8px; vertical-align: top; }
+  tr.click { cursor: pointer; } tr.click:hover td { background: var(--soft); }
+  pre { margin: 0; background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 10px;
+        font: 12px/1.4 ui-monospace, Menlo, monospace; max-height: 360px; overflow: auto; white-space: pre-wrap; }
+  .checks li { margin: 3px 0; list-style: none; }
+  .checks { padding: 0; margin: 0; }
+  details > summary { cursor: pointer; color: var(--muted); font-size: 13px; }
+  .hint { color: var(--muted); font-size: 12px; }
+  dialog { border: 1px solid var(--line); border-radius: 10px; background: var(--card); color: var(--ink);
+           width: min(1000px, 94vw); padding: 16px; }
+  dialog::backdrop { background: rgba(0,0,0,.35); }
+  #toast { position: fixed; bottom: 18px; left: 50%; transform: translateX(-50%); background: var(--ink);
+           color: var(--bg); padding: 8px 14px; border-radius: 8px; display: none; max-width: 80vw; }
+</style>
+</head>
+<body>
+<header>
+  <h1>HIL Desktop <span id="version" class="version"></span></h1>
+  <span class="muted">macOS desktop test runs</span>
+  <span class="status" id="status">connecting…</span>
+</header>
+<main>
+  <section id="job-section">
+    <h2><span>Activity</span><span class="grow"></span>
+      <button class="danger" id="stop" disabled>Stop</button></h2>
+    <div id="job-head" class="row muted">Nothing running.</div>
+    <pre id="job-log" style="margin-top:8px; display:none"></pre>
+  </section>
+
+  <section>
+    <h2><span>Boards</span><span class="grow"></span><span class="hint">plugged in over USB; Check asks each one what it is</span></h2>
+    <div class="boards" id="boards"></div>
+  </section>
+
+  <section>
+    <h2>Soak</h2>
+    <div class="row" id="soak-boards"></div>
+    <div class="row" style="margin-top:8px">
+      <label>Rounds <input type="number" id="soak-rounds" min="0" value="10"></label>
+      <span class="hint">0 = until Stop</span>
+      <label>Pause between rounds <input type="number" id="soak-gap" min="0" step="0.5" value="1"> min</label>
+      <label>Only tests <input id="soak-markers" placeholder="all (e.g. sdl or hid)" size="18"></label>
+      <button class="primary" id="soak-start">Start soak</button>
+    </div>
+    <p class="hint">Each round runs the full desktop suite once on every ticked board, one after the other. Results
+      land in the run list below, like any other run.</p>
+  </section>
+
+  <section>
+    <h2><span>Recent runs</span><span class="grow"></span><button id="ship">Send results now</button></h2>
+    <table><thead><tr><th>Started</th><th>Board</th><th>Profile</th><th>Result</th><th>Link</th></tr></thead>
+      <tbody id="runs"></tbody></table>
+  </section>
+
+  <section>
+    <h2><span>Setup</span><span class="grow"></span><button id="recheck">Check again</button></h2>
+    <ul class="checks" id="checks"></ul>
+    <div class="row" style="margin-top:10px">
+      <label>Send results to <input id="ship-to" size="34" placeholder="host:dir (blank = keep them here)"></label>
+      <button id="ship-save">Save</button>
+      <span class="hint">used by runs started here and by agents installed from here</span>
+    </div>
+  </section>
+</main>
+
+<dialog id="runlog">
+  <div class="row"><strong id="runlog-title"></strong><span class="grow" style="flex:1"></span>
+    <button onclick="document.getElementById('runlog').close()">Close</button></div>
+  <p class="hint" id="runlog-dir"></p>
+  <pre id="runlog-text" style="max-height:70vh"></pre>
+</dialog>
+<div id="toast"></div>
+
+<script>
+const TOKEN = new URLSearchParams(location.hash.slice(1)).get("t") || "";
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const short = (p) => (p || "").split("/").pop();
+// A value for JavaScript inside an HTML attribute: JSON, then HTML-escaped, so a quote in it can't end the attribute.
+const js = (v) => esc(JSON.stringify(v));
+let S = null, jobId = null, jobNext = 0, soakTicked = new Set(), soakInit = false;
+
+function toast(msg) {
+  const t = $("toast"); t.textContent = msg; t.style.display = "block";
+  clearTimeout(toast.h); toast.h = setTimeout(() => (t.style.display = "none"), 5000);
+}
+async function api(path, body) {
+  const r = await fetch(path, body === undefined ? {headers: {"X-HIL-Token": TOKEN}} :
+    {method: "POST", headers: {"X-HIL-Token": TOKEN, "Content-Type": "application/json"}, body: JSON.stringify(body)});
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.error || r.statusText);
+  return j;
+}
+async function act(body, confirmText) {
+  if (confirmText && !confirm(confirmText)) return;
+  try {
+    await api("/api/action", body);
+    refresh();
+    return true;
+  } catch (e) { toast(e.message); return false; }
+}
+function when(iso) {
+  if (!iso) return "";
+  const d = new Date(iso), mins = (Date.now() - d) / 60000;
+  const t = d.toLocaleString([], {month: "short", day: "numeric", hour: "2-digit", minute: "2-digit"});
+  return mins < 60 ? `${t} (${Math.max(0, Math.round(mins))} min ago)` : t;
+}
+function pill(status) { return `<span class="pill ${esc(status)}">${esc(status)}</span>`; }
+
+function boardCard(b) {
+  const i0 = b.info, i = i0 && !i0.error ? i0 : null, a = b.agent, port = b.port, last = b.last_run, busy = S.job && S.job.state === "running";
+  const title = i ? esc(i.name || "hil_runner") : (i0 ? "Not answering" : (last ? esc(last.name) : "Checking…"));
+  const boardKind = i ? i.board : "";
+  // Known board: its own type only. Not answering (blank, other firmware): everything, esptool checks the chip.
+  const typed = boardKind ? S.bundles.filter((x) => x.board === boardKind) : (i0 ? S.bundles : []);
+  // A C3/S3 on its own USB port (usbmodem) only answers a USB-console build: hide the others rather than refuse them.
+  const usbOnly = port.includes("usbmodem");
+  const bundles = typed.filter((x) => !(usbOnly && ["esp32c3", "esp32s3"].includes(x.board) && !x.usb_console));
+  const hidden = typed.length - bundles.length;
+  const inSlot = {};
+  ((i && i.slots) || []).forEach((sl) => { if (sl.bundle) inSlot[sl.bundle] = sl.slot; });
+  const agentId = a ? a.board : (boardKind ? boardKind.replace(/^esp32(?=c3|s3)/, "") : "");
+  const dis = busy ? "disabled" : "";
+  let html = `<div class="board"><h3>${i ? `<span class="dot ${i.connected && i.bonds.length ? "on" : ""}"></span>` : ""}${title}</h3>
+    <div class="port">${esc(port)}</div><dl class="kv">`;
+  if (i) {
+    html += `<dt>Firmware</dt><dd>${esc(i.id)}</dd>
+      <dt>Profile</dt><dd>${esc(i.profile)}</dd>
+      <dt>Paired</dt><dd>${i.bonds.length ? (i.connected ? '<span class="pass">yes, connected</span>' : '<span class="warn">yes, not connected</span>') : '<span class="fail">no</span>'}</dd>
+      <dt>LED</dt><dd>${i.led ? esc(i.led) : '<span class="muted">none in this build</span>'}</dd>`;
+  } else if (i0) {
+    html += `<dt>Firmware</dt><dd><span class="warn">doesn't answer</span> <span class="muted">${esc(i0.error)}</span></dd>`;
+  }
+  html += `<dt>Last run</dt><dd>${last ? `${pill(last.status)} ${esc(when(last.started))}<br><span class="muted">${esc(last.error || last.result)}</span>` : '<span class="muted">none</span>'}</dd>
+    <dt>Agent</dt><dd>${a ? `${a.loaded ? '<span class="pass">on</span>' : '<span class="warn">installed, not loaded</span>'} · every ${a.every_min} min, after ${esc(a.idle_min)} min idle, ${esc(a.cooldown_h)} h apart<br><span class="muted">${esc(a.last_log)}</span>` : '<span class="muted">none (runs only when started here)</span>'}</dd></dl>
+    <div class="row">
+      <button ${dis} onclick='act({action:"check",port:${js(port)}})'>Check</button>
+      <button ${dis} onclick='act({action:"identify",port:${js(port)}})'>Blink LED</button>
+      <button class="primary" ${dis} onclick='act({action:"run",port:${js(port)}})'>Run tests</button>
+      <button ${dis} onclick='act({action:"pair",port:${js(port)}})'>Pair</button>
+      <button ${dis} onclick='act({action:"forget",port:${js(port)}}, "Forget this board on the Mac and pair it again? System Settings will open and click itself; keep the screen unlocked.")'>Forget &amp; re-pair</button>
+    </div>
+    ${i && i.slots ? `<details data-k="${esc(port)}|slots"><summary>Boot slot (now ${i.slots.filter((x) => x.running).map((x) => x.slot).join("") || "?"})</summary>
+      <table style="margin-top:6px">${i.slots.map((sl) => `<tr><td>${sl.slot}</td>
+        <td>${sl.running ? '<span class="pass">running</span>' : ""}</td>
+        <td class="${sl.known === false || sl.empty ? "muted" : ""}">${esc(sl.label)}</td>
+        <td>${sl.running || sl.empty ? "" : `<button ${dis} onclick='act({action:"boot_slot",port:${js(port)},slot:${sl.slot}}, ${js(sl.known ? "Restart the board into slot " + sl.slot + "? Its pairing is kept." : "Slot " + sl.slot + " holds an image this Mac didn't put there. Boot it anyway?")})'>Boot</button>`}</td></tr>`).join("")}</table>
+      <p class="hint">Each slot holds one firmware; booting another keeps the pairing. Flash writes into the least recently used slot.</p></details>` : ""}
+    <details data-k="${esc(port)}|flash"><summary>Flash firmware</summary><div class="row" style="margin-top:6px">
+      <select id="fl-${esc(short(port))}">${bundles.map((x) => `<option value="${esc(x.path)}" title="${esc(x.path)} · ${esc(x.name || "")} · rig ${esc(x.rig)} · lib ${esc(x.lib)}${x.usb_console ? " · USB console" : ""}">${esc(x.rig)} · ${esc(x.profile)} · ${esc(x.name || x.path.split("/").pop())}${x.usb_console ? " · USB" : ""}${x.path in inSlot ? " · in slot " + inSlot[x.path] : ""}</option>`).join("") || `<option value=''>${i || i0 ? "no bundles for this board in bundles/" : "checking the board…"}</option>`}</select>
+      ${i && i.slots ? `<select id="fs-${esc(short(port))}" title="which slot to put it in">
+        <option value="">into: a free or least recently used slot</option>
+        ${i.slots.map((sl) => `<option value="${sl.slot}">into slot ${sl.slot}: ${esc(sl.empty ? "empty" : sl.label)}${sl.running ? " (running)" : ""}</option>`).join("")}</select>` : ""}
+      <button ${dis || (bundles.length ? "" : "disabled")} onclick='flashClick(${js(port)})'>Flash</button>
+      </div><p class="hint">${hidden ? hidden + " bundle(s) for " + esc(boardKind) + " hidden: they talk on the UART pins, and this board is on its USB port. " : ""}${boardKind ? "Only bundles for " + esc(boardKind) + " are listed. A bundle already in a slot is booted, not written again." : i0 ? "The board doesn't answer, so every bundle is listed: esptool refuses one built for another chip." : "Waiting for the board to answer…"}</p></details>
+    <details data-k="${esc(port)}|agent"><summary>Automatic runs (launchd agent)</summary><div class="row" style="margin-top:6px">
+      <label>Name <input id="ag-id-${esc(short(port))}" size="9" value="${esc(agentId)}"></label>
+      <label>every <input type="number" id="ag-every-${esc(short(port))}" value="${a ? a.every_min : 15}"> min</label>
+      <label>after <input type="number" id="ag-idle-${esc(short(port))}" value="${a ? esc(a.idle_min || 15) : 15}"> min idle</label>
+      <label>at most every <input type="number" id="ag-cd-${esc(short(port))}" value="${a ? esc(a.cooldown_h || 4) : 4}"> h</label>
+      <button ${dis} onclick='installAgent(${js(port)})'>${a ? "Update" : "Install"}</button>
+      ${a ? `<button ${dis} onclick='act({action:"agent_kick",board:${js(a.board)}})'>Run now</button>
+             <button class="danger" ${dis} onclick='act({action:"agent_remove",board:${js(a.board)}}, "Remove the agent for this board? Automatic runs stop.")'>Remove</button>` : ""}
+      </div><p class="hint">The agent runs the tests by itself while nobody uses the Mac.</p></details>
+  </div>`;
+  return html;
+}
+function flashClick(port) {
+  const s = short(port), b = S.boards.find((x) => x.port === port), info = b && b.info;
+  const path = $("fl-" + s).value, sel = $("fs-" + s), slotTxt = sel ? sel.value : "";
+  const slot = slotTxt === "" ? null : +slotTxt;
+  const send = (convert, q) => act({action: "flash", port, bundle: path, slot, convert}, q);
+  // Layout known only from a board that answered and whose slot query worked: slots, or none (one-slot).
+  const known = info && !info.error && !info.slots_error;
+  if (!known) {
+    // Doesn't answer (blank, other firmware) or the slot query failed: its layout is unknown.
+    if (!confirm("This board doesn't tell its flash layout" + (info && info.error ? " (it doesn't answer)" : "") +
+                 ". Flash it?")) return;
+    const convert = confirm("If it turns out not to be on the multi-slot layout (a blank or new board, or an old " +
+      "one-slot one), convert it? That erases its pairing.\n\nOK: convert if needed.\n" +
+      "Cancel: write only if it is multi-slot already; otherwise nothing is written.");
+    return send(convert);
+  }
+  const slots = info.slots;
+  if (!slots) {
+    return send(true, "This board isn't on the multi-slot layout yet: flashing converts it and erases its pairing " +
+                      "(use Forget & re-pair afterwards). Flash?");
+  }
+  const holder = slots.find((x) => x.bundle === path);
+  const target = slot === null ? null : slots.find((x) => x.slot === slot);
+  let q;
+  if (slot === null && holder) q = `Slot ${holder.slot} already holds this firmware: restart the board into it?`;
+  else if (target && target.bundle === path) q = `Slot ${slot} already holds this firmware: restart the board into it?`;
+  else if (target && !target.empty) q = `Replace slot ${slot} (${target.label}) with this firmware and boot it? The pairing is kept.`;
+  else if (target) q = `Write this firmware into slot ${slot} and boot it? The pairing is kept.`;
+  else q = "Write this firmware into a free or the least recently used slot and boot it? The pairing is kept.";
+  send(false, q);
+}
+function installAgent(port) {
+  const s = short(port);
+  act({action: "agent_install", port, board: $("ag-id-" + s).value.trim(), every: $("ag-every-" + s).value,
+       idle: $("ag-idle-" + s).value, cooldown: $("ag-cd-" + s).value});
+}
+
+function render() {
+  if (S.version && $("version").textContent !== S.version) {
+    $("version").textContent = S.version; document.title = `HIL Desktop ${S.version}`;
+  }
+  const busy = S.job && S.job.state === "running";
+  $("status").innerHTML = busy ? `<span class="warn">● ${esc(S.job.title)}</span>` :
+    (S.busy_elsewhere ? '<span class="warn">● an agent run is using the boards</span>' : '<span class="pass">● idle</span>');
+  // Don't rebuild the board cards while someone is typing in or using one of their controls.
+  const a = document.activeElement;
+  const editing = a && $("boards").contains(a) && a.tagName !== "BUTTON";
+  const picked = Object.fromEntries([...document.querySelectorAll("#boards select, #boards input")].map((x) => [x.id, x.value]));
+  const openDetails = new Set([...document.querySelectorAll("#boards details[open]")].map((d) => d.dataset.k));
+  if (!editing) {
+    $("boards").innerHTML = S.boards.length ? S.boards.map(boardCard).join("") :
+      '<p class="muted">No board found. Plug one in over USB; it shows up here within a few seconds.</p>';
+    document.querySelectorAll("#boards details").forEach((d) => { if (openDetails.has(d.dataset.k)) d.open = true; });
+    document.querySelectorAll("#boards select").forEach((x) => {
+      if (picked[x.id] && [...x.options].some((o) => o.value === picked[x.id])) x.value = picked[x.id];
+    });
+    document.querySelectorAll("#boards input").forEach((x) => { if (x.id in picked) x.value = picked[x.id]; });
+  }
+  // Soak board ticks
+  if (!soakInit && S.boards.length) { S.boards.forEach((b) => soakTicked.add(b.port)); soakInit = true; }
+  soakTicked = new Set([...soakTicked].filter((p) => S.boards.some((b) => b.port === p)));
+  $("soak-boards").innerHTML = "Boards: " + (S.boards.map((b) => {
+    const name = b.info ? b.info.name : (b.last_run ? b.last_run.name : short(b.port));
+    return `<label><input type="checkbox" ${soakTicked.has(b.port) ? "checked" : ""} onchange='tick(${js(b.port)}, this.checked)'> ${esc(name)}</label>`;
+  }).join(" ") || '<span class="muted">none</span>');
+  $("soak-start").disabled = busy;
+  $("stop").disabled = !busy;
+  $("ship").disabled = busy;
+  // Runs
+  $("runs").innerHTML = S.runs.map((r) => `<tr class="click" onclick='showRun(${js(r.run)})'>
+    <td>${esc(when(r.started))}</td><td>${esc(r.name || short(r.port))}</td><td>${esc(r.profile)}</td>
+    <td>${pill(r.status)} <span class="muted">${esc(r.error || r.result)}</span></td><td class="muted">${esc(r.link)}</td></tr>`).join("") ||
+    '<tr><td colspan="5" class="muted">No runs yet.</td></tr>';
+  // Setup
+  $("checks").innerHTML = S.setup.map((c) => {
+    const mark = c.ok === true ? '<span class="pass">✓</span>' : c.ok === false ? '<span class="fail">✗</span>' : '<span class="muted">•</span>';
+    const btn = c.action ? ` <button onclick='act({action:${js(c.action)}})'>${c.action === "bluetooth_on" ? "Turn on" : "Open settings"}</button>` : "";
+    return `<li>${mark} <strong>${esc(c.name)}</strong> <span class="muted">${esc(c.detail)}</span>${c.ok === false && c.fix ? `<br><span class="hint">${esc(c.fix)}</span>` : ""}${btn}</li>`;
+  }).join("");
+  if (document.activeElement !== $("ship-to")) $("ship-to").value = (S.settings && S.settings.ship_to) || "";
+  // Job
+  const j = S.job;
+  if (j) {
+    if (j.id !== jobId) { jobId = j.id; jobNext = 0; $("job-log").textContent = ""; }
+    const cls = {running: "warn", done: "pass", stopped: "warn"}[j.state] || "fail";
+    $("job-head").innerHTML = `<span class="pill ${cls}">${esc(j.state)}</span>
+      <strong>${esc(j.title)}</strong> <span>${esc(j.progress)}</span> <span class="muted">started ${esc(when(j.started))}</span>`;
+    $("job-log").style.display = "block";
+  }
+}
+function tick(port, on) { on ? soakTicked.add(port) : soakTicked.delete(port); }
+
+async function refresh() {
+  try { S = await api("/api/state"); render(); }
+  catch (e) { $("status").innerHTML = `<span class="fail">● ${esc(e.message)}</span>`; }
+}
+async function pollJob() {
+  const asked = jobId;
+  if (asked) {
+    try {
+      const r = await api(`/api/job?id=${asked}&since=${jobNext}`);
+      if (asked === jobId && r.lines.length) {
+        const pre = $("job-log"), atEnd = pre.scrollTop + pre.clientHeight >= pre.scrollHeight - 20;
+        pre.textContent += r.lines.join("\n") + "\n"; jobNext = r.next;
+        if (atEnd) pre.scrollTop = pre.scrollHeight;
+      }
+    } catch (e) { /* the job list moved on; the next state refresh picks the current one */ }
+  }
+  setTimeout(pollJob, 1000);
+}
+async function showRun(run) {
+  try {
+    const r = await api(`/api/runlog?run=${encodeURIComponent(run)}`);
+    $("runlog-title").textContent = `${r.summary.name || ""} ${r.summary.profile || ""} · ${run}`;
+    $("runlog-dir").textContent = r.dir;
+    $("runlog-text").textContent = r.log;
+    $("runlog").showModal();
+    $("runlog-text").scrollTop = $("runlog-text").scrollHeight;
+  } catch (e) { toast(e.message); }
+}
+
+$("stop").onclick = () => act({action: "stop", job: jobId});
+$("ship").onclick = () => act({action: "ship"});
+$("recheck").onclick = () => act({action: "refresh_setup"});
+$("ship-save").onclick = () => act({action: "settings", ship_to: $("ship-to").value}).then((ok) => ok && toast("Saved."));
+$("soak-start").onclick = () => {
+  const rounds = $("soak-rounds").value.trim(), gap = $("soak-gap").value.trim();
+  // A blank field would read as 0, and 0 rounds means "until Stop": ask for a number instead.
+  if (!/^\d+$/.test(rounds) || !/^\d+(\.\d+)?$/.test(gap)) return toast("Rounds and pause need a number (0 rounds = until Stop).");
+  act({action: "soak", ports: [...soakTicked], rounds: +rounds, gap_min: +gap, markers: $("soak-markers").value},
+      +rounds === 0 ? "Soak until you press Stop?" : undefined);
+};
+if (!TOKEN) $("status").innerHTML = '<span class="fail">● open the address HIL Desktop printed (it carries a key)</span>';
+refresh(); setInterval(refresh, 3000); pollJob();
+</script>
+</body>
+</html>

@@ -34,7 +34,8 @@ never fails the run.
     .venv/bin/python unattended.py --ship-only     # send what hasn't gone yet, run nothing
 
 Exit 0 for a run whose tests passed and for a skip; 1 for failed tests; 2 for a run that couldn't start (no port,
-no board, no BLE link). Standard library only, plus what the suite itself needs.
+no board, no BLE link). --ship-only: 0 once nothing is left unsent, 1 when a copy failed (a run's own shipping
+never changes its exit). Standard library only, plus what the suite itself needs.
 """
 
 import argparse
@@ -111,11 +112,7 @@ def ship():
     if remote:
         rsync += ["-e", shlex.join(ssh)]
     to = f"{remote}:{remote_target}/" if remote else f"{target}/"
-    pending = sorted(
-        d
-        for d in RESULTS.iterdir()
-        if d.is_dir() and not d.is_symlink() and not (d / ".shipped").exists()
-    )
+    pending = pending_dirs()
     sent, errors = 0, []
     for d in pending[:SHIP_MAX]:
         err = run(rsync + [str(d), to], 120)
@@ -138,30 +135,42 @@ def ship():
     return sent, "; ".join(errors) or None
 
 
+def pending_dirs():
+    """Run directories not sent yet, oldest first."""
+    return sorted(
+        d
+        for d in RESULTS.iterdir()
+        if d.is_dir() and not d.is_symlink() and not (d / ".shipped").exists()
+    )
+
+
 def runs_pending():
     """runs.jsonl changed since it was last sent (marker: .runs.shipped), so a failed copy of it is retried too."""
     runs, mark = RESULTS / "runs.jsonl", RESULTS / ".runs.shipped"
     return runs.exists() and (not mark.exists() or runs.stat().st_mtime > mark.stat().st_mtime)
 
 
-def ship_and_log(only_if_pending=False):
-    """ship(), logged; never raises. only_if_pending: skip the ssh round trip when nothing is waiting."""
+def ship_and_log(only_if_pending=False, drain=False):
+    """ship(), logged; never raises. only_if_pending: skip the ssh round trip when nothing is waiting. drain: keep
+    going, SHIP_MAX directories at a time, until nothing is left or a copy fails (--ship-only; a run sends one batch
+    and leaves the rest to the next). True when nothing is left unsent -- for --ship-only's exit."""
     if not os.environ.get("HIL_RESULTS_COPY_TO", "").strip():
-        return
-    if (
-        only_if_pending
-        and not runs_pending()
-        and not any(
-            d.is_dir() and not d.is_symlink() and not (d / ".shipped").exists()
-            for d in RESULTS.iterdir()
+        return True
+    if only_if_pending and not runs_pending() and not pending_dirs():
+        return True
+    while True:
+        try:
+            sent, err = ship()
+        except Exception as e:  # noqa: BLE001 -- shipping is best effort
+            sent, err = 0, repr(e)
+        left = len(pending_dirs())
+        log(
+            f"shipped {sent} run(s)"
+            + (f"; not all: {err}" if err else "")
+            + (f"; {left} still to send" if left else "")
         )
-    ):
-        return
-    try:
-        sent, err = ship()
-    except Exception as e:  # noqa: BLE001 -- shipping is best effort
-        sent, err = 0, repr(e)
-    log(f"shipped {sent} run(s)" + (f"; not all: {err}" if err else ""))
+        if not (drain and left and sent and not err):  # sent 0: no progress, don't spin
+            return not err and not left and not runs_pending()
 
 
 def idle_seconds():
@@ -291,8 +300,8 @@ def main(argv=None):
         if not os.environ.get("HIL_RESULTS_COPY_TO", "").strip():
             log("HIL_RESULTS_COPY_TO is not set: nothing to ship to")
             return 2
-        ship_and_log()
-        return 0
+        # A run's own shipping stays best effort (one batch); this one sends everything and reports.
+        return 0 if ship_and_log(drain=True) else 1
 
     marker = force_marker(a.port)
     if (
