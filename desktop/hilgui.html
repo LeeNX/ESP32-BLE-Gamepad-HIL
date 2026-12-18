@@ -135,6 +135,8 @@ const TOKEN = new URLSearchParams(location.hash.slice(1)).get("t") || "";
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const short = (p) => (p || "").split("/").pop();
+// A value for JavaScript inside an HTML attribute: JSON, then HTML-escaped, so a quote in it can't end the attribute.
+const js = (v) => esc(JSON.stringify(v));
 let S = null, jobId = null, jobNext = 0, soakTicked = new Set(), soakInit = false;
 
 function toast(msg) {
@@ -191,33 +193,33 @@ function boardCard(b) {
   html += `<dt>Last run</dt><dd>${last ? `${pill(last.status)} ${esc(when(last.started))}<br><span class="muted">${esc(last.error || last.result)}</span>` : '<span class="muted">none</span>'}</dd>
     <dt>Agent</dt><dd>${a ? `${a.loaded ? '<span class="pass">on</span>' : '<span class="warn">installed, not loaded</span>'} · every ${a.every_min} min, after ${esc(a.idle_min)} min idle, ${esc(a.cooldown_h)} h apart<br><span class="muted">${esc(a.last_log)}</span>` : '<span class="muted">none (runs only when started here)</span>'}</dd></dl>
     <div class="row">
-      <button ${dis} onclick='act({action:"check",port:${JSON.stringify(port)}})'>Check</button>
-      <button ${dis} onclick='act({action:"identify",port:${JSON.stringify(port)}})'>Blink LED</button>
-      <button class="primary" ${dis} onclick='act({action:"run",port:${JSON.stringify(port)}})'>Run tests</button>
-      <button ${dis} onclick='act({action:"pair",port:${JSON.stringify(port)}})'>Pair</button>
-      <button ${dis} onclick='act({action:"forget",port:${JSON.stringify(port)}}, "Forget this board on the Mac and pair it again? System Settings will open and click itself; keep the screen unlocked.")'>Forget &amp; re-pair</button>
+      <button ${dis} onclick='act({action:"check",port:${js(port)}})'>Check</button>
+      <button ${dis} onclick='act({action:"identify",port:${js(port)}})'>Blink LED</button>
+      <button class="primary" ${dis} onclick='act({action:"run",port:${js(port)}})'>Run tests</button>
+      <button ${dis} onclick='act({action:"pair",port:${js(port)}})'>Pair</button>
+      <button ${dis} onclick='act({action:"forget",port:${js(port)}}, "Forget this board on the Mac and pair it again? System Settings will open and click itself; keep the screen unlocked.")'>Forget &amp; re-pair</button>
     </div>
     ${i && i.slots ? `<details data-k="${esc(port)}|slots"><summary>Boot slot (now ${i.slots.filter((x) => x.running).map((x) => x.slot).join("") || "?"})</summary>
       <table style="margin-top:6px">${i.slots.map((sl) => `<tr><td>${sl.slot}</td>
         <td>${sl.running ? '<span class="pass">running</span>' : ""}</td>
         <td class="${sl.known === false || sl.empty ? "muted" : ""}">${esc(sl.label)}</td>
-        <td>${sl.running || sl.empty ? "" : `<button ${dis} onclick='act({action:"boot_slot",port:${JSON.stringify(port)},slot:${sl.slot}}, ${JSON.stringify(sl.known ? "Restart the board into slot " + sl.slot + "? Its pairing is kept." : "Slot " + sl.slot + " holds an image this Mac didn't put there. Boot it anyway?")})'>Boot</button>`}</td></tr>`).join("")}</table>
+        <td>${sl.running || sl.empty ? "" : `<button ${dis} onclick='act({action:"boot_slot",port:${js(port)},slot:${sl.slot}}, ${js(sl.known ? "Restart the board into slot " + sl.slot + "? Its pairing is kept." : "Slot " + sl.slot + " holds an image this Mac didn't put there. Boot it anyway?")})'>Boot</button>`}</td></tr>`).join("")}</table>
       <p class="hint">Each slot holds one firmware; booting another keeps the pairing. Flash writes into the least recently used slot.</p></details>` : ""}
     <details data-k="${esc(port)}|flash"><summary>Flash firmware</summary><div class="row" style="margin-top:6px">
       <select id="fl-${esc(short(port))}">${bundles.map((x) => `<option value="${esc(x.path)}" title="${esc(x.path)} · ${esc(x.name || "")} · rig ${esc(x.rig)} · lib ${esc(x.lib)}${x.usb_console ? " · USB console" : ""}">${esc(x.rig)} · ${esc(x.profile)} · ${esc(x.name || x.path.split("/").pop())}${x.usb_console ? " · USB" : ""}${x.path in inSlot ? " · in slot " + inSlot[x.path] : ""}</option>`).join("") || `<option value=''>${i || i0 ? "no bundles for this board in bundles/" : "checking the board…"}</option>`}</select>
       ${i && i.slots ? `<select id="fs-${esc(short(port))}" title="which slot to put it in">
         <option value="">into: a free or least recently used slot</option>
         ${i.slots.map((sl) => `<option value="${sl.slot}">into slot ${sl.slot}: ${esc(sl.empty ? "empty" : sl.label)}${sl.running ? " (running)" : ""}</option>`).join("")}</select>` : ""}
-      <button ${dis || (bundles.length ? "" : "disabled")} onclick='flashClick(${JSON.stringify(port)})'>Flash</button>
+      <button ${dis || (bundles.length ? "" : "disabled")} onclick='flashClick(${js(port)})'>Flash</button>
       </div><p class="hint">${hidden ? hidden + " bundle(s) for " + esc(boardKind) + " hidden: they talk on the UART pins, and this board is on its USB port. " : ""}${boardKind ? "Only bundles for " + esc(boardKind) + " are listed. A bundle already in a slot is booted, not written again." : i0 ? "The board doesn't answer, so every bundle is listed: esptool refuses one built for another chip." : "Waiting for the board to answer…"}</p></details>
     <details data-k="${esc(port)}|agent"><summary>Automatic runs (launchd agent)</summary><div class="row" style="margin-top:6px">
       <label>Name <input id="ag-id-${esc(short(port))}" size="9" value="${esc(agentId)}"></label>
       <label>every <input type="number" id="ag-every-${esc(short(port))}" value="${a ? a.every_min : 15}"> min</label>
       <label>after <input type="number" id="ag-idle-${esc(short(port))}" value="${a ? esc(a.idle_min || 15) : 15}"> min idle</label>
       <label>at most every <input type="number" id="ag-cd-${esc(short(port))}" value="${a ? esc(a.cooldown_h || 4) : 4}"> h</label>
-      <button ${dis} onclick='installAgent(${JSON.stringify(port)})'>${a ? "Update" : "Install"}</button>
-      ${a ? `<button ${dis} onclick='act({action:"agent_kick",board:${JSON.stringify(a.board)}})'>Run now</button>
-             <button class="danger" ${dis} onclick='act({action:"agent_remove",board:${JSON.stringify(a.board)}}, "Remove the agent for this board? Automatic runs stop.")'>Remove</button>` : ""}
+      <button ${dis} onclick='installAgent(${js(port)})'>${a ? "Update" : "Install"}</button>
+      ${a ? `<button ${dis} onclick='act({action:"agent_kick",board:${js(a.board)}})'>Run now</button>
+             <button class="danger" ${dis} onclick='act({action:"agent_remove",board:${js(a.board)}}, "Remove the agent for this board? Automatic runs stop.")'>Remove</button>` : ""}
       </div><p class="hint">The agent runs the tests by itself while nobody uses the Mac.</p></details>
   </div>`;
   return html;
@@ -240,7 +242,7 @@ function flashClick(port) {
     else if (target) q = `Write this firmware into slot ${slot} and boot it? The pairing is kept.`;
     else q = "Write this firmware into a free or the least recently used slot and boot it? The pairing is kept.";
   }
-  act({action: "flash", port, bundle: path, slot}, q);
+  act({action: "flash", port, bundle: path, slot, convert: !slots}, q);
 }
 function installAgent(port) {
   const s = short(port);
@@ -258,7 +260,7 @@ function render() {
   // Don't rebuild the board cards while someone is typing in or using one of their controls.
   const a = document.activeElement;
   const editing = a && $("boards").contains(a) && a.tagName !== "BUTTON";
-  const picked = Object.fromEntries([...document.querySelectorAll("#boards select")].map((x) => [x.id, x.value]));
+  const picked = Object.fromEntries([...document.querySelectorAll("#boards select, #boards input")].map((x) => [x.id, x.value]));
   const openDetails = new Set([...document.querySelectorAll("#boards details[open]")].map((d) => d.dataset.k));
   if (!editing) {
     $("boards").innerHTML = S.boards.length ? S.boards.map(boardCard).join("") :
@@ -267,25 +269,27 @@ function render() {
     document.querySelectorAll("#boards select").forEach((x) => {
       if (picked[x.id] && [...x.options].some((o) => o.value === picked[x.id])) x.value = picked[x.id];
     });
+    document.querySelectorAll("#boards input").forEach((x) => { if (x.id in picked) x.value = picked[x.id]; });
   }
   // Soak board ticks
   if (!soakInit && S.boards.length) { S.boards.forEach((b) => soakTicked.add(b.port)); soakInit = true; }
+  soakTicked = new Set([...soakTicked].filter((p) => S.boards.some((b) => b.port === p)));
   $("soak-boards").innerHTML = "Boards: " + (S.boards.map((b) => {
     const name = b.info ? b.info.name : (b.last_run ? b.last_run.name : short(b.port));
-    return `<label><input type="checkbox" ${soakTicked.has(b.port) ? "checked" : ""} onchange='tick(${JSON.stringify(b.port)}, this.checked)'> ${esc(name)}</label>`;
+    return `<label><input type="checkbox" ${soakTicked.has(b.port) ? "checked" : ""} onchange='tick(${js(b.port)}, this.checked)'> ${esc(name)}</label>`;
   }).join(" ") || '<span class="muted">none</span>');
   $("soak-start").disabled = busy;
   $("stop").disabled = !busy;
   $("ship").disabled = busy;
   // Runs
-  $("runs").innerHTML = S.runs.map((r) => `<tr class="click" onclick='showRun(${JSON.stringify(r.run)})'>
+  $("runs").innerHTML = S.runs.map((r) => `<tr class="click" onclick='showRun(${js(r.run)})'>
     <td>${esc(when(r.started))}</td><td>${esc(r.name || short(r.port))}</td><td>${esc(r.profile)}</td>
     <td>${pill(r.status)} <span class="muted">${esc(r.error || r.result)}</span></td><td class="muted">${esc(r.link)}</td></tr>`).join("") ||
     '<tr><td colspan="5" class="muted">No runs yet.</td></tr>';
   // Setup
   $("checks").innerHTML = S.setup.map((c) => {
     const mark = c.ok === true ? '<span class="pass">✓</span>' : c.ok === false ? '<span class="fail">✗</span>' : '<span class="muted">•</span>';
-    const btn = c.action ? ` <button onclick='act({action:${JSON.stringify(c.action)}})'>${c.action === "bluetooth_on" ? "Turn on" : "Open settings"}</button>` : "";
+    const btn = c.action ? ` <button onclick='act({action:${js(c.action)}})'>${c.action === "bluetooth_on" ? "Turn on" : "Open settings"}</button>` : "";
     return `<li>${mark} <strong>${esc(c.name)}</strong> <span class="muted">${esc(c.detail)}</span>${c.ok === false && c.fix ? `<br><span class="hint">${esc(c.fix)}</span>` : ""}${btn}</li>`;
   }).join("");
   if (document.activeElement !== $("ship-to")) $("ship-to").value = (S.settings && S.settings.ship_to) || "";
@@ -306,10 +310,11 @@ async function refresh() {
   catch (e) { $("status").innerHTML = `<span class="fail">● ${esc(e.message)}</span>`; }
 }
 async function pollJob() {
-  if (jobId) {
+  const asked = jobId;
+  if (asked) {
     try {
-      const r = await api(`/api/job?id=${jobId}&since=${jobNext}`);
-      if (r.lines.length) {
+      const r = await api(`/api/job?id=${asked}&since=${jobNext}`);
+      if (asked === jobId && r.lines.length) {
         const pre = $("job-log"), atEnd = pre.scrollTop + pre.clientHeight >= pre.scrollHeight - 20;
         pre.textContent += r.lines.join("\n") + "\n"; jobNext = r.next;
         if (atEnd) pre.scrollTop = pre.scrollHeight;
@@ -329,7 +334,7 @@ async function showRun(run) {
   } catch (e) { toast(e.message); }
 }
 
-$("stop").onclick = () => act({action: "stop"});
+$("stop").onclick = () => act({action: "stop", job: jobId});
 $("ship").onclick = () => act({action: "ship"});
 $("recheck").onclick = () => act({action: "refresh_setup"});
 $("ship-save").onclick = () => act({action: "settings", ship_to: $("ship-to").value}).then((ok) => ok && toast("Saved."));

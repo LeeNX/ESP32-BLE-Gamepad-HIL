@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Double-click in Finder: opens HIL Desktop (hilgui.py) in the browser. The first time, it makes the desktop venv
-# (.venv) and installs requirements.txt into it; again whenever requirements.txt changes. Keep the Terminal window
-# open while you use the page; closing it (or Ctrl-C) quits.
+# (.venv) and installs requirements.txt into it; again whenever requirements.txt changes or a package is missing.
+# Keep the Terminal window open while you use the page; closing it (or Ctrl-C) quits.
 set -euo pipefail
 cd "$(dirname "$0")"
 
@@ -12,7 +12,12 @@ if [[ ! -x .venv/bin/python ]]; then
   echo "First start: making the Python environment in $(pwd)/.venv ..."
   "$py" -m venv .venv
 fi
-if [[ ! -f $stamp || requirements.txt -nt $stamp ]]; then
+# Reinstall too when a package has gone missing from the venv (the page's Setup list says which).
+have_all() {
+  .venv/bin/python -c 'import importlib.util as u, sys
+sys.exit(any(u.find_spec(m) is None for m in ("serial", "pytest", "hid", "pygame", "bleak", "esptool")))'
+}
+if [[ ! -f $stamp || requirements.txt -nt $stamp ]] || ! have_all; then
   echo "Installing the Python packages (a minute or two) ..."
   .venv/bin/python -m pip install --quiet --upgrade pip
   .venv/bin/python -m pip install --quiet -r requirements.txt

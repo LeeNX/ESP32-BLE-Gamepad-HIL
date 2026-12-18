@@ -13,8 +13,9 @@ It wraps what is already here and adds no test logic of its own:
   - flashing is ../tester/flash.py with a bundle from ../bundles/;
   - the launchd agent is unattended/install-agent.sh.
 
-One job runs at a time. Jobs that talk to a board themselves (check, identify, pair, flash) hold unattended.py's lock
-while they do, so an agent's run waits for them instead of opening the same serial port. Every API call carries a
+One job runs at a time. Jobs that talk to a board themselves (check, identify, pair, flash, boot) hold unattended.py's
+lock while they do, so an agent that starts meanwhile skips (it tries again at its next interval) instead of opening
+the same serial port. Every API call carries a
 token made at start (it is in the address the browser opens), so another web page can't start anything.
 """
 
@@ -94,11 +95,17 @@ def save_settings(s):
 
 
 def run_env():
-    """The environment for unattended.py: ours, plus where results ship to (the page's setting wins)."""
+    """The environment for unattended.py: ours, with where results ship to as saved on the page (blank: nowhere)."""
     env = dict(os.environ)
-    ship = load_settings().get("ship_to", "").strip()
-    if ship:
-        env["HIL_RESULTS_COPY_TO"] = ship
+    s = load_settings()
+    if (
+        "ship_to" in s
+    ):  # saved on the page, blank included (= keep them here); else the environment's
+        ship = str(s["ship_to"]).strip()
+        if ship:
+            env["HIL_RESULTS_COPY_TO"] = ship
+        else:
+            env.pop("HIL_RESULTS_COPY_TO", None)
     return env
 
 
@@ -279,6 +286,11 @@ def read_agents():
                 "idle_min": env.get("HIL_UNATTENDED_IDLE_MIN", ""),
                 "cooldown_h": env.get("HIL_UNATTENDED_COOLDOWN_H", ""),
                 "ship_to": env.get("HIL_RESULTS_COPY_TO", ""),
+                # Not edited on the page, but kept across an Update (install-agent.sh rewrites the whole plist).
+                "unity": env.get("HIL_UNITY_PROBE", ""),
+                "markers": env.get("HIL_UNATTENDED_MARKERS", ""),
+                "copy_key": env.get("HIL_RESULTS_COPY_KEY", ""),
+                "host_id": env.get("HIL_RESULTS_HOST_ID", ""),
                 "loaded": label in loaded_agents(),
                 "last_log": last_line(AGENT_LOGS / f"agent{'-' + board if board else ''}.log"),
             }
@@ -304,7 +316,8 @@ def setup_checks(fresh=False):
             "name": "Python packages",
             "ok": not missing,
             "detail": "all there" if not missing else "missing: " + ", ".join(missing),
-            "fix": "Quit this page and double-click HIL Desktop.command again: it installs them.",
+            "fix": "Quit this page (Ctrl-C in its window) and double-click HIL Desktop.command again: it "
+            "reinstalls whatever is missing.",
         }
     )
     blue = shutil.which("blueutil")
@@ -389,7 +402,10 @@ def probe(port):
         }
     finally:
         d.close()
-    info["slots"] = read_slots(port)
+    try:
+        info["slots"] = read_slots(port)
+    except Exception as e:  # the identity above stands; only the slot list is unknown
+        info["slots"], info["slots_error"] = None, f"{type(e).__name__}: {e}"
     BOARDS[port] = info
     return info
 
@@ -462,6 +478,9 @@ class Job:
         self.lines, self.dropped = [], 0
         self.stop_ev = threading.Event()
         self.proc = None
+        # Stop and a process start take this in turn: a Stop accepted before the start prevents it, one after it
+        # finds the process to signal. (self.mu is the log's.)
+        self.proc_mu = threading.Lock()
         self.mu = threading.Lock()
 
     def log(self, msg):
@@ -487,22 +506,25 @@ class Job:
         return self.stop_ev.wait(seconds)
 
     def run(self, cmd, cwd=HERE, env=None):
-        """Run one command, its output into the log. Returns (rc, output)."""
-        self.log("$ " + " ".join(str(c) for c in cmd))
+        """Run one command, its output into the log. Returns (rc, output); (None, "") if Stop came first."""
         out = []
-        try:
-            self.proc = subprocess.Popen(
-                [str(c) for c in cmd],
-                cwd=cwd,
-                env=env,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.STDOUT,
-                text=True,
-                bufsize=1,
-            )
-        except OSError as e:
-            self.log(f"couldn't start: {e}")
-            return 127, ""
+        with self.proc_mu:
+            if self.stop_ev.is_set():
+                return None, ""
+            self.log("$ " + " ".join(str(c) for c in cmd))
+            try:
+                self.proc = subprocess.Popen(
+                    [str(c) for c in cmd],
+                    cwd=cwd,
+                    env=env,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.STDOUT,
+                    text=True,
+                    bufsize=1,
+                )
+            except OSError as e:
+                self.log(f"couldn't start: {e}")
+                return 127, ""
         for ln in self.proc.stdout:
             ln = ln.rstrip("\n")
             out.append(ln)
@@ -513,8 +535,9 @@ class Job:
 
     def stop(self):
         """Ask the running command to stop the way Ctrl-C would, so unattended.py still writes its summary."""
-        self.stop_ev.set()
-        p = self.proc
+        with self.proc_mu:
+            self.stop_ev.set()
+            p = self.proc
         if p and p.poll() is None:
             self.log("stopping ...")
             p.send_signal(signal.SIGINT)
@@ -588,6 +611,8 @@ def unattended_once(job, port, markers=""):
     if markers:
         cmd.append(f"--markers={markers}")
     for _ in range(60):
+        if job.stopped():
+            return "stopped"
         rc, out = job.run(cmd, env=run_env())
         if job.stopped():
             return "stopped"
@@ -721,35 +746,59 @@ def job_soak(job, soak_ports, rounds, gap_min, markers):
     return all(t["fail"] == 0 and t["error"] == 0 for t in tally.values())
 
 
-def job_flash(job, port, bundle, entry, slot=None):
+def job_flash(job, port, bundle, entry, slot=None, convert=False):
+    """flash.py, after asking the board again what it is (it may have been swapped since the page last looked).
+    convert: the user agreed to put a one-slot board on the multi-slot layout, which erases its pairing; without it
+    flash.py refuses that (--no-convert) instead of turning a slot write into a conversion."""
     with board_lock():
-        # Ask again right before writing: the board on this port may have been swapped since the page last looked.
+        before = BOARDS.get(port) or {}
         try:
-            probe(port)
-        except Exception as e:  # a blank board, or other firmware: esptool still checks the chip
+            fresh = probe(port)
+        except Exception as e:
+            BOARDS[port] = {"error": f"{type(e).__name__}: {e}", "checked": now_iso()}
+            if before.get(
+                "board"
+            ):  # it answered before: don't fall back to esptool's chip check alone
+                job.log(
+                    f"not flashing: the board answered before but not now ({e}). Check it, then flash again"
+                )
+                return False
+            fresh = None
             job.log(
-                f"the board didn't answer ({e}); esptool checks it is a {entry['chip']} before writing"
+                f"the board doesn't answer ({e}); esptool checks it is a {entry['chip']} before writing"
             )
-        why = board_mismatch(port, entry)
-        if why:
-            job.log(f"not flashing: {why}")
+        if fresh and fresh["board"] != entry["board"]:
+            job.log(
+                f"not flashing: this bundle is for {entry['board']}, the board on {port} is {fresh['board']}"
+            )
             return False
         cmd = [PY, REPO / "tester" / "flash.py", f"--port={port}", f"--console-port={port}", bundle]
         if slot is not None:
             cmd.append(f"--slot={slot}")
+        if not convert:
+            cmd.append("--no-convert")
         rc, out = job.run(cmd)
-        if rc != 0:
-            return False
-        if "NVS wiped" in out:
-            job.log("the flash wiped the board's settings, its pairing included")
         time.sleep(2)
-        info = probe(port)
-    job.log(f"now: {info['id']}  ({info['name']})")
-    if not info["bonds"]:
-        job.log(
-            "the board has no pairing now: if this Mac still lists it, use Forget & re-pair; else Pair"
-        )
+        try:  # also after a failure: the write may have happened, so don't leave the old slots on the card
+            info = probe(port)
+        except Exception as e:
+            BOARDS[port] = {"error": f"{type(e).__name__}: {e}", "checked": now_iso()}
+            info = None
+    if rc != 0:
+        return False
+    if "NVS wiped" in out:
+        job.log("the flash wiped the board's settings, its pairing included")
+    if info:
+        job.log(f"now: {info['id']}  ({info['name']})")
+        if not info["bonds"]:
+            job.log(
+                "the board has no pairing now: if this Mac still lists it, use Forget & re-pair; else Pair"
+            )
     return True
+
+
+def running_slot(info):
+    return next((x["slot"] for x in (info or {}).get("slots") or [] if x.get("running")), None)
 
 
 def job_boot(job, port, slot):
@@ -768,23 +817,31 @@ def job_boot(job, port, slot):
             got = con.wait_running(slot)
         finally:
             con.close()
-        if not got or got.get("running") != slot:
+        booted = bool(got and got.get("running") == slot)
+        if booted:  # flash.py evicts the least recently used slot: this one is in use now
+            try:
+                st = ms.load_state(port)
+                if slot in st:
+                    st[slot]["used"] = time.time()
+                    ms.save_state(port, st)
+            except (
+                OSError
+            ) as e:  # only a hint for flash.py's choice: never fails a boot that worked
+                job.log(f"slot record not updated: {e}")
+        else:
             job.log(
                 f"the board didn't come back in slot {slot} (it may have fallen back to another one)"
             )
-        st = ms.load_state(port)
-        if slot in st:  # flash.py evicts the least recently used slot: this one is in use now
-            st[slot]["used"] = time.time()
-            ms.save_state(port, st)
         time.sleep(1)
         info = probe(port)
-    job.log(f"now: {info['id']}  ({info['name']}, slot {slot})")
-    if before and info.get("profile") != before:
+    now = running_slot(info)
+    job.log(f"now: {info['id']}  ({info['name']}, slot {now if now is not None else '?'})")
+    if booted and before and info.get("profile") != before:
         job.log(
             f"profile changed ({before} -> {info.get('profile')}): if a run shows the old buttons, "
             "Forget & re-pair so macOS reads the new HID layout"
         )
-    return bool(got and got.get("running") == slot)
+    return booted
 
 
 def job_ship(job):
@@ -795,6 +852,10 @@ def job_ship(job):
             "not sent: a test run is using the boards. It sends everything itself when it ends."
         )
         return False
+    if rc != 0:
+        job.log(
+            "not everything was sent (above); what's left goes with the next run or the next Send"
+        )
     return rc == 0
 
 
@@ -815,18 +876,64 @@ def need_port(a):
 
 
 def need_board_id(a):
-    b = a.get("board", "")
-    if not BOARD_ID_RE.match(b):
-        raise ValueError("board id: letters, digits, - or _")
+    """An agent's name ("" = the one install-agent.sh makes without --board)."""
+    b = str(a.get("board", ""))
+    if b and not BOARD_ID_RE.match(b):
+        raise ValueError("agent name: letters, digits, - or _ (or blank for the unnamed one)")
     return b
+
+
+def board_flag(bid):
+    return ["--board", bid] if bid else []
+
+
+def agent_args(port, bid, a):
+    """install-agent.sh's arguments for a new agent, or an Update of one: the page's fields, the saved results
+    destination, and -- for an existing agent -- everything else it was installed with, passed explicitly, so the
+    rewrite keeps it rather than taking this process's environment."""
+    agents = read_agents()
+    same_name = next((x for x in agents if x["board"] == bid), None)
+    if same_name and same_name["port"] != port:
+        raise ValueError(
+            f"the agent {bid or '(unnamed)'} runs {same_name['port']}: give this one another name"
+        )
+    on_port = next((x for x in agents if x["port"] == port and x["board"] != bid), None)
+    if on_port:
+        raise ValueError(
+            f"this board already has the agent {on_port['board'] or '(unnamed)'}: Update that one, or Remove it first"
+        )
+    args = ["--port", port, *board_flag(bid)]
+    cur = same_name or {}
+    for k, flag, old in (
+        ("every", "--every", cur.get("every_min")),
+        ("idle", "--idle", cur.get("idle_min")),
+        ("cooldown", "--cooldown", cur.get("cooldown_h")),
+    ):
+        v = str(a.get(k, "")).strip() or (str(old) if old not in (None, "", 0) else "")
+        if v:
+            if not re.match(r"^\d+(\.\d+)?$", v):
+                raise ValueError(f"{k}: a number")
+            args += [flag, v]
+    s = load_settings()
+    if "ship_to" in s:  # saved on the page (blank = keep them here)
+        args += ["--copy-to", str(s["ship_to"]).strip()]
+    elif same_name:
+        args += ["--copy-to", cur.get("ship_to", "")]
+    if same_name:
+        args += ["--copy-key", cur.get("copy_key", ""), "--host-id", cur.get("host_id", "")]
+        args += ["--unity-probe", cur.get("unity", ""), "--markers", cur.get("markers", "")]
+    return args
 
 
 def act(a):
     kind = a.get("action")
     short = lambda p: p.rsplit("/", 1)[-1]  # noqa: E731
     if kind == "stop":
-        j = JOBS.current
-        if j and j.state == "running":
+        # Only the job the page shows: another tab may have started a newer one since.
+        with JOBS.mu:
+            j = JOBS.current
+            if not (j and j.state == "running" and j.id == a.get("job")):
+                raise ValueError("that job isn't the running one any more: the page will refresh")
             j.stop()
         return {"ok": True}
     if kind == "settings":
@@ -898,7 +1005,7 @@ def act(a):
         j = JOBS.start(
             f"Flash {b['path']} to {short(p)}{where}",
             kind,
-            lambda job: job_flash(job, p, path, b, slot),
+            lambda job: job_flash(job, p, path, b, slot, bool(a.get("convert"))),
             [p],
         )
     elif kind == "boot_slot":
@@ -911,29 +1018,19 @@ def act(a):
         )
     elif kind == "agent_install":
         p, bid = need_port(a), need_board_id(a)
-        args = ["--port", p, "--board", bid]
-        for k, flag in (("every", "--every"), ("idle", "--idle"), ("cooldown", "--cooldown")):
-            v = str(a.get(k, "")).strip()
-            if v:
-                if not re.match(r"^\d+(\.\d+)?$", v):
-                    raise ValueError(f"{k}: a number")
-                args += [flag, v]
-        ship = load_settings().get("ship_to", "").strip()
-        if ship:
-            args += ["--copy-to", ship]
-        j = JOBS.start(f"Install agent {bid}", kind, lambda job: job_agent(job, args), [p])
-    elif kind == "agent_remove":
-        bid = need_board_id(a)
+        args = agent_args(p, bid, a)
         j = JOBS.start(
-            f"Remove agent {bid}", kind, lambda job: job_agent(job, ["--board", bid, "--uninstall"])
+            f"Install agent {bid or '(unnamed)'}", kind, lambda job: job_agent(job, args), [p]
         )
-    elif kind == "agent_kick":
+    elif kind in ("agent_remove", "agent_kick"):
         bid = need_board_id(a)
-        j = JOBS.start(
-            f"Agent {bid}: run now",
-            kind,
-            lambda job: job_agent(job, ["--board", bid, "--kick", "--now"]),
+        if not any(x["board"] == bid for x in read_agents()):
+            raise ValueError(f"no agent {bid or '(unnamed)'} installed")
+        extra = ["--uninstall"] if kind == "agent_remove" else ["--kick", "--now"]
+        title = ("Remove agent " if kind == "agent_remove" else "Run now: agent ") + (
+            bid or "(unnamed)"
         )
+        j = JOBS.start(title, kind, lambda job: job_agent(job, [*board_flag(bid), *extra]))
     elif kind == "ship":
         j = JOBS.start("Send results", kind, job_ship)
     else:

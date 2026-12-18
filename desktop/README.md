@@ -143,7 +143,8 @@ The page shows:
 
 It wraps the same scripts this README describes and adds no test logic. A run started from the page is an
 `unattended.py --force` run, so its results land where every other run's do. One job runs at a time; while it
-talks to a board it holds `unattended.py`'s lock, so an agent's run waits instead of opening the same port. The
+talks to a board it holds `unattended.py`'s lock, so an agent that starts meanwhile skips instead of opening the
+same port, and tries again at its next interval. The
 page is served on 127.0.0.1 only, and its address carries a key made at each start: another web page can't start
 anything.
 

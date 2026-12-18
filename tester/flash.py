@@ -421,6 +421,13 @@ def multislot(args, manifest, base, rec):
         fw_size = fw.stat().st_size
         if not table_ok:
             # 3. Convert: the board is on another layout (a legacy bundle, an erased chip).
+            if args.no_convert:
+                print(
+                    "flash: this board isn't on the multi-slot layout; putting it there erases its NVS (BLE bonds). "
+                    "Not done (--no-convert): flash again without it to convert",
+                    file=sys.stderr,
+                )
+                return 1
             state.clear()
             slot, action, wipe = args.slot or 0, "convert", True
             writes = [
@@ -545,6 +552,12 @@ def main():
         action=argparse.BooleanOptionalAction,
         default=os.environ.get("HIL_MULTISLOT", "1") not in ("0", "", "false", "no"),
         help="treat the board's OTA slots as a cache (default; HIL_MULTISLOT=0 turns it off)",
+    )
+    ap.add_argument(
+        "--no-convert",
+        action="store_true",
+        help="multi-slot: fail instead of converting a board on another layout (that write blanks NVS, so its BLE "
+        "bonds go); for a caller whose user agreed to a slot write, not to losing the pairing",
     )
     ap.add_argument(
         "--slot",

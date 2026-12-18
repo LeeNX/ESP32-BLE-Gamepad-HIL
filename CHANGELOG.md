@@ -31,9 +31,13 @@ What a bump means:
 - **`tester/flash.py --slot <n>`** puts the bundle in that OTA slot: booted if the slot already holds it, else
   written there (a copy in another slot doesn't count), replacing what it held. Without it nothing changes: a slot
   that holds the bundle, else the least recently used one. Refused on the legacy (single-app) path.
+  `--no-convert` makes it fail rather than convert a board on another layout (that write blanks NVS, so the BLE
+  bonds go); HIL Desktop passes it unless you agreed to the conversion.
 
 ### Changed
 
+- **`desktop/unattended.py --ship-only` exits 1 when a copy failed** (was 0 whatever happened), so a caller can tell
+  "sent" from "still pending". A test run's own shipping stays best effort and never changes its exit.
 - **HIL CI skips desktop-only pushes** (`hil.yml`'s `paths-ignore` adds `desktop/**`): nothing the rig runs reads
   `desktop/`, so a run there only took rig time. A push that also changes `host/` (which `desktop/` imports) or
   anything else still runs. `lint.yml` still checks `desktop/`, its `desktop-collect` job included.

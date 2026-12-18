@@ -34,7 +34,8 @@ never fails the run.
     .venv/bin/python unattended.py --ship-only     # send what hasn't gone yet, run nothing
 
 Exit 0 for a run whose tests passed and for a skip; 1 for failed tests; 2 for a run that couldn't start (no port,
-no board, no BLE link). Standard library only, plus what the suite itself needs.
+no board, no BLE link). --ship-only: 0 once nothing is left unsent, 1 when a copy failed (a run's own shipping
+never changes its exit). Standard library only, plus what the suite itself needs.
 """
 
 import argparse
@@ -145,9 +146,10 @@ def runs_pending():
 
 
 def ship_and_log(only_if_pending=False):
-    """ship(), logged; never raises. only_if_pending: skip the ssh round trip when nothing is waiting."""
+    """ship(), logged; never raises. only_if_pending: skip the ssh round trip when nothing is waiting. True when
+    nothing is left unsent (or there was nothing to do), False when a copy failed -- for --ship-only's exit."""
     if not os.environ.get("HIL_RESULTS_COPY_TO", "").strip():
-        return
+        return True
     if (
         only_if_pending
         and not runs_pending()
@@ -156,12 +158,13 @@ def ship_and_log(only_if_pending=False):
             for d in RESULTS.iterdir()
         )
     ):
-        return
+        return True
     try:
         sent, err = ship()
     except Exception as e:  # noqa: BLE001 -- shipping is best effort
         sent, err = 0, repr(e)
     log(f"shipped {sent} run(s)" + (f"; not all: {err}" if err else ""))
+    return not err
 
 
 def idle_seconds():
@@ -291,8 +294,9 @@ def main(argv=None):
         if not os.environ.get("HIL_RESULTS_COPY_TO", "").strip():
             log("HIL_RESULTS_COPY_TO is not set: nothing to ship to")
             return 2
-        ship_and_log()
-        return 0
+        return (
+            0 if ship_and_log() else 1
+        )  # a run's own shipping stays best effort; this one reports
 
     marker = force_marker(a.port)
     if (
