@@ -785,6 +785,11 @@ def job_flash(job, port, bundle, entry, slot=None, convert=False):
             BOARDS[port] = {"error": f"{type(e).__name__}: {e}", "checked": now_iso()}
             info = None
     if rc != 0:
+        if "(--no-convert)" in out:
+            job.log(
+                "nothing written: this board needs converting to the multi-slot layout first. Flash again and "
+                "allow the conversion (it erases the pairing; Forget & re-pair afterwards)"
+            )
         return False
     if "NVS wiped" in out:
         job.log("the flash wiped the board's settings, its pairing included")

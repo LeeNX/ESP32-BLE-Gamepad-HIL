@@ -225,24 +225,35 @@ function boardCard(b) {
   return html;
 }
 function flashClick(port) {
-  const s = short(port), b = S.boards.find((x) => x.port === port), i = b && b.info;
+  const s = short(port), b = S.boards.find((x) => x.port === port), info = b && b.info;
   const path = $("fl-" + s).value, sel = $("fs-" + s), slotTxt = sel ? sel.value : "";
   const slot = slotTxt === "" ? null : +slotTxt;
-  const slots = (i && !i.error && i.slots) || null;
-  let q;
-  if (!slots) {
-    q = "This board isn't on the multi-slot layout yet: flashing converts it and erases its pairing " +
-        "(use Forget & re-pair afterwards). Flash?";
-  } else {
-    const holder = slots.find((x) => x.bundle === path);
-    const target = slot === null ? null : slots.find((x) => x.slot === slot);
-    if (slot === null && holder) q = `Slot ${holder.slot} already holds this firmware: restart the board into it?`;
-    else if (target && target.bundle === path) q = `Slot ${slot} already holds this firmware: restart the board into it?`;
-    else if (target && !target.empty) q = `Replace slot ${slot} (${target.label}) with this firmware and boot it? The pairing is kept.`;
-    else if (target) q = `Write this firmware into slot ${slot} and boot it? The pairing is kept.`;
-    else q = "Write this firmware into a free or the least recently used slot and boot it? The pairing is kept.";
+  const send = (convert, q) => act({action: "flash", port, bundle: path, slot, convert}, q);
+  // Layout known only from a board that answered and whose slot query worked: slots, or none (one-slot).
+  const known = info && !info.error && !info.slots_error;
+  if (!known) {
+    // Doesn't answer (blank, other firmware) or the slot query failed: its layout is unknown.
+    if (!confirm("This board doesn't tell its flash layout" + (info && info.error ? " (it doesn't answer)" : "") +
+                 ". Flash it?")) return;
+    const convert = confirm("If it turns out not to be on the multi-slot layout (a blank or new board, or an old " +
+      "one-slot one), convert it? That erases its pairing.\n\nOK: convert if needed.\n" +
+      "Cancel: write only if it is multi-slot already; otherwise nothing is written.");
+    return send(convert);
   }
-  act({action: "flash", port, bundle: path, slot, convert: !slots}, q);
+  const slots = info.slots;
+  if (!slots) {
+    return send(true, "This board isn't on the multi-slot layout yet: flashing converts it and erases its pairing " +
+                      "(use Forget & re-pair afterwards). Flash?");
+  }
+  const holder = slots.find((x) => x.bundle === path);
+  const target = slot === null ? null : slots.find((x) => x.slot === slot);
+  let q;
+  if (slot === null && holder) q = `Slot ${holder.slot} already holds this firmware: restart the board into it?`;
+  else if (target && target.bundle === path) q = `Slot ${slot} already holds this firmware: restart the board into it?`;
+  else if (target && !target.empty) q = `Replace slot ${slot} (${target.label}) with this firmware and boot it? The pairing is kept.`;
+  else if (target) q = `Write this firmware into slot ${slot} and boot it? The pairing is kept.`;
+  else q = "Write this firmware into a free or the least recently used slot and boot it? The pairing is kept.";
+  send(false, q);
 }
 function installAgent(port) {
   const s = short(port);
