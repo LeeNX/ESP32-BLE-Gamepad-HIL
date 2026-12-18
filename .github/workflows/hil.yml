@@ -58,7 +58,8 @@ on:
     # tester/bootstrap-pi-storage.sh (docs/rig-setup.md); no HIL run uses it. docs/bench/ is read by release.yml, not here.
     # The idle soak's own files: no HIL run uses them either, and a run they'd start only takes the rig from a soak. Not
     # host/hil/soak.py (rig-lock.sh's callers and the scheduler use it), nor tester/rig-lock.sh or the rig-session
-    # action (every job runs them).
+    # action (every job runs them). desktop/ is the macOS/Windows tester: it imports host/, but nothing the rig runs
+    # reads desktop/, so a change there can't move a rig result (lint.yml still checks it, desktop-collect included).
     paths-ignore:
       - "**/*.md"
       - "docs/**"
@@ -67,6 +68,7 @@ on:
       - "tester/idle-soak.sh"
       - "tester/soak-scheduler.sh"
       - "tester/bootstrap-soak-timer.sh"
+      - "desktop/**"
   schedule:
     # Mon 02:17 UTC = 04:17 SAST -- the weekly --bench sweep, the full observer
     # matrix and the arm64 profiles on main, ~1.5 h of rig time plus build/queue.

@@ -28,6 +28,12 @@ What a bump means:
   setup. No new dependencies (the standard library and the desktop venv's own); it wraps `unattended.py`, `pair-assist.py`, `tester/flash.py` and
   `install-agent.sh`, holding `unattended.py`'s lock while it talks to a board.
 
+### Changed
+
+- **HIL CI skips desktop-only pushes** (`hil.yml`'s `paths-ignore` adds `desktop/**`): nothing the rig runs reads
+  `desktop/`, so a run there only took rig time. A push that also changes `host/` (which `desktop/` imports) or
+  anything else still runs. `lint.yml` still checks `desktop/`, its `desktop-collect` job included.
+
 ### Fixed
 
 - **Forget works on macOS 27.3** (`desktop/forget-device.swift`, so `pair-assist.py --forget`): System Settings
