@@ -45,6 +45,15 @@ What a bump means:
   It falls back to the app's window children, `AXMainWindow` and `AXFocusedWindow`. A press on the confirmation
   that reports an error no longer fails a Forget that happened: the paired list decides.
 
+- **A Bluepad32 observer no longer takes another gamepad in range for the rig's.** Between its boot and
+  `tester/bp32_hil.py`'s `allow <addr>`, the observer accepted any gamepad not named `HILpad*`, and `allow` didn't
+  drop one already connected. In the v0.15.0 validation (run 50077609763, attempt 1) the esp32s3 observer took a
+  desk board, "HILmac c3" (the `default` profile, same VID/PID as the rig's `minimal`), and three esp32c3 lanes
+  failed. The observer (`firmware/observer/main/observer.c`) now drops a connected device that `allow` doesn't admit
+  (`HIL dropped`), and refuses one at ready (`HIL rejected`), which also covers a connection that didn't come from
+  its scan. `HIL ready` carries `addr=`. `bp32_hil.py` sends `allow` as soon as the observer prints
+  `HIL init-complete` (was a fixed 2.5 s), counts only the allowed address as ready, and logs any device it dropped.
+
 ## [0.15.0] — 2026-12-17
 
 ### Added
