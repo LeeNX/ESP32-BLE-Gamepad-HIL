@@ -18,6 +18,14 @@ What a bump means:
 
 ## [Unreleased]
 
+### Added
+
+- **A golden descriptor for the `sinput` profile, checked by `tester/sinput_hil.py`.** `firmware/golden/sinput.hiddesc`
+  (139 B, library 165dfb3) was read with `RMAP?` from an esp32dev already running the profile. Right after pairing,
+  `sinput_hil.py` now does the checks `host/tests/test_descriptor.py` does for the pytest profiles: `RMAP?` is
+  readable, the kernel's copy (sysfs) is intact, and it matches the golden. `scripts/update-goldens.py` now finds
+  bundles that `builder/build.sh` puts under `matrix/`, so `update-goldens.py sinput` works.
+
 ### Changed
 
 - **A profile change re-pairs only when the HID/GATT layout changed.** `conftest.py`'s `bt_mac` re-paired whenever

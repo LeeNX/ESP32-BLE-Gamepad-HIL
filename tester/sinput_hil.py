@@ -28,7 +28,13 @@ from evdev import ecodes as e
 from hil import bluetooth as bt
 from hil import pathlatency as pl
 from hil.evdev_utils import find_gamepad
-from hil.hidraw import STALE_UHID_REMEDY, hid_devices, max_hid_seq, stale_hid_devices
+from hil.hidraw import (
+    STALE_UHID_REMEDY,
+    descriptor_via_sysfs,
+    hid_devices,
+    max_hid_seq,
+    stale_hid_devices,
+)
 from hil.identity import host_addresses
 from hil.names import name_matches
 from hil.sinput_driver import bound_driver, driver_ctl, hid_dev, wait_driver
@@ -798,6 +804,41 @@ def time_paths(driver, raw, evdev_dev):
     latency[driver] = res
 
 
+GOLDEN = pathlib.Path(__file__).resolve().parents[1] / "firmware" / "golden" / "sinput.hiddesc"
+
+
+def descriptor_checks(node):
+    """The HID report descriptor three ways, as host/tests/test_descriptor.py checks the pytest profiles: what the
+    library generated (RMAP?), what the kernel received over GATT (sysfs), and the committed golden. A golden change
+    after an intentional layout change: scripts/update-goldens.py sinput (or write RMAP?'s hex to the file)."""
+    r = cmd("RMAP?", timeout=4.0) or ""
+    parts = r.split(" ", 2)
+    fw = None
+    if len(parts) == 3 and parts[0] == "RMAP":
+        try:
+            fw = bytes.fromhex(parts[2])
+            if len(fw) != int(parts[1]):
+                fw = None
+        except ValueError:  # a garbled line
+            fw = None
+    if not check("RMAP? readable", fw is not None, repr(r[:80])):
+        return
+    try:
+        kern = descriptor_via_sysfs(node)
+    except OSError as err:
+        kern = None
+        detail = str(err)
+    else:
+        detail = f"kernel {len(kern)} B, firmware {len(fw)} B"
+    check("kernel received the firmware's descriptor intact", kern == fw, detail)
+    want = bytes.fromhex(GOLDEN.read_text().strip()) if GOLDEN.exists() else None
+    check(
+        f"descriptor matches the golden ({GOLDEN.name})",
+        fw == want,
+        "no golden file" if want is None else f"golden {len(want)} B, firmware {len(fw)} B",
+    )
+
+
 def ping_ms(n=20):
     """Serial PING round trip: the share of every figure that is the command path, not BLE or the host stack."""
     out = []
@@ -884,6 +925,7 @@ check(
 check("BLE link stayed up", bt.is_connected(mac))
 raw = Raw()
 print(f"      {raw.node}")
+descriptor_checks(raw.node)
 raw_checks(raw)
 if args.latency:
     time_paths("hid-generic", raw, find_gamepad(args.name))
