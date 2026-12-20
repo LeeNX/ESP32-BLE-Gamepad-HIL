@@ -442,18 +442,36 @@ def _stale_descriptor(mac, dut):
     return (None if kern == fw else f"kernel {len(kern)}B, firmware {len(fw)}B"), None
 
 
+def _needs_fresh_pair(prev, profile, layout):
+    """Whether the host's bond (state.json record `prev`) is stale for a board now running `profile` with HID/GATT
+    fingerprint `layout` (SerialDev.hid_layout). The host caches the HID descriptor and GATT table against the bond, so a change
+    there needs a re-pair; a profile that differs only in code doesn't. A record without a fingerprint (written before
+    there was one), or a board that couldn't give one, falls back to comparing profile names, as before."""
+    if not prev:
+        return False
+    if layout and prev.get("layout"):
+        return prev["layout"] != layout
+    return prev.get("profile") != profile
+
+
 @pytest.fixture(scope="session")
 def bt_mac(rigcfg, connected_dut, pytestconfig):
     name = rigcfg["device_name"]
     state = _load_state()
     prev = state.get(name, {})
-    # A profile change alters the HID report descriptor, which the host has
-    # cached against the old bond -> must re-pair. So does a state record that
-    # doesn't confirm the current profile (or ensure_paired finding an
-    # untracked bond).
-    want_fresh = pytestconfig.getoption("repair") or (
-        bool(prev) and prev.get("profile") != rigcfg["profile"]
+    # A changed HID descriptor or GATT table (the host caches both against the
+    # old bond) -> must re-pair; a profile change that leaves them alone keeps
+    # the bond (the board's NVS, and so its keys, is shared by every slot). A
+    # state record that can't confirm either is treated as a change (and
+    # ensure_paired drops an untracked bond).
+    layout = connected_dut.hid_layout()
+    want_fresh = pytestconfig.getoption("repair") or _needs_fresh_pair(
+        prev, rigcfg["profile"], layout
     )
+    if prev and not want_fresh and prev.get("profile") != rigcfg["profile"]:
+        print(
+            f"[bt] {name}: profile {prev.get('profile')} -> {rigcfg['profile']}, same HID/GATT layout: keeping the bond"
+        )
     # The board's advertising RSSI on this host before every connect and after the teardown disconnect
     # (hil/rssilog.py; BtCtl records it). Best effort: no adapter here means pairing fails below anyway.
     try:
@@ -550,7 +568,7 @@ def bt_mac(rigcfg, connected_dut, pytestconfig):
                 )
             )
 
-    _merge_state(name, {"mac": mac, "profile": rigcfg["profile"]})
+    _merge_state(name, {"mac": mac, "profile": rigcfg["profile"], "layout": layout})
     print(f"[bt] {name} -> {mac}")
     yield mac
 

@@ -1,5 +1,6 @@
 """Line-protocol client for the hil_runner firmware (see firmware/src/hil_runner.cpp)."""
 
+import hashlib
 import threading
 import time
 
@@ -562,6 +563,26 @@ class SerialDev:
         if len(data) != length:
             raise SerialError(f"RMAP? length {length} != {len(data)} hex bytes: {r!r}")
         return data
+
+    def hid_layout(self):
+        """A short fingerprint of what a host caches against a bond: the HID report descriptor (`RMAP?`) and the
+        `CONFIG?` fields that shape the GATT table (feature/output reports, PnP IDs, the library build), but not the
+        profile name. Two profiles with the same fingerprint can share one bond; a host holding a bond made under a
+        different one has a stale HID descriptor or GATT table and needs a fresh pair. None if the board couldn't say.
+        """
+        try:
+            desc = self.report_descriptor()
+            cfg = self.config()
+        except SerialError:
+            return None
+        fields = sorted(
+            t for t in cfg["_raw"].split(" ")[1:] if "=" in t and not t.startswith("profile=")
+        )
+        if not desc or not fields:
+            return None
+        h = hashlib.sha256(desc)
+        h.update(" ".join(fields).encode())
+        return h.hexdigest()[:16]
 
     def peer_info(self):
         """`PEERINFO?` -> connection params, intervals converted to ms."""

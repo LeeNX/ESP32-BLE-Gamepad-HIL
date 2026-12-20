@@ -18,6 +18,17 @@ What a bump means:
 
 ## [Unreleased]
 
+### Changed
+
+- **A profile change re-pairs only when the HID/GATT layout changed.** `conftest.py`'s `bt_mac` re-paired whenever
+  the profile name in `state.json` differed, even when the new profile's HID report descriptor and GATT table were
+  the same as the old one's, so only the code differed. Every slot shares the board's NVS, so the board still holds
+  the bond's keys after a slot switch. The state record now carries a `layout` fingerprint: a hash of `RMAP?` plus
+  the `CONFIG?` fields other than `profile=`, which covers feature/output reports, PnP IDs and `libsha`. A fresh pair
+  happens only when that fingerprint changes. A record written before this change, or a board that can't report the
+  fingerprint, falls back to comparing profile names. The check that compares the kernel's descriptor with the
+  board's after pairing stays as the safety net, and `--repair` still forces a fresh pair.
+
 ### Fixed
 
 - **A Bluepad32 observer no longer takes another gamepad in range for the rig's.** Between its boot and
