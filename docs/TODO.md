@@ -20,13 +20,6 @@ and the SInput lanes cover the SInput-only features. What's left:
   and no profile turns on rudder, throttle or steering. Cost: a
   `test_sim.py` on `maxfeat` (skips elsewhere), and maybe a profile with all
   five for a flight / racing descriptor.
-- [ ] **Kept-bond reconnect.** No test drops a bonded link and checks that
-  the host reconnects with the stored keys. That's the case that broke on a
-  Raspberry Pi (the library's connection-parameter request collided with the
-  host starting encryption, ESP32-BLE-Gamepad #362), and CI stayed green on
-  every host. `tester/remote-host-check.sh` does it from outside pytest. Move
-  it into `host/tests/` (disconnect, reconnect with the bond, check the link
-  is encrypted and input still arrives) so every host checks it on every run.
 - [ ] **Nordic UART Service** (`sendDataOverNUS`, NUS receive callback) — the
   HIL firmware uses a *wired* serial channel, so this needs a BLE-side test.
   Prior art on the `bluepad32-observer` branch (see below).

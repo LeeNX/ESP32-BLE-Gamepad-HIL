@@ -18,6 +18,19 @@ What a bump means:
 
 ## [Unreleased]
 
+### Added
+
+- **Kept-bond reconnect in every host's suite: `host/tests/test_reconnect.py`.** No test dropped a bonded link and
+  reconnected with the stored keys, the case that broke on a Raspberry Pi while CI stayed green on every host
+  (ESP32-BLE-Gamepad #362). The test drops the link, reconnects with the bond without pairing, holds it 5 s, and
+  checks that the board sees the link encrypted with the bond (new `SEC?` command), that the board's bonds didn't
+  change, and that a button press still arrives on the new evdev node. It runs last in the session (`LAST_MODULES`
+  in `conftest.py`), since the reconnect replaces the HID nodes the session fixtures hold. The reconnect itself moved
+  from `tester/remote-host-check.sh` into `hil.bluetooth.kept_bond_reconnect`, which the script now calls, so the
+  two can't drift.
+- **`SEC?`** (serial protocol): `SEC enc=<0|1> auth=<0|1> bonded=<0|1> keysize=<n>`, the live link's security state
+  read by connection handle (`ble_gap_conn_find`), not through `getPeerInfo()` and its NimBLE 2.6.0 slot bug.
+
 ### Fixed
 
 - **A Bluepad32 observer no longer takes another gamepad in range for the rig's.** Between its boot and

@@ -750,6 +750,69 @@ class BtCtl:
         self.close()
 
 
+def kept_bond_reconnect(btctl, mac, connect_retries=2, hold=5.0):
+    """Reconnect with the bond the last pairing left, strictly: drop the link, then connect with the stored keys --
+    no pairing (ensure_paired would fall back to it) -- and the link must still be up `hold` s after GATT resolves (a
+    failed encryption drops it within seconds). The case that broke on a Raspberry Pi: the library's
+    connection-parameter request collided with the host starting encryption (ESP32-BLE-Gamepad #362).
+
+    Leaves the device untrusted and connected (or not, on a failure): the caller re-trusts it if it wants BlueZ's
+    background auto-reconnect back. A failed connect is retried up to `connect_retries` times: on the Pi 3B+ 17-20% of
+    connections never get established (HCI 0x3e), and its BlueZ reports that and a dropped link alike, so the retry
+    can't be narrower. A failure that repeats -- the encryption collision -- still fails every attempt, and each retry
+    and its error is returned. Everything after the link is up (GATT, the hold, the bond) gets no retry.
+
+    Returns (why, took, errs): `why` None on success, else what failed; `took` the seconds from the connect to GATT
+    resolved, without the RSSI readings (BtCtl.rssi_secs); `errs` the connect errors that were retried."""
+    errs = []
+    if not is_bonded(mac):
+        return "no bond to reconnect with", None, errs
+    # BlueZ must not reconnect it by itself (a trusted bond auto-reconnects): this does, explicitly
+    untrust(mac)
+    if _device_prop(mac, "Trusted") != "false":
+        return "could not untrust the device, BlueZ may reconnect it by itself", None, errs
+    btctl.send(f"disconnect {mac}")
+    for _ in range(10):
+        # explicit "false" only: is_connected() is also False when the query itself fails
+        if _device_prop(mac, "Connected") == "false":
+            break
+        time.sleep(1)
+    else:  # the old link would pass every check below without a reconnect
+        return "the old link never dropped", None, errs
+    t = time.monotonic()
+    btctl.note_rssi_after_disconnect(mac)
+    time.sleep(max(0.0, 3 - (time.monotonic() - t)))  # settle, the RSSI reading included
+    t = time.monotonic()
+    rssi0 = btctl.rssi_secs  # each connect attempt's RSSI reading isn't reconnect time
+
+    def took():
+        return time.monotonic() - t - (btctl.rssi_secs - rssi0)
+
+    while True:
+        err = btctl.connect_error(mac)
+        if err is None and is_connected(mac):
+            break
+        if err is None:  # bluetoothctl said it connected, but the link isn't up
+            err = "not connected"
+        else:
+            err = err.removeprefix("Failed to connect: ").removeprefix("org.bluez.Error.Failed ")
+            err = err or "no reply from bluetoothctl"
+        if len(errs) < connect_retries:
+            errs.append(err)
+            time.sleep(2)
+            continue
+        return f"connect failed ({err})", took(), errs
+    if not wait_services_resolved(mac):
+        return "GATT services never resolved", took(), errs
+    secs = took()
+    time.sleep(hold)
+    if not is_connected(mac):
+        return f"link dropped within {hold:g} s of connecting", secs, errs
+    if not is_bonded(mac):
+        return "bond gone after the reconnect", secs, errs
+    return None, secs, errs
+
+
 def ensure_paired(btctl, name_contains, known_mac=None, want_fresh=False):
     """Return a bonded+connected MAC for the DUT, pairing if needed.
 

@@ -29,6 +29,7 @@ banner and any debug lines are skipped by the host.
 | `RSIZE?` | `RSIZE report=<n> descriptor=<n>` |
 | `RMAP?` | `RMAP <len> <hex>` — the generated HID report descriptor bytes |
 | `PEERINFO?` | `PEER interval=<1.25ms units> latency=<n> timeout=<10ms units> mtu=<n>` / `ERR notconnected` |
+| `SEC?` | `SEC enc=<0\|1> auth=<0\|1> bonded=<0\|1> keysize=<n>` / `ERR notconnected` — the live link's security state (`ble_gap_conn_find` by handle, not `getPeerInfo()`); `test_reconnect.py` checks a kept-bond reconnect comes back `enc=1 bonded=1` |
 | `BEGIN` | `OK` — handshake only; `bleGamepad.begin()` already ran in `setup()` |
 | `CONN?` | `CONN 0` / `CONN 1` |
 | `BONDS?` | `BONDS <n> [<mac> …]` — peers this board has a stored bond for |

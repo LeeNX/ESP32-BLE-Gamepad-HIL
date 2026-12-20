@@ -573,6 +573,17 @@ class SerialDev:
             "mtu": int(d["mtu"]),
         }
 
+    def security(self):
+        """`SEC?` -> the live link's security, {"enc", "auth", "bonded", "keysize"} as ints; None when there's no link
+        (`ERR notconnected`). Raises SerialError on any other reply (firmware older than SEC?: `ERR unknown`)."""
+        r = self.command("SEC?")
+        if r == "ERR notconnected":
+            return None
+        d = self._kv(r)
+        if not r.startswith("SEC ") or "enc" not in d:
+            raise SerialError(f"SEC? -> {r!r}")
+        return {k: int(d[k]) for k in ("enc", "auth", "bonded", "keysize") if k in d}
+
     # --- timed / bulk input ----------------------------------------------
     def tpress(self, n, down=True):
         """Timed press/release: firmware replies `T <micros_before_sendReport>`."""

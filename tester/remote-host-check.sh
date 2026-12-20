@@ -140,52 +140,10 @@ if mac is None or not bt.is_bonded(mac):
 if rssi_csv:
     bt.rssi_recorder = RssiLog(rssi_csv, board, profile, bt.adapter()[1])
 with bt.BtCtl() as c:
-    # BlueZ must not reconnect it by itself (a trusted bond auto-reconnects): this test does, explicitly
-    bt.untrust(mac)
-    if bt._device_prop(mac, "Trusted") != "false":
-        sys.exit("reconnect FAIL: could not untrust the device, BlueZ may reconnect it by itself")
-    c.send(f"disconnect {mac}")
-    for _ in range(10):
-        # explicit "false" only: is_connected() is also False when the query itself fails
-        if bt._device_prop(mac, "Connected") == "false":
-            break
-        time.sleep(1)
-    else:  # the old link would pass every check below without a reconnect
-        sys.exit("reconnect FAIL: the old link never dropped")
-    t = time.monotonic()
-    c.note_rssi_after_disconnect(mac)
-    time.sleep(max(0.0, 3 - (time.monotonic() - t)))  # the same 3 s settle as before the RSSI reading
-    t = time.monotonic()
-    rssi0 = c.rssi_secs  # each connect attempt's RSSI reading isn't reconnect time: left out of the figures below
-    why, errs = None, []
-    while True:
-        err = c.connect_error(mac)
-        if err is None and bt.is_connected(mac):
-            break
-        if err is None:  # bluetoothctl said it connected, but the link isn't up
-            err = "not connected"
-        else:
-            err = err.removeprefix("Failed to connect: ").removeprefix("org.bluez.Error.Failed ")
-            err = err or "no reply from bluetoothctl"
-        if len(errs) < CONNECT_RETRIES:
-            errs.append(err)
-            time.sleep(2)
-            continue
-        why = f"connect failed ({err})"
-        break
-    if why is None:
-        if not bt.wait_services_resolved(mac):
-            why = "GATT services never resolved"
-        else:
-            took = time.monotonic() - t - (c.rssi_secs - rssi0)
-            time.sleep(5)
-            if not bt.is_connected(mac):
-                why = "link dropped within 5 s of connecting"
-            elif not bt.is_bonded(mac):
-                why = "bond gone after the reconnect"
+    why, took, errs = bt.kept_bond_reconnect(c, mac, connect_retries=CONNECT_RETRIES)
     note = f", after {len(errs)} connect retr{'y' if len(errs) == 1 else 'ies'} ({'; '.join(errs)})" if errs else ""
     if why:
-        print(f"reconnect FAIL after {time.monotonic() - t - (c.rssi_secs - rssi0):.1f}s: {why}{note}")
+        print(f"reconnect FAIL{'' if took is None else f' after {took:.1f}s'}: {why}{note}")
     else:
         print(f"reconnect OK in {took:.1f}s{note}")
     c.send(f"disconnect {mac}")
