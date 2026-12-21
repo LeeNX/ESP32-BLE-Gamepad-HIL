@@ -42,7 +42,13 @@ def cfg(key):
 
 
 def find_bundle(bundles_dir, board, profile):
-    hits = [d for d in bundles_dir.glob(f"{board}-{profile}-*") if (d / "manifest.json").exists()]
+    # build.sh puts the matrix-only profiles (sinput) under matrix/
+    hits = [
+        d
+        for root in (bundles_dir, bundles_dir / "matrix")
+        for d in root.glob(f"{board}-{profile}-*")
+        if (d / "manifest.json").exists()
+    ]
     if not hits:
         have = sorted(p.name for p in bundles_dir.glob(f"{board}-*") if p.is_dir())
         sys.exit(

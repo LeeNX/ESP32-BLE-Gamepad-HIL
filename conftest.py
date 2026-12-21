@@ -442,18 +442,41 @@ def _stale_descriptor(mac, dut):
     return (None if kern == fw else f"kernel {len(kern)}B, firmware {len(fw)}B"), None
 
 
+def _needs_fresh_pair(prev, profile, layout):
+    """Whether the host's bond (state.json record `prev`) is stale for a board now running `profile` with HID/GATT
+    fingerprint `layout` (SerialDev.hid_layout). The host caches the HID descriptor and GATT table against the bond, so a change
+    there needs a re-pair; a profile that differs only in code doesn't. A record without a fingerprint (written before
+    there was one), or a board that couldn't give one, falls back to comparing profile names, as before."""
+    if not prev:
+        return False
+    if layout and prev.get("layout"):
+        return prev["layout"] != layout
+    return prev.get("profile") != profile
+
+
 @pytest.fixture(scope="session")
 def bt_mac(rigcfg, connected_dut, pytestconfig):
     name = rigcfg["device_name"]
     state = _load_state()
     prev = state.get(name, {})
-    # A profile change alters the HID report descriptor, which the host has
-    # cached against the old bond -> must re-pair. So does a state record that
-    # doesn't confirm the current profile (or ensure_paired finding an
-    # untracked bond).
-    want_fresh = pytestconfig.getoption("repair") or (
-        bool(prev) and prev.get("profile") != rigcfg["profile"]
+    # A changed HID descriptor or GATT table (the host caches both against the
+    # old bond) -> must re-pair; a profile change that leaves them alone keeps
+    # the bond (the board's NVS, and so its keys, is shared by every slot). A
+    # state record that can't confirm either is treated as a change (and
+    # ensure_paired drops an untracked bond).
+    #
+    # --no-pair (phase 2 of a --by-board run) reuses the bond phase 1 just made for this same bundle: it doesn't read
+    # the fingerprint, so a garbled CONFIG? read can't send it into a fresh pair (or an adapter restart) that
+    # tester/test-all.sh leaves to phase 1, which holds the adapter alone. It keeps the profile-name rule.
+    no_pair = pytestconfig.getoption("no_pair")
+    layout = None if no_pair else connected_dut.hid_layout()
+    want_fresh = pytestconfig.getoption("repair") or _needs_fresh_pair(
+        prev, rigcfg["profile"], layout
     )
+    if prev and not want_fresh and prev.get("profile") != rigcfg["profile"]:
+        print(
+            f"[bt] {name}: profile {prev.get('profile')} -> {rigcfg['profile']}, same HID/GATT layout: keeping the bond"
+        )
     # The board's advertising RSSI on this host before every connect and after the teardown disconnect
     # (hil/rssilog.py; BtCtl records it). Best effort: no adapter here means pairing fails below anyway.
     try:
@@ -467,7 +490,7 @@ def bt_mac(rigcfg, connected_dut, pytestconfig):
         adapter_addr,
     )
 
-    if pytestconfig.getoption("no_pair") and prev.get("mac") and not want_fresh:
+    if no_pair and prev.get("mac") and not want_fresh:
         # Normally no BtCtl at all -- lets --by-board lanes stay independent.
         # Only if the link phase 1 left up has since dropped does this touch
         # the adapter (see _reconnect_bond).
@@ -479,6 +502,9 @@ def bt_mac(rigcfg, connected_dut, pytestconfig):
     # adapter-global, and a second bluetoothctl agent confuses bluetoothd
     # (org.bluez.Error.InProgress). So the BtCtl session lives *entirely* inside
     # the lock -- only one agent exists at any moment across parallel lanes.
+    # Whether the bond this run ends with is the one the state record describes: no fresh pair on the way. Lets a
+    # failed fingerprint read keep the stored one (below) instead of dropping back to the profile-name rule.
+    kept = bool(not want_fresh and prev.get("mac") and bluetooth.is_bonded(prev["mac"]))
     with _flock("pair.lock"):
         try:
             with bluetooth.BtCtl() as btctl:
@@ -495,6 +521,7 @@ def bt_mac(rigcfg, connected_dut, pytestconfig):
             # bond state we had going in, it's suspect after a wedged adapter.
             print(f"[bt] pairing failed ({e}); restarting the bluetooth adapter and retrying once")
             bluetooth.restart_adapter()
+            kept = False
             with bluetooth.BtCtl() as btctl:
                 mac = bluetooth.ensure_paired(btctl, name, known_mac=None, want_fresh=True)
                 connected_dut.wait_connected()
@@ -527,6 +554,7 @@ def bt_mac(rigcfg, connected_dut, pytestconfig):
             f"[bt] {name}: the kernel holds a stale HID descriptor ({stale}); re-pairing from scratch"
         )
         try:
+            kept = False
             with _flock("pair.lock"):
                 with bluetooth.BtCtl() as btctl:
                     mac = bluetooth.ensure_paired(btctl, name, known_mac=None, want_fresh=True)
@@ -550,7 +578,11 @@ def bt_mac(rigcfg, connected_dut, pytestconfig):
                 )
             )
 
-    _merge_state(name, {"mac": mac, "profile": rigcfg["profile"]})
+    if layout is None and kept and mac == prev.get("mac"):
+        layout = prev.get(
+            "layout"
+        )  # this read failed, the bond is the recorded one: its fingerprint still holds
+    _merge_state(name, {"mac": mac, "profile": rigcfg["profile"], "layout": layout})
     print(f"[bt] {name} -> {mac}")
     yield mac
 
