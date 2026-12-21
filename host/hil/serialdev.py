@@ -57,6 +57,22 @@ def _addrs(v):
     return [] if v in (None, "", "-") else v.split(",")
 
 
+# CONFIG? fields hid_layout() needs, all with a value, before it trusts a reply for a fingerprint.
+LAYOUT_FIELDS = {
+    "buttons",
+    "hats",
+    "axes",
+    "vid",
+    "pid",
+    "ver",
+    "reportId",
+    "feat",
+    "out",
+    "libsha",
+}
+EMPTY_OK_FIELDS = {"axes"}  # a profile with no axes prints `axes=`
+
+
 class SerialError(RuntimeError):
     pass
 
@@ -573,12 +589,17 @@ class SerialDev:
         try:
             desc = self.report_descriptor()
             cfg = self.config()
-        except SerialError:
+        except (
+            SerialError,
+            ValueError,
+        ):  # ValueError: a garbled number in CONFIG? (config()'s int())
             return None
         fields = sorted(
             t for t in cfg["_raw"].split(" ")[1:] if "=" in t and not t.startswith("profile=")
         )
-        if not desc or not fields:
+        # A reply that lost a field (a dropped byte) would give another fingerprint for the same image: none then.
+        have = {k for k, _, v in (f.partition("=") for f in fields) if v or k in EMPTY_OK_FIELDS}
+        if not desc or not LAYOUT_FIELDS <= have:
             return None
         h = hashlib.sha256(desc)
         h.update(" ".join(fields).encode())

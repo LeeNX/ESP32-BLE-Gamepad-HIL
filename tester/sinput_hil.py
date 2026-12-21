@@ -810,7 +810,17 @@ GOLDEN = pathlib.Path(__file__).resolve().parents[1] / "firmware" / "golden" / "
 def descriptor_checks(node):
     """The HID report descriptor three ways, as host/tests/test_descriptor.py checks the pytest profiles: what the
     library generated (RMAP?), what the kernel received over GATT (sysfs), and the committed golden. A golden change
-    after an intentional layout change: scripts/update-goldens.py sinput (or write RMAP?'s hex to the file)."""
+    after an intentional layout change: scripts/update-goldens.py sinput (or write RMAP?'s hex to the file).
+
+    Runs while the sinput module is unloaded (section A): nothing here may raise past the reload that follows, so a
+    serial error or an unreadable golden is a failed check, not an exception."""
+    try:
+        _descriptor_checks(node)
+    except Exception as err:  # noqa: BLE001
+        check("descriptor checks ran", False, f"{type(err).__name__}: {err}")
+
+
+def _descriptor_checks(node):
     r = cmd("RMAP?", timeout=4.0) or ""
     parts = r.split(" ", 2)
     fw = None
@@ -831,7 +841,11 @@ def descriptor_checks(node):
     else:
         detail = f"kernel {len(kern)} B, firmware {len(fw)} B"
     check("kernel received the firmware's descriptor intact", kern == fw, detail)
-    want = bytes.fromhex(GOLDEN.read_text().strip()) if GOLDEN.exists() else None
+    try:
+        want = bytes.fromhex(GOLDEN.read_text().strip()) if GOLDEN.exists() else None
+    except (OSError, ValueError) as err:
+        check(f"golden readable ({GOLDEN.name})", False, str(err))
+        return
     check(
         f"descriptor matches the golden ({GOLDEN.name})",
         fw == want,
