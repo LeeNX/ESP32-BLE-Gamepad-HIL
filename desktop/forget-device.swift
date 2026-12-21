@@ -42,6 +42,20 @@ func flatten(_ e: AXUIElement, into out: inout [AXUIElement]) {
 }
 func press(_ e: AXUIElement) -> Bool { AXUIElementPerformAction(e, kAXPressAction as CFString) == .success }
 
+/// The app's windows. macOS 27.3's System Settings answers AXWindows with an empty list (27.2 didn't) while its
+/// AXChildren, AXMainWindow and AXFocusedWindow still give the window, so fall back to those, without duplicates.
+func windows(_ app: AXUIElement) -> [AXUIElement] {
+    if let ws = attr(app, "AXWindows") as? [AXUIElement], !ws.isEmpty { return ws }
+    var out: [AXUIElement] = children(app).filter { role($0) == "AXWindow" }
+    for a in ["AXMainWindow", "AXFocusedWindow"] {
+        if let v = attr(app, a), CFGetTypeID(v) == AXUIElementGetTypeID() {
+            let w = v as! AXUIElement
+            if !out.contains(where: { CFEqual($0, w) }) { out.append(w) }
+        }
+    }
+    return out
+}
+
 func waitFor<T>(_ seconds: Double, _ probe: () -> T?) -> T? {
     let end = Date().addingTimeInterval(seconds)
     repeat {
@@ -84,7 +98,7 @@ let ax = AXUIElementCreateApplication(app.processIdentifier)
 struct Row { let name: String; let status: String; let info: AXUIElement }
 func rows() -> [Row] {
     var out: [Row] = []
-    for w in (attr(ax, "AXWindows") as? [AXUIElement]) ?? [] {
+    for w in windows(ax) {
         var flat: [AXUIElement] = []
         for c in children(w) where role(c) != "AXSheet" { flatten(c, into: &flat) }  // not an open info sheet's fields
         for i in 0..<max(0, flat.count - 2)
@@ -119,7 +133,7 @@ print("found: \(row.name) (\(row.status))")
 // -- (i) -> sheet -> "Forget This Device…"
 func sheetButtons() -> [AXUIElement] {
     var out: [AXUIElement] = []
-    for w in (attr(ax, "AXWindows") as? [AXUIElement]) ?? [] {
+    for w in windows(ax) {
         for s in children(w) where role(s) == "AXSheet" {
             var flat: [AXUIElement] = []
             flatten(s, into: &flat)
@@ -148,7 +162,7 @@ if !press(forget) { closeSheet(); die(2, "couldn't press Forget This Device") }
 // -- confirmation: an alert (sheet on the window, or its own dialog) with a "Forget Device" button
 func alertButtons() -> [AXUIElement] {
     var out: [AXUIElement] = []
-    for w in (attr(ax, "AXWindows") as? [AXUIElement]) ?? [] {
+    for w in windows(ax) {
         var flat: [AXUIElement] = []
         flatten(w, into: &flat)
         out += flat.filter { role($0) == "AXButton" }
@@ -160,10 +174,12 @@ guard let confirm = button("Forget Device", in: alertButtons) else {
     die(2, "no Forget Device confirmation appeared; buttons now: \(seen)")
 }
 let confirmLabel = label(confirm)
-if !press(confirm) { die(2, "couldn't press \(confirmLabel)") }
+// On macOS 27.3 the press can report an error although it worked: the alert closes under it. The paired list
+// decides, not the press's result.
+let pressed = press(confirm)
 
 // -- check the system's paired list (what blueutil reads): the pane keeps showing the row for a while afterwards
 if waitFor(10, { pairedNamed(name) ? nil : true }) == nil {
-    die(2, "pressed \(confirmLabel) but \(name) is still paired")
+    die(2, pressed ? "pressed \(confirmLabel) but \(name) is still paired" : "couldn't press \(confirmLabel)")
 }
 print("forgot: \(name)")
