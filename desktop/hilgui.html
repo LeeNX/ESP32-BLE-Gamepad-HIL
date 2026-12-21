@@ -229,6 +229,12 @@ function flashClick(port) {
   const path = $("fl-" + s).value, sel = $("fs-" + s), slotTxt = sel ? sel.value : "";
   const slot = slotTxt === "" ? null : +slotTxt;
   const send = (convert, q) => act({action: "flash", port, bundle: path, slot, convert}, q);
+  // A composed whole-flash image always replaces the table and NVS; flash.py refuses it under --no-convert.
+  const entry = S.bundles.find((x) => x.path === path) || {};
+  if (entry.erases_pairing === "always") {
+    return send(true, "This bundle is a whole-flash image (every slot, the partition table and blank settings): " +
+                      "writing it erases the board's pairing (use Forget & re-pair afterwards). Flash?");
+  }
   // Layout known only from a board that answered and whose slot query worked: slots, or none (one-slot).
   const known = info && !info.error && !info.slots_error;
   if (!known) {
@@ -253,6 +259,13 @@ function flashClick(port) {
   else if (target && !target.empty) q = `Replace slot ${slot} (${target.label}) with this firmware and boot it? The pairing is kept.`;
   else if (target) q = `Write this firmware into slot ${slot} and boot it? The pairing is kept.`;
   else q = "Write this firmware into a free or the least recently used slot and boot it? The pairing is kept.";
+  // A bundle with a blank NVS (the Bluepad32 observer): flash.py wipes NVS whenever the board switches to it from
+  // another app, conversion or not. Only staying on it (it's already running) keeps the pairing.
+  const running = slots.find((x) => x.running);
+  if (entry.erases_pairing === "on_switch" && !(running && running.bundle === path)) {
+    q = q.replace(" The pairing is kept.", "") + "\n\nThis firmware starts with blank settings: switching to it " +
+        "erases the board's pairing (use Forget & re-pair afterwards).";
+  }
   send(false, q);
 }
 function installAgent(port) {

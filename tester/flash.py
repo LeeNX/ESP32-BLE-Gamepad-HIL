@@ -69,6 +69,7 @@ FLASH_LOCK = pathlib.Path(
 # bundle's app (firmware.bin) when that comes first -- the runner's -- so it never touches application bytes.
 # Legacy path only: the multi-slot path wipes just the nvs partition, keeping otadata (the slot selection).
 SETTINGS_REGION = ("0x9000", "0x9000")
+PARTITION_TABLE_OFFSET = 0x8000  # every ESP32 layout here (CONFIG_PARTITION_TABLE_OFFSET default)
 
 
 def flash_lock():
@@ -180,6 +181,23 @@ def legacy(args, manifest, base, rec):
             # (otadata, the observer's blank NVS) -- the write also resets the chip into the erased settings.
             write_args = settings_args
             what = "already on the chip (verified) -- settings wiped, app not rewritten"
+    if args.no_convert:
+        # The legacy path (a composed bundle, or HIL_MULTISLOT=0) writes the bundle's whole layout: a partition table
+        # or anything in the settings region (NVS -- BLE bonds --, otadata) replaces the board's. That is the
+        # conversion --no-convert refuses; checked here, after the already-on-the-chip return, which writes nothing.
+        layout = [
+            f
+            for o, f in zip(write_args[0::2], write_args[1::2])
+            if int(o, 16) == PARTITION_TABLE_OFFSET or lo <= int(o, 16) < hi
+        ]
+        if layout or args.wipe_settings:
+            print(
+                "flash: this bundle replaces the board's partition table / settings ("
+                + ", ".join(pathlib.Path(f).name for f in layout or ["--wipe-settings"])
+                + "), which erases its NVS (BLE bonds). Not done (--no-convert): flash again without it to write it",
+                file=sys.stderr,
+            )
+            return 1
     if args.wipe_settings:
         r = subprocess.run(
             base + ["erase_region", hex(lo), hex(hi - lo)], capture_output=True, text=True
@@ -556,8 +574,10 @@ def main():
     ap.add_argument(
         "--no-convert",
         action="store_true",
-        help="multi-slot: fail instead of converting a board on another layout (that write blanks NVS, so its BLE "
-        "bonds go); for a caller whose user agreed to a slot write, not to losing the pairing",
+        help="fail instead of converting a board on another layout (that write blanks NVS, so its BLE bonds go); "
+        "on the legacy path (a composed bundle, HIL_MULTISLOT=0), fail instead of writing a partition table or "
+        "settings image, or wiping settings; for a caller whose user agreed to a slot write, not to losing the "
+        "pairing",
     )
     ap.add_argument(
         "--slot",

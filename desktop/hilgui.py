@@ -205,6 +205,7 @@ def image_sha256(firmware, chip):
         return ""
 
 
+NVS_OFFSET = 0x9000  # every layout the rig flashes (tester/flash.py SETTINGS_REGION)
 _bundle_cache = {}  # manifest path -> (mtime, entry): firmware.bin is read once, not at every page refresh
 
 
@@ -233,6 +234,17 @@ def list_bundles():
             "built": j.get("built_at"),
             "usb_console": usb_console(fw),
             "image_sha256": image_sha256(fw, j.get("chip", "")),
+            # What writing it does to the pairing (tester/flash.py): "always" for a composed whole-flash image (its
+            # partition table and blank NVS replace the board's), "on_switch" for one that carries a blank NVS (the
+            # Bluepad32 observer: flash.py wipes NVS whenever the board switches to it from another app), else "".
+            "erases_pairing": "always"
+            if "slots" in j
+            else "on_switch"
+            if any(
+                int(i.get("offset", "0"), 16) == NVS_OFFSET and i.get("verify") is False
+                for i in j.get("images", [])
+            )
+            else "",
         }
         _bundle_cache[m] = (mtime, entry)
         out.append(entry)
@@ -412,7 +424,9 @@ def probe(port):
 
 def read_slots(port):
     """The board's OTA slots (SLOTS?), each named by the bundle whose image it holds, else by flash.py's record of
-    what it wrote there. None on a board without the multi-slot layout. Call with the board lock held."""
+    what it wrote there. None on a board without the multi-slot layout. Raises when SLOTS? got no usable reply (no
+    answer, or firmware without SLOTS?): that says nothing about the layout, so probe() records it as unknown rather
+    than as one-slot. Call with the board lock held."""
     from hil import multislot as ms
 
     con = ms.Console(port)
@@ -420,7 +434,11 @@ def read_slots(port):
         got = con.slots(timeout=4.0, retries=2)
     finally:
         con.close()
-    if not got or not got.get("slots"):
+    if got is None:
+        raise RuntimeError(
+            "no SLOTS? reply (no answer, or firmware without SLOTS?): flash layout unknown"
+        )
+    if not got.get("slots"):
         return None
     by_sha = {}
     for b in list_bundles():
@@ -699,6 +717,17 @@ def job_identify(job, port):
             d.close()
 
 
+def refresh_or_mark(job, port):
+    """probe() after a job changed the board; if that fails, the card shows the board as unknown (a later check
+    retries it) instead of what it was before the job. The probe's info, or None."""
+    try:
+        return probe(port)
+    except Exception as e:  # noqa: BLE001
+        BOARDS[port] = {"error": f"{type(e).__name__}: {e}", "checked": now_iso()}
+        job.log(f"couldn't read the board back ({e}): Check it")
+        return None
+
+
 def job_pair(job, port, forget):
     args = [PY, HERE / "pair-assist.py", f"--port={port}", "--auto", "--timeout", "120"]
     if forget:
@@ -709,7 +738,7 @@ def job_pair(job, port, forget):
     with board_lock():
         rc, _ = job.run(args)
         if rc == 0:
-            probe(port)
+            refresh_or_mark(job, port)
     return rc == 0
 
 
@@ -786,9 +815,14 @@ def job_flash(job, port, bundle, entry, slot=None, convert=False):
             info = None
     if rc != 0:
         if "(--no-convert)" in out:
+            what = (
+                "this bundle replaces the board's whole flash layout"
+                if "replaces the board's partition table" in out
+                else "this board needs converting to the multi-slot layout first"
+            )
             job.log(
-                "nothing written: this board needs converting to the multi-slot layout first. Flash again and "
-                "allow the conversion (it erases the pairing; Forget & re-pair afterwards)"
+                f"nothing written: {what}. Flash again and allow it (it erases the pairing; Forget & re-pair "
+                "afterwards)"
             )
         return False
     if "NVS wiped" in out:
@@ -838,7 +872,9 @@ def job_boot(job, port, slot):
                 f"the board didn't come back in slot {slot} (it may have fallen back to another one)"
             )
         time.sleep(1)
-        info = probe(port)
+        info = refresh_or_mark(job, port)
+    if info is None:
+        return False
     now = running_slot(info)
     job.log(f"now: {info['id']}  ({info['name']}, slot {now if now is not None else '?'})")
     if booted and before and info.get("profile") != before:

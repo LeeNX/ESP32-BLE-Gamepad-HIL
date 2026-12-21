@@ -156,21 +156,27 @@ def ship_and_log(only_if_pending=False, drain=False):
     and leaves the rest to the next). True when nothing is left unsent -- for --ship-only's exit."""
     if not os.environ.get("HIL_RESULTS_COPY_TO", "").strip():
         return True
-    if only_if_pending and not runs_pending() and not pending_dirs():
-        return True
-    while True:
-        try:
-            sent, err = ship()
-        except Exception as e:  # noqa: BLE001 -- shipping is best effort
-            sent, err = 0, repr(e)
-        left = len(pending_dirs())
-        log(
-            f"shipped {sent} run(s)"
-            + (f"; not all: {err}" if err else "")
-            + (f"; {left} still to send" if left else "")
-        )
-        if not (drain and left and sent and not err):  # sent 0: no progress, don't spin
-            return not err and not left and not runs_pending()
+    # Every scan of results/ is in here too, not just ship(): it runs from a test run's `finally`, and a results
+    # directory that can't be listed must not replace the run's own outcome.
+    try:
+        if only_if_pending and not runs_pending() and not pending_dirs():
+            return True
+        while True:
+            try:
+                sent, err = ship()
+            except Exception as e:  # noqa: BLE001 -- shipping is best effort
+                sent, err = 0, repr(e)
+            left = len(pending_dirs())
+            log(
+                f"shipped {sent} run(s)"
+                + (f"; not all: {err}" if err else "")
+                + (f"; {left} still to send" if left else "")
+            )
+            if not (drain and left and sent and not err):  # sent 0: no progress, don't spin
+                return not err and not left and not runs_pending()
+    except Exception as e:  # noqa: BLE001
+        log(f"shipping skipped: couldn't scan {RESULTS} ({e!r})")
+        return False
 
 
 def idle_seconds():

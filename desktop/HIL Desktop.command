@@ -20,7 +20,16 @@ sys.exit(any(u.find_spec(m) is None for m in ("serial", "pytest", "hid", "pygame
 if [[ ! -f $stamp || requirements.txt -nt $stamp ]] || ! have_all; then
   echo "Installing the Python packages (a minute or two) ..."
   .venv/bin/python -m pip install --quiet --upgrade pip
-  .venv/bin/python -m pip install --quiet -r requirements.txt
+  # A package whose files went missing but whose metadata stayed counts as installed to a plain `pip install`:
+  # reinstall them all then.
+  force=()
+  have_all || force=(--force-reinstall)
+  .venv/bin/python -m pip install --quiet ${force[@]+"${force[@]}"} -r requirements.txt
+  if ! have_all; then
+    echo "Some Python packages are still missing after installing them. Delete $(pwd)/.venv and try again."
+    read -r -p "Press Return to close."
+    exit 1
+  fi
   touch "$stamp"
 fi
 exec .venv/bin/python hilgui.py "$@"
