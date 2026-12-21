@@ -26,6 +26,20 @@ What a bump means:
   readable, the kernel's copy (sysfs) is intact, and it matches the golden. `scripts/update-goldens.py` now finds
   bundles that `builder/build.sh` puts under `matrix/`, so `update-goldens.py sinput` works.
 
+- **HIL Desktop, a point-and-click page for the macOS desktop runs** (`desktop/hilgui.py`, `desktop/hilgui.html`,
+  `desktop/HIL Desktop.command`): double-click to set up the venv and open it in the browser. It lists the boards
+  on USB (checked by themselves when they show up; blink the activity LED, pair, Forget & re-pair, flash a bundle
+  for that board's type only and into a slot you pick, boot another OTA slot, install the launchd agent),
+  starts a test run or a soak of rounds across boards, shows recent runs with their logs, and checks the host
+  setup. No new dependencies (the standard library and the desktop venv's own); it wraps `unattended.py`, `pair-assist.py`, `tester/flash.py` and
+  `install-agent.sh`, holding `unattended.py`'s lock while it talks to a board.
+
+- **`tester/flash.py --slot <n>`** puts the bundle in that OTA slot: booted if the slot already holds it, else
+  written there (a copy in another slot doesn't count), replacing what it held. Without it nothing changes: a slot
+  that holds the bundle, else the least recently used one. Refused on the legacy (single-app) path.
+  `--no-convert` makes it fail rather than convert a board on another layout (that write blanks NVS, so the BLE
+  bonds go); HIL Desktop passes it unless you agreed to the conversion.
+
 ### Changed
 
 - **A profile change re-pairs only when the HID/GATT layout changed.** `conftest.py`'s `bt_mac` re-paired whenever
@@ -37,7 +51,18 @@ What a bump means:
   fingerprint, falls back to comparing profile names. The check that compares the kernel's descriptor with the
   board's after pairing stays as the safety net, and `--repair` still forces a fresh pair.
 
+- **`desktop/unattended.py --ship-only` exits 1 when a copy failed** (was 0 whatever happened), so a caller can tell
+  "sent" from "still pending". A test run's own shipping stays best effort and never changes its exit.
+- **HIL CI skips desktop-only pushes** (`hil.yml`'s `paths-ignore` adds `desktop/**`): nothing the rig runs reads
+  `desktop/`, so a run there only took rig time. A push that also changes `host/` (which `desktop/` imports) or
+  anything else still runs. `lint.yml` still checks `desktop/`, its `desktop-collect` job included.
+
 ### Fixed
+
+- **Forget works on macOS 27.3** (`desktop/forget-device.swift`, so `pair-assist.py --forget`): System Settings
+  now answers `AXWindows` with an empty list, so every Forget failed with "no device rows in the Bluetooth pane".
+  It falls back to the app's window children, `AXMainWindow` and `AXFocusedWindow`. A press on the confirmation
+  that reports an error no longer fails a Forget that happened: the paired list decides.
 
 - **A Bluepad32 observer no longer takes another gamepad in range for the rig's.** Between its boot and
   `tester/bp32_hil.py`'s `allow <addr>`, the observer accepted any gamepad not named `HILpad*`, and `allow` didn't

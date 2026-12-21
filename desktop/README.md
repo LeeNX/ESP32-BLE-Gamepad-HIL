@@ -113,6 +113,73 @@ python3.13 -m venv .venv        # a 3.10-3.13 interpreter; `uv venv` needs --see
 .venv/bin/pip install -r requirements.txt        # Windows: .venv\Scripts\pip
 ```
 
+## HIL Desktop: the same, point and click (macOS)
+
+For anyone who'd rather not use Terminal: double-click **`HIL Desktop.command`** in this folder (Finder). The first
+time, it makes the `.venv` and installs `requirements.txt`, then opens a page in the browser. Keep its Terminal
+window open while you use the page; closing it quits. By hand: `.venv/bin/python hilgui.py`.
+
+The page shows:
+
+- **Boards**: every board plugged in over USB. **Check** asks one what it runs and whether it's paired to this
+  Mac; **Blink LED** flashes its activity LED, so you know which board is which (a build with
+  `HIL_LED_PIN_<BOARD>`, see [docs/rig-hardware.md](../docs/rig-hardware.md); `2` on most esp32dev boards).
+  **Run tests** is one full run. **Pair** and **Forget & re-pair** are `pair-assist.py --auto` and
+  `--forget --auto`. **Flash firmware** flashes a bundle from `../bundles/`. Boards are checked by themselves
+  when they show up, and only bundles for the board's own type are offered: the page and the flash job both
+  refuse another board's bundle (a board that doesn't answer gets every bundle, and esptool's chip check). It
+  hides UART-console C3/S3 bundles from a board on its USB port (see "Unattended macOS runs" below). On a
+  multi-slot board you pick the slot it goes into (`flash.py --slot`), or leave it to a free or the least
+  recently used one; the pairing is kept either way.
+  **Boot slot** lists the board's OTA slots (multi-slot layout, [docs/multislot-ota.md](../docs/multislot-ota.md))
+  by the bundle each holds, and restarts it into another one (`BOOT <n>`, pairing kept), so a run can test an
+  older or newer firmware without flashing. **Automatic runs** installs, updates,
+  starts or removes the board's launchd agent (`unattended/install-agent.sh`).
+- **Soak**: rounds of runs, one per ticked board per round, with a pause between rounds. Stop ends it after the
+  current run writes its results.
+- **Recent runs**: `results/unattended/runs.jsonl`, newest first. Click one for its `pytest.log`.
+- **Setup**: the parts of the host checklist below that a program can check, and where results are sent
+  (`HIL_RESULTS_COPY_TO`, used by runs started here and by agents installed from here).
+
+It wraps the same scripts this README describes and adds no test logic. A run started from the page is an
+`unattended.py --force` run, so its results land where every other run's do. One job runs at a time; while it
+talks to a board it holds `unattended.py`'s lock, so an agent that starts meanwhile skips instead of opening the
+same port, and tries again at its next interval. The
+page is served on 127.0.0.1 only, and its address carries a key made at each start: another web page can't start
+anything.
+
+### Bundles for this Mac
+
+The page's Flash list reads `../bundles/` (gitignored: local to this Mac), and so does `tester/flash.py`. Building
+needs PlatformIO and a library checkout (the builder's setup; [docs/rig-setup.md](../docs/rig-setup.md)). For a
+release's firmware, make a worktree of the rig at the tag and one of the library at the release's `lib_sha` (any
+release bundle's `manifest.json`), and give the rig worktree a `hil_config.local.toml` whose `[rig] lib_dir` is the
+library worktree. Then, from the rig worktree's root (`<repo>` is this checkout):
+
+```bash
+# esp32dev: activity LED on the onboard GPIO2
+HIL_LED_PIN_ESP32DEV=2 HIL_BUNDLES=<repo>/bundles/mac builder/build.sh --boards esp32dev \
+  --profiles "default minimal maxbtn maxfeat specials sinput" --name "HILmac esp32dev"
+
+# ESP32-C3 on its USB-C port: the USB-console build, LED on GPIO8
+PLATFORMIO_BUILD_FLAGS="-DARDUINO_USB_MODE=1 -DARDUINO_USB_CDC_ON_BOOT=1 -DHIL_BATTERY_SWEEP_MS=15000" \
+  HIL_LED_PIN_ESP32C3=8 HIL_BUNDLES=<repo>/bundles/mac builder/build.sh --boards esp32c3 \
+  --profiles "default minimal maxbtn maxfeat specials sinput" --name "HILmac c3"
+```
+
+- **Profiles** are described at the top of [hil_config.toml](../hil_config.toml). `sinput` bundles land in
+  `bundles/mac/matrix/`.
+- **The name** keeps a desk board apart from the rig's `HILpad` boards. Bluetooth reaches between rooms: in the
+  v0.15.0 validation a rig observer took a desk C3 for one of its own (CHANGELOG, Unreleased).
+- **The LED** is optional (`docs/rig-hardware.md`): left out, the build has none and Blink LED says so. A C3
+  SuperMini's LED is wired the other way round, so it stays lit and blinks off.
+- **A C3 or S3 on its USB-C port** needs the USB-console flags. A build without them talks on the UART pins and
+  goes silent over the cable; the page hides such bundles for a board on its USB port.
+- **Release bundles** (the release's firmware tarball) are rig builds: `HILpad` names and UART-console C3/S3. They
+  work on an esp32dev; rename it afterwards with `NAME <text>`.
+- **Another profile changes the HID layout** the Mac has stored: after flashing or booting one, use **Forget &
+  re-pair** (or `pair-assist.py --reconnect`, step 4 of "Re-flashing a board on the Mac" below).
+
 ## Firmware — use the `local` profile
 
 The tester never compiles (same rule as the rig) — it flashes a **bundle**.

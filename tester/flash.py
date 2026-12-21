@@ -10,7 +10,8 @@ the esp32s3), and this treats them as a cache:
 
   1. the bundle's app already in a slot -> boot it: over the console (`BOOT <n>`, no esptool, no USB bulk transfer,
      no native-USB re-enumeration) when --console-port answers, else an 8 KB otadata write with esptool;
-  2. not in any slot -> write just the app into the least recently used slot (plus otadata);
+  2. not in any slot -> write just the app into the least recently used slot (plus otadata); --slot <n> picks the
+     slot instead: booted if it holds the app already, else written (a copy held in another slot doesn't count);
   3. board not on the multi-slot layout yet -> convert it: bootloader, table, blank otadata + NVS, app in slot 0.
 
 Either way the chip restarts into the bundle's app, as a legacy flash does. A slot is trusted only after the chip
@@ -68,6 +69,7 @@ FLASH_LOCK = pathlib.Path(
 # bundle's app (firmware.bin) when that comes first -- the runner's -- so it never touches application bytes.
 # Legacy path only: the multi-slot path wipes just the nvs partition, keeping otadata (the slot selection).
 SETTINGS_REGION = ("0x9000", "0x9000")
+PARTITION_TABLE_OFFSET = 0x8000  # every ESP32 layout here (CONFIG_PARTITION_TABLE_OFFSET default)
 
 
 def flash_lock():
@@ -179,6 +181,23 @@ def legacy(args, manifest, base, rec):
             # (otadata, the observer's blank NVS) -- the write also resets the chip into the erased settings.
             write_args = settings_args
             what = "already on the chip (verified) -- settings wiped, app not rewritten"
+    if args.no_convert:
+        # The legacy path (a composed bundle, or HIL_MULTISLOT=0) writes the bundle's whole layout: a partition table
+        # or anything in the settings region (NVS -- BLE bonds --, otadata) replaces the board's. That is the
+        # conversion --no-convert refuses; checked here, after the already-on-the-chip return, which writes nothing.
+        layout = [
+            f
+            for o, f in zip(write_args[0::2], write_args[1::2])
+            if int(o, 16) == PARTITION_TABLE_OFFSET or lo <= int(o, 16) < hi
+        ]
+        if layout or args.wipe_settings:
+            print(
+                "flash: this bundle replaces the board's partition table / settings ("
+                + ", ".join(pathlib.Path(f).name for f in layout or ["--wipe-settings"])
+                + "), which erases its NVS (BLE bonds). Not done (--no-convert): flash again without it to write it",
+                file=sys.stderr,
+            )
+            return 1
     if args.wipe_settings:
         r = subprocess.run(
             base + ["erase_region", hex(lo), hex(hi - lo)], capture_output=True, text=True
@@ -258,6 +277,8 @@ def multislot(args, manifest, base, rec):
             "(HIL_MULTISLOT=0 / --no-multislot flashes the legacy layout)"
         )
     want = facts["image_sha256"]
+    if args.slot is not None and not 0 <= args.slot < nslots:
+        raise SystemExit(f"--slot {args.slot}: this board's layout has slots 0-{nslots - 1}")
     data = fw.read_bytes()
     # Images built before SLOTS? existed (an older bundle) can't be asked what they run: esptool only, no console
     # check after a write. Both firmwares carry the literal command string.
@@ -343,6 +364,10 @@ def multislot(args, manifest, base, rec):
                             "used": 0,
                         }
                 hits = [k for k, v in known["slots"].items() if v and v["sha256"] == want]
+                if (
+                    args.slot is not None
+                ):  # --slot: only that slot may serve; a copy elsewhere doesn't count
+                    hits = [k for k in hits if k == args.slot]
                 if hits:
                     slot = known.get("running") if known.get("running") in hits else hits[0]
                     same = known.get("running") == slot
@@ -407,17 +432,28 @@ def multislot(args, manifest, base, rec):
             if not res.get(s["offset"]) and state.get(i, {}).get("sha256") == want:
                 del state[i]
 
+        if (
+            args.slot is not None
+        ):  # --slot: only that slot may serve; a copy elsewhere doesn't count
+            hits = [i for i in hits if i == args.slot]
         fw_size = fw.stat().st_size
         if not table_ok:
             # 3. Convert: the board is on another layout (a legacy bundle, an erased chip).
+            if args.no_convert:
+                print(
+                    "flash: this board isn't on the multi-slot layout; putting it there erases its NVS (BLE bonds). "
+                    "Not done (--no-convert): flash again without it to convert",
+                    file=sys.stderr,
+                )
+                return 1
             state.clear()
-            slot, action, wipe = 0, "convert", True
+            slot, action, wipe = args.slot or 0, "convert", True
             writes = [
                 hex(boot_off), str(boot_bin),
                 hex(ms.TABLE_OFFSET), str(tmp / "partitions.bin"),
-                hex(lay["otadata"]["offset"]), otadata(0),
+                hex(lay["otadata"]["offset"]), otadata(slot),
                 hex(nvs_off), str(tmp / "nvs_blank.bin"),
-                hex(slots[0]["offset"]), str(fw),
+                hex(slots[slot]["offset"]), str(fw),
             ]  # fmt: skip
             nbytes = (
                 boot_bin.stat().st_size
@@ -436,7 +472,10 @@ def multislot(args, manifest, base, rec):
             nbytes = lay["otadata"]["size"]
         else:
             # Not on the chip (or --force): the least recently used slot, never the one that holds it already.
-            slot = hits[0] if hits else ms.pick_victim(state, nslots)
+            if args.slot is not None:
+                slot = args.slot
+            else:
+                slot = hits[0] if hits else ms.pick_victim(state, nslots)
             action, wipe = "write", args.wipe_settings or blank_nvs_on_change
             writes = [
                 hex(slots[slot]["offset"]), str(fw),
@@ -532,6 +571,22 @@ def main():
         default=os.environ.get("HIL_MULTISLOT", "1") not in ("0", "", "false", "no"),
         help="treat the board's OTA slots as a cache (default; HIL_MULTISLOT=0 turns it off)",
     )
+    ap.add_argument(
+        "--no-convert",
+        action="store_true",
+        help="fail instead of converting a board on another layout (that write blanks NVS, so its BLE bonds go); "
+        "on the legacy path (a composed bundle, HIL_MULTISLOT=0), fail instead of writing a partition table or "
+        "settings image, or wiping settings; for a caller whose user agreed to a slot write, not to losing the "
+        "pairing",
+    )
+    ap.add_argument(
+        "--slot",
+        type=int,
+        default=None,
+        help="multi-slot: put the bundle in this OTA slot (0-3, or 0-7 on an 8 MB board): booted if it already holds "
+        "it, else written there, replacing what it held. Default: a slot that already holds it, else the least "
+        "recently used one",
+    )
     ap.add_argument("--record", default=os.environ.get("HIL_FLASH_RECORD", ""))
     args = ap.parse_args()
     if args.retries < 1:
@@ -563,6 +618,10 @@ def main():
         and "slots" not in manifest
         and any(i["file"] == "firmware.bin" for i in manifest["images"])
     )
+    if args.slot is not None and not use_slots:
+        raise SystemExit(
+            "--slot needs the multi-slot path (not --no-multislot / HIL_MULTISLOT=0, not a composed bundle)"
+        )
     rc = multislot(args, manifest, base, rec) if use_slots else legacy(args, manifest, base, rec)
     rec.update(rc=rc, seconds=round(time.monotonic() - t0, 1))
     write_record(args.record, rec)
