@@ -208,6 +208,22 @@ and the SInput lanes cover the SInput-only features. What's left:
   skipped each). Runs now record `observations.json` and ship to
   `$HIL_RESULTS_COPY_TO` (`desktop/README.md` "What a run records"). Left: a
   macOS soak cycle, and a report across hosts from the shipped results.
+- [ ] **The Mac's unattended runs in the release notes, next to the soak
+  totals.** Parked (2026-12-22) until we decide what counts. Since v0.15.0
+  the two LaunchAgents ran 65 times: 21 finished with no failures, 22 on
+  esp32dev stopped at "no BLE link to 'HILmac esp32dev'", and 22 couldn't
+  open the board's serial port (board unplugged). First decide whether
+  runs that never reached the tests count. The no-port ones mostly measure
+  when a board was plugged in, but the no-link ones may be a real pairing
+  problem (worth a look on their own). Then:
+  - ship to the CI user on mimir. `HIL_RESULTS_COPY_TO` in the plists points
+    at `mimir:hil-desktop-results`, under a personal home (mode 750) the CI
+    user can't read; the Mac's key needs authorising for the CI user;
+  - add a `report --since` over `runs.jsonl`, like `host/hil/soak.py`'s:
+    runs per board by outcome, since a desktop run passes or fails rather
+    than counting soak cycles;
+  - add a "Desktop runs (macOS)" section in `release.yml`, read over the
+    same Tailscale + ssh as the soak totals.
 - [ ] **Board stopped advertising while connected (library `ee5245f`,
   2026-12-15).** The C3 (`HILmac c3`, `default`) stayed connected to the Mac
   but no longer advertised, so every GATT test timed out ("no BLE advertisement
