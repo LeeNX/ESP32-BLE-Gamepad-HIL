@@ -1104,6 +1104,8 @@ static void handle(const String &cmd)
         const uint16_t handle = liveLinkHandle();
         if (handle == BLE_HS_CONN_HANDLE_NONE) { reply("ERR notconnected"); return; }
         NimBLEConnInfo pi = NimBLEDevice::getServer()->getPeerInfoByHandle(handle);
+        // the link dropped between the two lookups: the record reads all zeros (a live link's interval is >= 6)
+        if (pi.getConnInterval() == 0) { reply("ERR notconnected"); return; }
         // interval in 1.25 ms units, timeout in 10 ms units -- host converts.
         Serial.printf("PEER interval=%u latency=%u timeout=%u mtu=%u\n",
                       (unsigned)pi.getConnInterval(), (unsigned)pi.getConnLatency(),
