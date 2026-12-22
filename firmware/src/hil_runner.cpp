@@ -665,7 +665,7 @@ static void printHelp()
 {
     static const char *const lines[] = {
         "# PING | HELP | ID? | NAME? | NAME <name>|- | IDENT? | SETTINGS? | FACTORYRESET | REBOOT",
-        "# CONFIG? | DIS? | PNP? | RSIZE? | RMAP? | STATE? | ADDR? | CONN? | BONDS? | CLEARBONDS | PEERINFO? | BEGIN",
+        "# CONFIG? | DIS? | PNP? | RSIZE? | RMAP? | STATE? | ADDR? | CONN? | BONDS? | CLEARBONDS | PEERINFO? | SEC? | BEGIN",
         "# ALLOW <addr,..>|- | BAN <addr>|CURRENT|- | UNBAN <addr> | BAN?",
         "# PRESS|RELEASE|TPRESS|TRELEASE <n> | BURST <n> <count> <gap_us> | SPECIAL PRESS|RELEASE <n>",
         "# AXIS <x|y|z|rx|ry|rz|s1|s2> <int16> | HAT <n> <0-8> | SIM <control> <int16> | RESET",
@@ -1089,6 +1089,24 @@ static void handle(const String &cmd)
         Serial.printf("PEER interval=%u latency=%u timeout=%u mtu=%u\n",
                       (unsigned)pi.getConnInterval(), (unsigned)pi.getConnLatency(),
                       (unsigned)pi.getConnTimeout(), (unsigned)pi.getMTU());
+        return;
+    }
+
+    if (c == "SEC?")
+    {
+        // The live link's security, read by connection handle (ble_gap_conn_find): not through getPeerInfo(), whose
+        // slot bug reads zeros (docs/TODO.md "NimBLE-Arduino"). The first connected peer, as linkRssi(): one host per
+        // board. host/tests/test_reconnect.py checks that a reconnect with a kept bond comes back encrypted.
+        NimBLEServer *server = NimBLEDevice::getServer();
+        struct ble_gap_conn_desc desc;
+        bool found = false;
+        if (server && bleGamepad.isConnected())
+            for (uint16_t handle : server->getPeerDevices())
+                if (ble_gap_conn_find(handle, &desc) == 0) { found = true; break; }
+        if (!found) { reply("ERR notconnected"); return; }
+        Serial.printf("SEC enc=%d auth=%d bonded=%d keysize=%u\n", desc.sec_state.encrypted ? 1 : 0,
+                      desc.sec_state.authenticated ? 1 : 0, desc.sec_state.bonded ? 1 : 0,
+                      (unsigned)desc.sec_state.key_size);
         return;
     }
 

@@ -43,6 +43,16 @@ STATE = (
 HIL_MISMATCH_EXIT = 90
 
 
+# Modules that drop the BLE link and so replace the HID nodes the session fixtures hold (`gamepad`'s evdev device,
+# `all_nodes`): run after everything else, so no later test reads a node that's gone.
+LAST_MODULES = ("test_reconnect.py",)
+
+
+def pytest_collection_modifyitems(config, items):
+    # stable: the order within each group is kept
+    items.sort(key=lambda item: item.path.name in LAST_MODULES)
+
+
 def pytest_addoption(parser):
     parser.addoption("--board", default=os.environ.get("HIL_BOARD", "esp32dev"))
     parser.addoption(
@@ -371,6 +381,12 @@ def _flock(name):
     with open(STATE.with_name(name), "w") as lf:
         fcntl.flock(lf, fcntl.LOCK_EX)
         yield
+
+
+@pytest.fixture(scope="session")
+def pair_lock():
+    """`with pair_lock():` -- the cross-process lock every pair/connect on the shared adapter takes (see bt_mac)."""
+    return lambda: _flock("pair.lock")
 
 
 def _merge_state(name, entry):

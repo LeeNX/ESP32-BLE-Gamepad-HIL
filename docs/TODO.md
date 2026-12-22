@@ -20,13 +20,6 @@ and the SInput lanes cover the SInput-only features. What's left:
   and no profile turns on rudder, throttle or steering. Cost: a
   `test_sim.py` on `maxfeat` (skips elsewhere), and maybe a profile with all
   five for a flight / racing descriptor.
-- [ ] **Kept-bond reconnect.** No test drops a bonded link and checks that
-  the host reconnects with the stored keys. That's the case that broke on a
-  Raspberry Pi (the library's connection-parameter request collided with the
-  host starting encryption, ESP32-BLE-Gamepad #362), and CI stayed green on
-  every host. `tester/remote-host-check.sh` does it from outside pytest. Move
-  it into `host/tests/` (disconnect, reconnect with the bond, check the link
-  is encrypted and input still arrives) so every host checks it on every run.
 - [ ] **Nordic UART Service** (`sendDataOverNUS`, NUS receive callback) — the
   HIL firmware uses a *wired* serial channel, so this needs a BLE-side test.
   Prior art on the `bluepad32-observer` branch (see below).
@@ -67,6 +60,19 @@ and the SInput lanes cover the SInput-only features. What's left:
   (a `hil-x64-*` branch prefix or a PR label) for host-side changes; "firmware
   unchanged (cache hit)" in the plan summary; re-queue `main`'s run when a
   branch push cancels it.
+- [ ] **BlueZ property queries: no overall deadline, and a timeout escapes.**
+  Every `host/hil/bluetooth.py` lookup (`is_connected`, `is_bonded`,
+  `_device_prop`, through `_get_prop`) runs `busctl get-property`, which can
+  take up to 15 s and raises `subprocess.TimeoutExpired` when it times out.
+  So a polling loop counts tries, not time: `kept_bond_reconnect`'s wait for
+  the old link to drop is 10 tries, about 10 s normally but up to about
+  160 s when bluetoothd stalls, and a timeout escapes the helper's
+  `(why, took, errs)` failure result. It hasn't happened on the rig. Fix:
+  pass a timeout through `_get_prop`, poll against a monotonic deadline, and
+  turn a timeout into the caller's failure result. Keep the explicit
+  `"false"` check, so a failed query never counts as a confirmed disconnect.
+  (CodeRabbit on #176; that loop moved as-is from
+  `tester/remote-host-check.sh`.)
 - [ ] **NimBLE-Arduino: pinned to `~2.6.0`, and `getPeerInfo()` still broken in 2.6.0.**
   `firmware/platformio.ini` pins `h2zero/NimBLE-Arduino@~2.6.0` (since
   2026-12-17; before that it was unpinned and took 2.6.0 unchosen). 2.6.0,

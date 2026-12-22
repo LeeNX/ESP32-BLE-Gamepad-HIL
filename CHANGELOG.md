@@ -20,6 +20,16 @@ What a bump means:
 
 ### Added
 
+- **Kept-bond reconnect in every host's suite: `host/tests/test_reconnect.py`.** No test dropped a bonded link and
+  reconnected with the stored keys, the case that broke on a Raspberry Pi while CI stayed green on every host
+  (ESP32-BLE-Gamepad #362). The test drops the link, reconnects with the bond without pairing, holds it 5 s, and
+  checks that the board sees the link encrypted with the bond (new `SEC?` command; firmware older than it skips only
+  that check), that the board's bonds didn't change, and that a button press still arrives on the new evdev node. It
+  runs last in the session (`LAST_MODULES` in `conftest.py`), since the reconnect replaces the HID nodes the session
+  fixtures hold. The reconnect itself moved from `tester/remote-host-check.sh` into
+  `hil.bluetooth.kept_bond_reconnect`, which the script now calls, so the two can't drift.
+- **`SEC?`** (serial protocol): `SEC enc=<0|1> auth=<0|1> bonded=<0|1> keysize=<n>`, the live link's security state
+  read by connection handle (`ble_gap_conn_find`), not through `getPeerInfo()` and its NimBLE 2.6.0 slot bug.
 - **A golden descriptor for the `sinput` profile, checked by `tester/sinput_hil.py`.** `firmware/golden/sinput.hiddesc`
   (139 B, library 165dfb3) was read with `RMAP?` from an esp32dev already running the profile. Right after pairing,
   `sinput_hil.py` now does the checks `host/tests/test_descriptor.py` does for the pytest profiles: `RMAP?` is

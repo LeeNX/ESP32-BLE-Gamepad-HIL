@@ -39,6 +39,7 @@ REPLY_PREFIXES = (
     "RSIZE",
     "RMAP",
     "PEER",
+    "SEC",
     "BURST",
     "T",
     "FEATURE",
@@ -614,6 +615,21 @@ class SerialDev:
             "timeout_ms": int(d["timeout"]) * 10,
             "mtu": int(d["mtu"]),
         }
+
+    def security(self):
+        """`SEC?` -> the live link's security, {"enc", "auth", "bonded", "keysize"} as ints; None when there's no link
+        (`ERR notconnected`). Raises SerialError on any other reply, a truncated one included (firmware older than
+        SEC?: `ERR unknown`)."""
+        r = self.command("SEC?")
+        if r == "ERR notconnected":
+            return None
+        d = self._kv(r)
+        try:  # all four, as ints: a reply cut short by a dropped byte is a SerialError, not a partial dict
+            if not r.startswith("SEC "):
+                raise ValueError
+            return {k: int(d[k]) for k in ("enc", "auth", "bonded", "keysize")}
+        except (KeyError, ValueError):
+            raise SerialError(f"SEC? -> {r!r}") from None
 
     # --- timed / bulk input ----------------------------------------------
     def tpress(self, n, down=True):
