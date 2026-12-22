@@ -44,7 +44,8 @@ def test_kept_bond_reconnect(rigcfg, connected_dut, bt_mac, gamepad, pair_lock):
     try:
         sec = connected_dut.security()
     except SerialError as e:
-        if "ERR unknown" not in str(e):  # a timeout or garbled reply on current firmware is a failure, not old firmware
+        # a timeout or garbled reply on current firmware is a failure, not old firmware
+        if "ERR unknown" not in str(e):
             raise
         sec = None  # firmware older than SEC?
         print(
