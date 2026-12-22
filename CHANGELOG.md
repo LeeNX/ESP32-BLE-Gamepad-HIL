@@ -24,13 +24,17 @@ What a bump means:
   reconnected with the stored keys, the case that broke on a Raspberry Pi while CI stayed green on every host
   (ESP32-BLE-Gamepad #362). The test drops the link, reconnects with the bond without pairing, holds it 5 s, and
   checks that the board sees the link encrypted with the bond (new `SEC?` command; firmware older than it skips only
-  that check), that the board's bonds
-  didn't change, and that a button press still arrives on the new evdev node. It runs last in the session (`LAST_MODULES`
-  in `conftest.py`), since the reconnect replaces the HID nodes the session fixtures hold. The reconnect itself moved
-  from `tester/remote-host-check.sh` into `hil.bluetooth.kept_bond_reconnect`, which the script now calls, so the
-  two can't drift.
+  that check), that the board's bonds didn't change, and that a button press still arrives on the new evdev node. It
+  runs last in the session (`LAST_MODULES` in `conftest.py`), since the reconnect replaces the HID nodes the session
+  fixtures hold. The reconnect itself moved from `tester/remote-host-check.sh` into
+  `hil.bluetooth.kept_bond_reconnect`, which the script now calls, so the two can't drift.
 - **`SEC?`** (serial protocol): `SEC enc=<0|1> auth=<0|1> bonded=<0|1> keysize=<n>`, the live link's security state
   read by connection handle (`ble_gap_conn_find`), not through `getPeerInfo()` and its NimBLE 2.6.0 slot bug.
+- **A golden descriptor for the `sinput` profile, checked by `tester/sinput_hil.py`.** `firmware/golden/sinput.hiddesc`
+  (139 B, library 165dfb3) was read with `RMAP?` from an esp32dev already running the profile. Right after pairing,
+  `sinput_hil.py` now does the checks `host/tests/test_descriptor.py` does for the pytest profiles: `RMAP?` is
+  readable, the kernel's copy (sysfs) is intact, and it matches the golden. `scripts/update-goldens.py` now finds
+  bundles that `builder/build.sh` puts under `matrix/`, so `update-goldens.py sinput` works.
 
 - **HIL Desktop, a point-and-click page for the macOS desktop runs** (`desktop/hilgui.py`, `desktop/hilgui.html`,
   `desktop/HIL Desktop.command`): double-click to set up the venv and open it in the browser. It lists the boards
@@ -47,6 +51,15 @@ What a bump means:
   bonds go); HIL Desktop passes it unless you agreed to the conversion.
 
 ### Changed
+
+- **A profile change re-pairs only when the HID/GATT layout changed.** `conftest.py`'s `bt_mac` re-paired whenever
+  the profile name in `state.json` differed, even when the new profile's HID report descriptor and GATT table were
+  the same as the old one's, so only the code differed. Every slot shares the board's NVS, so the board still holds
+  the bond's keys after a slot switch. The state record now carries a `layout` fingerprint: a hash of `RMAP?` plus
+  the `CONFIG?` fields other than `profile=`, which covers feature/output reports, PnP IDs and `libsha`. A fresh pair
+  happens only when that fingerprint changes. A record written before this change, or a board that can't report the
+  fingerprint, falls back to comparing profile names. The check that compares the kernel's descriptor with the
+  board's after pairing stays as the safety net, and `--repair` still forces a fresh pair.
 
 - **`desktop/unattended.py --ship-only` exits 1 when a copy failed** (was 0 whatever happened), so a caller can tell
   "sent" from "still pending". A test run's own shipping stays best effort and never changes its exit.
