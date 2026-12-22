@@ -39,6 +39,7 @@ REPLY_PREFIXES = (
     "RSIZE",
     "RMAP",
     "PEER",
+    "SEC",
     "BURST",
     "T",
     "FEATURE",
