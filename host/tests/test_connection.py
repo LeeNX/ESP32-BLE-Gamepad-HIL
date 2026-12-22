@@ -2,7 +2,6 @@
 
 import time
 
-import pytest
 from evdev import ecodes
 
 from hil.evdev_utils import HAT_ABS_CODES
@@ -122,9 +121,8 @@ def test_conn_params_granted(connected_dut, bt_mac):
     one-report-per-event ceiling, so a request that stopped working would otherwise only show as drift in the
     weekly bench. mimir's UB500 grants 7.5 ms, the Pi 4's Broadcom 8.75 ms.
 
-    NimBLE-Arduino 2.6.0's getPeerInfo(index) returns the wrong slot when the live link isn't in slot 0, so
-    PEERINFO? reads all zeros although the link is up (docs/TODO.md "NimBLE-Arduino"): that's an xfail, not a
-    pass."""
+    PEERINFO? reads the live link by connection handle, so NimBLE-Arduino's getPeerInfo() slot bug (docs/TODO.md
+    "NimBLE-Arduino") no longer reads all zeros: an all-zero reply on a live link is a failure."""
     connected_dut.wait_connected(timeout=30)
     lo, hi = REQUESTED_INTERVAL_MS
     # The request goes out after encryption: give the host a moment to apply it.
@@ -134,10 +132,6 @@ def test_conn_params_granted(connected_dut, bt_mac):
         if lo <= peer["interval_ms"] <= hi or time.monotonic() > deadline:
             break
         time.sleep(0.5)
-    if peer["interval_ms"] == 0 and peer["mtu"] == 0:
-        pytest.xfail(
-            f"PEERINFO? all zeros on a live link: NimBLE-Arduino getPeerInfo() slot bug ({peer})"
-        )
     assert lo <= peer["interval_ms"] <= hi, (
         f"connection interval {peer['interval_ms']} ms, the library asks for {lo}-{hi} ms ({peer})"
     )

@@ -69,6 +69,17 @@ What a bump means:
 
 ### Fixed
 
+- **`PEERINFO?` and `BAN CURRENT` find the live link by connection handle** (`liveLinkHandle()` in
+  `firmware/src/hil_runner.cpp`, as `SEC?` does), not through `getPeerInfo()`. NimBLE-Arduino 2.6.1, out
+  2026-12-21, still has its slot bug, so whenever the live link wasn't in slot 0 `PEERINFO?` read all zeros and
+  `BAN CURRENT` would have banned `00:00:00:00:00:00`. `test_conn_params_granted` no longer xfails an all-zero
+  `PEERINFO?`: on a live link it's now a failure.
+- **BlueZ property queries are bounded by time, not by tries** (`host/hil/bluetooth.py`). `_get_prop` takes a
+  timeout; `wait_services_resolved` and `kept_bond_reconnect`'s wait for the old link to drop poll against a
+  monotonic deadline and pass each query what's left of it, so a stalled bluetoothd can't stretch a 10 s wait to
+  about 160 s. A query that times out in `kept_bond_reconnect` is a failure result (`BlueZ didn't answer within
+  …`), not a `subprocess.TimeoutExpired` escaping the helper.
+
 - **Forget works on macOS 27.3** (`desktop/forget-device.swift`, so `pair-assist.py --forget`): System Settings
   now answers `AXWindows` with an empty list, so every Forget failed with "no device rows in the Bluetooth pane".
   It falls back to the app's window children, `AXMainWindow` and `AXFocusedWindow`. A press on the confirmation

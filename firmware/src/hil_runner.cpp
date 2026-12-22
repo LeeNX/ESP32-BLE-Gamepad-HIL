@@ -228,6 +228,20 @@ static int linkRssi()
     return INT_MIN;
 }
 
+// The live link's connection handle, or BLE_HS_CONN_HANDLE_NONE: the first connected peer, as linkRssi() (one host
+// per board), found by handle (ble_gap_conn_find). PEERINFO?, SEC? and BAN CURRENT read the link through it, not
+// through getPeerInfo(), whose slot bug in NimBLE-Arduino 2.5.2-2.6.1 reads all zeros whenever the live link isn't in
+// slot 0 (docs/TODO.md "NimBLE-Arduino").
+static uint16_t liveLinkHandle()
+{
+    NimBLEServer *server = NimBLEDevice::getServer();
+    if (!server || !bleGamepad.isConnected()) return BLE_HS_CONN_HANDLE_NONE;
+    struct ble_gap_conn_desc desc;
+    for (uint16_t handle : server->getPeerDevices())
+        if (ble_gap_conn_find(handle, &desc) == 0) return handle;
+    return BLE_HS_CONN_HANDLE_NONE;
+}
+
 // The link as this board sees it, for STATS?: connections since boot, how long the current one has been up, and why
 // the last one ended. From NimBLE's GAP event listener, which sees every connect and disconnect without taking the
 // library's server callbacks. The listener runs on the NimBLE host task and STATS? on the loop task: the 32-bit
@@ -826,8 +840,10 @@ static void handle(const String &cmd)
         {
             if (c == "BAN" && v == "CURRENT")
             {
-                if (!bleGamepad.isConnected()) { reply("ERR notconnected"); return; }
-                v = upperAddr(bleGamepad.getPeerInfo().getIdAddress());
+                // by handle (liveLinkHandle()): getPeerInfo()'s slot bug would ban 00:00:00:00:00:00
+                const uint16_t handle = liveLinkHandle();
+                if (handle == BLE_HS_CONN_HANDLE_NONE) { reply("ERR notconnected"); return; }
+                v = upperAddr(NimBLEDevice::getServer()->getPeerInfoByHandle(handle).getIdAddress());
             }
             if (!validAddr(v)) { reply("ERR args"); return; }
             String list = "," + banList + ",";
@@ -1083,8 +1099,9 @@ static void handle(const String &cmd)
 
     if (c == "PEERINFO?")
     {
-        if (!bleGamepad.isConnected()) { reply("ERR notconnected"); return; }
-        NimBLEConnInfo pi = bleGamepad.getPeerInfo();
+        const uint16_t handle = liveLinkHandle();
+        if (handle == BLE_HS_CONN_HANDLE_NONE) { reply("ERR notconnected"); return; }
+        NimBLEConnInfo pi = NimBLEDevice::getServer()->getPeerInfoByHandle(handle);
         // interval in 1.25 ms units, timeout in 10 ms units -- host converts.
         Serial.printf("PEER interval=%u latency=%u timeout=%u mtu=%u\n",
                       (unsigned)pi.getConnInterval(), (unsigned)pi.getConnLatency(),
@@ -1094,16 +1111,15 @@ static void handle(const String &cmd)
 
     if (c == "SEC?")
     {
-        // The live link's security, read by connection handle (ble_gap_conn_find): not through getPeerInfo(), whose
-        // slot bug reads zeros (docs/TODO.md "NimBLE-Arduino"). The first connected peer, as linkRssi(): one host per
-        // board. host/tests/test_reconnect.py checks that a reconnect with a kept bond comes back encrypted.
-        NimBLEServer *server = NimBLEDevice::getServer();
+        // The live link's security (liveLinkHandle()). host/tests/test_reconnect.py checks that a reconnect with a
+        // kept bond comes back encrypted.
         struct ble_gap_conn_desc desc;
-        bool found = false;
-        if (server && bleGamepad.isConnected())
-            for (uint16_t handle : server->getPeerDevices())
-                if (ble_gap_conn_find(handle, &desc) == 0) { found = true; break; }
-        if (!found) { reply("ERR notconnected"); return; }
+        const uint16_t handle = liveLinkHandle();
+        if (handle == BLE_HS_CONN_HANDLE_NONE || ble_gap_conn_find(handle, &desc) != 0)
+        {
+            reply("ERR notconnected");
+            return;
+        }
         Serial.printf("SEC enc=%d auth=%d bonded=%d keysize=%u\n", desc.sec_state.encrypted ? 1 : 0,
                       desc.sec_state.authenticated ? 1 : 0, desc.sec_state.bonded ? 1 : 0,
                       (unsigned)desc.sec_state.key_size);

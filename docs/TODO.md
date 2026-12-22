@@ -60,33 +60,20 @@ and the SInput lanes cover the SInput-only features. What's left:
   (a `hil-x64-*` branch prefix or a PR label) for host-side changes; "firmware
   unchanged (cache hit)" in the plan summary; re-queue `main`'s run when a
   branch push cancels it.
-- [ ] **BlueZ property queries: no overall deadline, and a timeout escapes.**
-  Every `host/hil/bluetooth.py` lookup (`is_connected`, `is_bonded`,
-  `_device_prop`, through `_get_prop`) runs `busctl get-property`, which can
-  take up to 15 s and raises `subprocess.TimeoutExpired` when it times out.
-  So a polling loop counts tries, not time: `kept_bond_reconnect`'s wait for
-  the old link to drop is 10 tries, about 10 s normally but up to about
-  160 s when bluetoothd stalls, and a timeout escapes the helper's
-  `(why, took, errs)` failure result. It hasn't happened on the rig. Fix:
-  pass a timeout through `_get_prop`, poll against a monotonic deadline, and
-  turn a timeout into the caller's failure result. Keep the explicit
-  `"false"` check, so a failed query never counts as a confirmed disconnect.
-  (CodeRabbit on #176; that loop moved as-is from
-  `tester/remote-host-check.sh`.)
-- [ ] **NimBLE-Arduino: pinned to `~2.6.0`, and `getPeerInfo()` still broken in 2.6.0.**
+- [ ] **NimBLE-Arduino: pinned to `~2.6.0`, and `getPeerInfo()` still broken in 2.6.1.**
   `firmware/platformio.ini` pins `h2zero/NimBLE-Arduino@~2.6.0` (since
-  2026-12-17; before that it was unpinned and took 2.6.0 unchosen). 2.6.0,
-  like 2.5.2, has `NimBLEServer::getPeerInfo(index)` return
-  `m_connectedPeers[count]` instead of the peer it found, so whenever the
-  live link isn't in slot 0, hil_runner's `PEERINFO?` (through
-  `bleGamepad.getPeerInfo()`) reports all zeros (`interval=0 … mtu=0`)
-  although the link is up. Upstream `master` has the fix
-  (`getPeerInfoByHandle(peer)`); until a release has it, don't trust an
-  all-zero `PEERINFO?`. (`banCheck()` already uses `getPeerInfoByHandle()`
-  and isn't affected.) `master` also carries `[Breaking]` callback changes
-  (write-callback value parameter, `setCallbacks` renames). Still to do:
-  when a release has the fix, check ESP32-BLE-Gamepad against its API, move
-  the pin up and re-run the suite.
+  2026-12-17; before that it was unpinned and took 2.6.0 unchosen), which
+  now resolves to 2.6.1 (2026-12-21). 2.6.1, like 2.5.2 and 2.6.0, has
+  `NimBLEServer::getPeerInfo(index)` return `m_connectedPeers[count]` instead
+  of the peer it found, so whenever the live link isn't in slot 0 it reads
+  all zeros. hil_runner no longer calls it: `PEERINFO?`, `SEC?` and
+  `BAN CURRENT` find the live link by handle (`liveLinkHandle()`), and
+  `banCheck()` already used `getPeerInfoByHandle()`. The library itself
+  still does (`BleGamepad::getPeerInfo()`), so its users still hit it.
+  Upstream `master` has the fix (`getPeerInfoByHandle(peer)`), alongside
+  `[Breaking]` callback changes (write-callback value parameter,
+  `setCallbacks` renames). Still to do: when a release has the fix, check
+  ESP32-BLE-Gamepad against its API, move the pin up and re-run the suite.
 - [ ] **The arm64 target's controller and kernels.** Notes from the Pi PoC
   (2026-11-30); the CI target (`tester/ci-arm64.sh`) already runs functional
   and `sinput` profiles only, with no `--bench` (serial over the network adds
