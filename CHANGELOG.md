@@ -20,6 +20,12 @@ What a bump means:
 
 ### Added
 
+- **The idle soak's totals since the previous release open the release notes.** `release.yml` joins the tailnet
+  and reads them from the rig as the CI user, the way `hil.yml`'s rig jobs reach it, but read-only and without the
+  rig lock. It pipes in the release's own `host/hil/soak.py` and runs `report --since <previous v* tag's date>`: the
+  totals and a line per board (time soaked, sessions done and preempted, dropped events, link drops, reconnects,
+  heap), not the per-session table. If the rig can't be reached, the section is left out with a warning; the release
+  still publishes.
 - **Kept-bond reconnect in every host's suite: `host/tests/test_reconnect.py`.** No test dropped a bonded link and
   reconnected with the stored keys, the case that broke on a Raspberry Pi while CI stayed green on every host
   (ESP32-BLE-Gamepad #362). The test drops the link, reconnects with the bond without pairing, holds it 5 s, and

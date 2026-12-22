@@ -392,10 +392,10 @@ a few minutes of a CI run asking for it.
   `SOAK_ROOT` keeps sessions past a reboot. Ended sessions are filed into
   per-day records (`<root>/YYYY/MM/YYYY-MM-DD.csv/.jsonl/.md`), three files
   a day instead of a directory per session, and `report` reads each
-  session's facts from the JSONL rather than every CSV. Not yet: the slope flags,
-  warm-up skip, latency drift, the bench-style history, and the soak totals
-  since the last release in the release notes (`release.yml` runs on
-  GitHub, the sessions live on the rig: they need copying off first).
+  session's facts from the JSONL rather than every CSV. The soak totals since
+  the previous release open the release notes: `release.yml` reads them
+  from the rig over Tailscale + ssh. Not yet: the slope flags, warm-up skip,
+  latency drift and the bench-style history.
 - [~] **Scheduling and rotation.** A systemd timer on the rig (every ~10 min)
   starts or resumes a soak when the rig is idle, nothing is pending and the
   cooldown has passed. Rotate one board per day (by day of year, mod the
