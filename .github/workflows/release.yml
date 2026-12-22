@@ -120,10 +120,14 @@ jobs:
     needs: [firmware, observers]
     if: github.repository == 'LeeNX/ESP32-BLE-Gamepad-HIL' || vars.HIL_RIG_ENABLED == 'true'
     runs-on: ubuntu-latest
+    env:
+      # the rig's secrets (hil.yml's header), for the soak totals: without them the notes leave that section out
+      HAS_RIG: ${{ secrets.TS_OAUTH_CLIENT_ID != '' && secrets.HIL_TESTER_HOST != '' && secrets.HIL_TESTER_SSH_KEY != '' }}
     steps:
       - uses: actions/checkout@v7
         with:
           ref: ${{ inputs.tag || github.ref_name }}
+          fetch-depth: 0  # the tags: the soak totals start at the previous release's
 
       - name: Verify VERSION matches the tag
         id: v
@@ -190,14 +194,93 @@ jobs:
             echo "has_bench=false" >> "$GITHUB_OUTPUT"
           fi
 
+      # The idle soak's totals since the previous release. The sessions live on the rig, not on GitHub, so this reads
+      # them the way hil.yml's rig jobs reach it (an ephemeral Tailscale node, ssh as the CI user, who owns them), but
+      # read-only and without the rig lock. The release's own host/hil/soak.py (stdlib only) is piped in, so the
+      # tester's checkout doesn't matter. Best-effort: a rig that can't be reached leaves the section out with a
+      # warning, never fails the release.
+      - name: Join tailnet (for the soak totals)
+        id: ts
+        if: env.HAS_RIG == 'true'
+        continue-on-error: true
+        uses: tailscale/github-action@v4
+        with:
+          oauth-client-id: ${{ secrets.TS_OAUTH_CLIENT_ID }}
+          oauth-secret: ${{ secrets.TS_OAUTH_SECRET }}
+          tags: tag:ci
+
+      - name: Assemble soak notes
+        id: soak
+        if: steps.ts.outcome == 'success'
+        env:
+          KEY: ${{ secrets.HIL_TESTER_SSH_KEY }}
+          HOST: ${{ secrets.HIL_TESTER_HOST }}
+          USER_: ${{ secrets.HIL_TESTER_USER }}
+        run: |
+          if ! prev=$(git describe --tags --abbrev=0 --match 'v[0-9]*' "$TAG^" 2>/dev/null); then
+            echo "::warning::no release before $TAG -- release notes will skip the soak section"
+            exit 0
+          fi
+          since=$(git for-each-ref --format='%(creatordate:iso-strict)' "refs/tags/$prev")
+          mkdir -p ~/.ssh && chmod 700 ~/.ssh
+          printf '%s\n' "$KEY" > ~/.ssh/hil_tester && chmod 600 ~/.ssh/hil_tester
+          printf 'Host hil-tester\n  HostName %s\n  User %s\n  IdentityFile ~/.ssh/hil_tester\n  StrictHostKeyChecking accept-new\n  ConnectTimeout 20\n' \
+            "$HOST" "$USER_" >> ~/.ssh/config
+          # Where the idle soak files its sessions, as the timer finds it (tester/bootstrap-soak-timer.sh): its
+          # settings file, else idle-soak.sh's default; a relative path is from the timer's checkout, its unit's
+          # WorkingDirectory. Single quotes: $root and $1 expand on the tester; printf %q quotes it and the date
+          # for its shell.
+          # shellcheck disable=SC2016
+          remote='[ -r /etc/default/hil-idle-soak ] && . /etc/default/hil-idle-soak
+          root=${SOAK_ROOT:-${HIL_SOAK_ROOT:-/tmp/esp32-hil-soak}}; root=${root/#\~/$HOME}
+          case $root in
+            /*) ;;
+            *) wd=$(systemctl show -p WorkingDirectory --value hil-idle-soak.service 2>/dev/null); root=${wd:-$HOME}/$root ;;
+          esac
+          if [ ! -d "$root" ]; then echo "no idle soak sessions on the tester ($root)" >&2; exit 3; fi
+          exec python3 - report "$root" --since "$1" --last 1'
+          # Bounded: ConnectTimeout covers only the connect, and a report that stalls on the tester mustn't hold up
+          # the release. A timeout is a failed read like any other.
+          # shellcheck disable=SC2029
+          if ! out=$(timeout 300 ssh -o ServerAliveInterval=30 hil-tester \
+                       "bash -c $(printf %q "$remote") _ $(printf %q "$since")" < host/hil/soak.py); then
+            echo "::warning::couldn't read the soak totals from the rig -- release notes will skip the soak section"
+            exit 0
+          fi
+          {
+            echo "## Idle soak since $prev"
+            echo
+            echo "The rig's idle soak since $prev was tagged (${since%%T*}). It runs when no HIL run needs the rig;" \
+                 "a session one cut short counts as preempted (\`host/hil/soak.py report\`)."
+            # its own title names the tester's path, and the per-session table is too long for release notes
+            printf '%s\n' "$out" | sed -e '1d' -e '/^### Sessions/,$d'
+          } > dist/soak-notes.md
+          echo "has_soak=true" >> "$GITHUB_OUTPUT"
+
+      # The soak step didn't run (no rig secrets, or the tailnet join failed): say so, as its own failures do.
+      - name: Note a missing soak section
+        if: steps.ts.outcome != 'success'
+        run: |
+          if [ "$HAS_RIG" = "true" ]; then
+            echo "::warning::couldn't join the tailnet to reach the rig -- release notes will skip the soak section"
+          else
+            echo "::warning::no rig secrets (TS_OAUTH_CLIENT_ID, HIL_TESTER_*) -- release notes will skip the soak section"
+          fi
+
       - name: Publish the release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           flag=""
           [ "${{ steps.v.outputs.prerelease }}" = "true" ] && flag="--prerelease"
+          notes=()
+          [ "${{ steps.soak.outputs.has_soak }}" = "true" ] && notes+=(dist/soak-notes.md)
+          [ "${{ steps.bench.outputs.has_bench }}" = "true" ] && notes+=(dist/bench-notes.md)
           notes_flag=()
-          [ "${{ steps.bench.outputs.has_bench }}" = "true" ] && notes_flag=(--notes-file dist/bench-notes.md)
+          if [ ${#notes[@]} -gt 0 ]; then
+            cat "${notes[@]}" > dist/release-notes.md
+            notes_flag=(--notes-file dist/release-notes.md)
+          fi
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" dist/*.tar.gz dist/SHA256SUMS --clobber
           else

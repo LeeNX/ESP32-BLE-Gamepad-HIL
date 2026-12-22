@@ -67,7 +67,13 @@ GitHub Release, and two attached tarballs:
    library (repo variable `HIL_LIB_REF`, else `master` — override with the
    `lib_ref` input on a manual re-run), runs `scripts/make-release-artifacts.sh`,
    and publishes the release with `--generate-notes`. A `-rcN` / `-beta` suffix
-   marks it a prerelease.
+   marks it a prerelease. The notes open with the idle soak's totals since the
+   previous `v*` tag (per board: time soaked, sessions, dropped events, link
+   drops, reconnects, heap), read from the rig over the same Tailscale + ssh as
+   `hil.yml` (`host/hil/soak.py report --since`), then the bench snapshot. If the
+   rig can't be reached, the soak section is left out with a warning and the
+   release still publishes. A manual re-run for a tag that already has a release
+   only re-uploads the assets: the notes stay as they were.
 
    > `hil_runner` needs the library's HID report-descriptor getters, which are
    > on a fork branch until merged to `master`. Set repo variable `HIL_LIB_REF`
