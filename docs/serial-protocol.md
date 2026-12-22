@@ -28,7 +28,7 @@ banner and any debug lines are skipped by the host.
 | `PNP?` | `PNP vidsrc=1 vid=… pid=… ver=…` |
 | `RSIZE?` | `RSIZE report=<n> descriptor=<n>` |
 | `RMAP?` | `RMAP <len> <hex>` — the generated HID report descriptor bytes |
-| `PEERINFO?` | `PEER interval=<1.25ms units> latency=<n> timeout=<10ms units> mtu=<n>` / `ERR notconnected` |
+| `PEERINFO?` | `PEER interval=<1.25ms units> latency=<n> timeout=<10ms units> mtu=<n>` / `ERR notconnected` — the live link, found by handle like `SEC?` (not `getPeerInfo()`, whose slot bug read all zeros) |
 | `SEC?` | `SEC enc=<0\|1> auth=<0\|1> bonded=<0\|1> keysize=<n>` / `ERR notconnected` — the live link's security state (`ble_gap_conn_find` by handle, not `getPeerInfo()`); `test_reconnect.py` checks a kept-bond reconnect comes back `enc=1 bonded=1` |
 | `BEGIN` | `OK` — handshake only; `bleGamepad.begin()` already ran in `setup()` |
 | `CONN?` | `CONN 0` / `CONN 1` |

@@ -60,10 +60,12 @@ def _busctl_value(out):
     return v[1:-1] if v.startswith('"') and v.endswith('"') else v
 
 
-def _get_prop(path, iface, prop):
+def _get_prop(path, iface, prop, timeout=15):
     """One D-Bus property as busctl's text value, or None if the object (or the
-    property) doesn't exist -- e.g. a device BlueZ has never seen."""
-    r = _run(["busctl", "get-property", _BLUEZ, path, iface, prop])
+    property) doesn't exist -- e.g. a device BlueZ has never seen. Raises
+    subprocess.TimeoutExpired if busctl hasn't answered in `timeout` s (a
+    stalled bluetoothd): a polling caller passes what's left of its deadline."""
+    r = _run(["busctl", "get-property", _BLUEZ, path, iface, prop], timeout)
     return _busctl_value(r.stdout) if r.returncode == 0 else None
 
 
@@ -118,8 +120,14 @@ def device_path(mac):
     return f"{adapter_path()}/dev_{mac.upper().replace(':', '_')}"
 
 
-def _device_prop(mac, prop):
-    return _get_prop(device_path(mac), "org.bluez.Device1", prop)
+def _device_prop(mac, prop, timeout=15):
+    return _get_prop(device_path(mac), "org.bluez.Device1", prop, timeout)
+
+
+def _poll_timeout(deadline):
+    """What's left of a time.monotonic() deadline, for one query: at least 1 s, so a query near the end still gets
+    a fair chance to answer (a poll overruns its deadline by at most that)."""
+    return max(1.0, deadline - time.monotonic())
 
 
 def is_bonded(mac):
@@ -283,7 +291,7 @@ def _device_props_basic(path):
     return dict(zip(_BASIC_PROPS, values))
 
 
-def is_services_resolved(mac):
+def is_services_resolved(mac, timeout=15):
     """GATT service discovery is asynchronous and happens *after* the link
     comes up -- BlueZ's HID input plugin (which bridges the HID service into
     the kernel as /dev/input + /dev/hidraw) and the DIS/Battery GATT reads in
@@ -294,14 +302,19 @@ def is_services_resolved(mac):
     line at all (checked live against a fully-resolved device), even though
     the property itself -- what `[CHG] ... ServicesResolved: yes` in an
     interactive session is sourced from -- is right there and correct."""
-    return _device_prop(mac, "ServicesResolved") == "true"
+    return _device_prop(mac, "ServicesResolved", timeout) == "true"
 
 
 def wait_services_resolved(mac, timeout=20):
-    deadline = time.time() + timeout
-    while time.time() < deadline:
-        if is_services_resolved(mac):
-            return True
+    """True once GATT has resolved, False if it hasn't within `timeout` s. Bounded by time, not by tries: a query
+    that bluetoothd is slow to answer counts against the deadline, and one that times out counts as not resolved."""
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        try:
+            if is_services_resolved(mac, _poll_timeout(deadline)):
+                return True
+        except subprocess.TimeoutExpired:
+            continue
         time.sleep(0.5)
     return False
 
@@ -763,8 +776,19 @@ def kept_bond_reconnect(btctl, mac, connect_retries=2, hold=5.0):
     and its error is returned. Everything after the link is up (GATT, the hold, the bond) gets no retry.
 
     Returns (why, took, errs): `why` None on success, else what failed; `took` the seconds from the connect to GATT
-    resolved, without the RSSI readings (BtCtl.rssi_secs); `errs` the connect errors that were retried."""
+    resolved, without the RSSI readings (BtCtl.rssi_secs), None when it failed before the connect; `errs` the connect
+    errors that were retried. A BlueZ query that times out (a stalled bluetoothd) is a failure like any other, with
+    `took` None."""
     errs = []
+    try:
+        return _kept_bond_reconnect(btctl, mac, connect_retries, hold, errs)
+    except subprocess.TimeoutExpired as e:
+        # busctl's verb and the property, e.g. "get-property Connected"
+        what = f"{e.cmd[1]} {e.cmd[-1]}" if isinstance(e.cmd, list) else str(e.cmd)
+        return f"BlueZ didn't answer within {e.timeout:g} s ({what})", None, errs
+
+
+def _kept_bond_reconnect(btctl, mac, connect_retries, hold, errs):
     if not is_bonded(mac):
         return "no bond to reconnect with", None, errs
     # BlueZ must not reconnect it by itself (a trusted bond auto-reconnects): this does, explicitly
@@ -772,13 +796,21 @@ def kept_bond_reconnect(btctl, mac, connect_retries=2, hold=5.0):
     if _device_prop(mac, "Trusted") != "false":
         return "could not untrust the device, BlueZ may reconnect it by itself", None, errs
     btctl.send(f"disconnect {mac}")
-    for _ in range(10):
-        # explicit "false" only: is_connected() is also False when the query itself fails
-        if _device_prop(mac, "Connected") == "false":
-            break
+    deadline = time.monotonic() + 10
+    while True:
+        unanswered = None
+        try:
+            # explicit "false" only: is_connected() is also False when the query itself fails
+            if _device_prop(mac, "Connected", _poll_timeout(deadline)) == "false":
+                break
+        except subprocess.TimeoutExpired as e:
+            unanswered = e  # not confirmed: try again while there's time
+        # the old link would pass every check below without a reconnect
+        if time.monotonic() >= deadline:
+            if unanswered is not None:  # BlueZ never said, which isn't the link staying up
+                raise unanswered
+            return "the old link never dropped", None, errs
         time.sleep(1)
-    else:  # the old link would pass every check below without a reconnect
-        return "the old link never dropped", None, errs
     t = time.monotonic()
     btctl.note_rssi_after_disconnect(mac)
     time.sleep(max(0.0, 3 - (time.monotonic() - t)))  # settle, the RSSI reading included
