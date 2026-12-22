@@ -23,8 +23,9 @@ What a bump means:
 - **Kept-bond reconnect in every host's suite: `host/tests/test_reconnect.py`.** No test dropped a bonded link and
   reconnected with the stored keys, the case that broke on a Raspberry Pi while CI stayed green on every host
   (ESP32-BLE-Gamepad #362). The test drops the link, reconnects with the bond without pairing, holds it 5 s, and
-  checks that the board sees the link encrypted with the bond (new `SEC?` command), that the board's bonds didn't
-  change, and that a button press still arrives on the new evdev node. It runs last in the session (`LAST_MODULES`
+  checks that the board sees the link encrypted with the bond (new `SEC?` command; firmware older than it skips only
+  that check), that the board's bonds
+  didn't change, and that a button press still arrives on the new evdev node. It runs last in the session (`LAST_MODULES`
   in `conftest.py`), since the reconnect replaces the HID nodes the session fixtures hold. The reconnect itself moved
   from `tester/remote-host-check.sh` into `hil.bluetooth.kept_bond_reconnect`, which the script now calls, so the
   two can't drift.
