@@ -226,15 +226,24 @@ jobs:
           printf '%s\n' "$KEY" > ~/.ssh/hil_tester && chmod 600 ~/.ssh/hil_tester
           printf 'Host hil-tester\n  HostName %s\n  User %s\n  IdentityFile ~/.ssh/hil_tester\n  StrictHostKeyChecking accept-new\n  ConnectTimeout 20\n' \
             "$HOST" "$USER_" >> ~/.ssh/config
-          # where the idle soak files its sessions: the timer's own settings (tester/bootstrap-soak-timer.sh). Single
-          # quotes: $root and $1 expand on the tester; printf %q quotes it and the date for its shell.
+          # Where the idle soak files its sessions, as the timer finds it (tester/bootstrap-soak-timer.sh): its
+          # settings file, else idle-soak.sh's default; a relative path is from the timer's checkout, its unit's
+          # WorkingDirectory. Single quotes: $root and $1 expand on the tester; printf %q quotes it and the date
+          # for its shell.
           # shellcheck disable=SC2016
           remote='[ -r /etc/default/hil-idle-soak ] && . /etc/default/hil-idle-soak
-          root=${SOAK_ROOT:-${HIL_SOAK_ROOT:-}}; root=${root/#\~/$HOME}
-          if [ -z "$root" ] || [ ! -d "$root" ]; then echo "no idle soak sessions on the tester" >&2; exit 3; fi
+          root=${SOAK_ROOT:-${HIL_SOAK_ROOT:-/tmp/esp32-hil-soak}}; root=${root/#\~/$HOME}
+          case $root in
+            /*) ;;
+            *) wd=$(systemctl show -p WorkingDirectory --value hil-idle-soak.service 2>/dev/null); root=${wd:-$HOME}/$root ;;
+          esac
+          if [ ! -d "$root" ]; then echo "no idle soak sessions on the tester ($root)" >&2; exit 3; fi
           exec python3 - report "$root" --since "$1" --last 1'
+          # Bounded: ConnectTimeout covers only the connect, and a report that stalls on the tester mustn't hold up
+          # the release. A timeout is a failed read like any other.
           # shellcheck disable=SC2029
-          if ! out=$(ssh hil-tester "bash -c $(printf %q "$remote") _ $(printf %q "$since")" < host/hil/soak.py); then
+          if ! out=$(timeout 300 ssh -o ServerAliveInterval=30 hil-tester \
+                       "bash -c $(printf %q "$remote") _ $(printf %q "$since")" < host/hil/soak.py); then
             echo "::warning::couldn't read the soak totals from the rig -- release notes will skip the soak section"
             exit 0
           fi
@@ -247,6 +256,16 @@ jobs:
             printf '%s\n' "$out" | sed -e '1d' -e '/^### Sessions/,$d'
           } > dist/soak-notes.md
           echo "has_soak=true" >> "$GITHUB_OUTPUT"
+
+      # The soak step didn't run (no rig secrets, or the tailnet join failed): say so, as its own failures do.
+      - name: Note a missing soak section
+        if: steps.ts.outcome != 'success'
+        run: |
+          if [ "$HAS_RIG" = "true" ]; then
+            echo "::warning::couldn't join the tailnet to reach the rig -- release notes will skip the soak section"
+          else
+            echo "::warning::no rig secrets (TS_OAUTH_CLIENT_ID, HIL_TESTER_*) -- release notes will skip the soak section"
+          fi
 
       - name: Publish the release
         env:
