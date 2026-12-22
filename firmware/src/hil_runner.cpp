@@ -844,6 +844,8 @@ static void handle(const String &cmd)
                 const uint16_t handle = liveLinkHandle();
                 if (handle == BLE_HS_CONN_HANDLE_NONE) { reply("ERR notconnected"); return; }
                 v = upperAddr(NimBLEDevice::getServer()->getPeerInfoByHandle(handle).getIdAddress());
+                // the link dropped between the two lookups: the record reads all zeros, and no host has that address
+                if (v == "00:00:00:00:00:00") { reply("ERR notconnected"); return; }
             }
             if (!validAddr(v)) { reply("ERR args"); return; }
             String list = "," + banList + ",";

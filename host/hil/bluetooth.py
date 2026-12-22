@@ -798,14 +798,17 @@ def _kept_bond_reconnect(btctl, mac, connect_retries, hold, errs):
     btctl.send(f"disconnect {mac}")
     deadline = time.monotonic() + 10
     while True:
+        unanswered = None
         try:
             # explicit "false" only: is_connected() is also False when the query itself fails
             if _device_prop(mac, "Connected", _poll_timeout(deadline)) == "false":
                 break
-        except subprocess.TimeoutExpired:
-            pass  # not confirmed: try again while there's time
+        except subprocess.TimeoutExpired as e:
+            unanswered = e  # not confirmed: try again while there's time
         # the old link would pass every check below without a reconnect
         if time.monotonic() >= deadline:
+            if unanswered is not None:  # BlueZ never said, which isn't the link staying up
+                raise unanswered
             return "the old link never dropped", None, errs
         time.sleep(1)
     t = time.monotonic()
