@@ -164,6 +164,22 @@ jobs:
           LIB_DESCRIBE: ${{ needs.firmware.outputs.lib_describe }}
         run: scripts/make-release-artifacts.sh "$TAG"
 
+      # The release's own CHANGELOG section (## [X.Y.Z] up to the next ## [) opens the notes. Relative links are
+      # pointed at the tag's tree, since the release page isn't the repo root.
+      - name: Assemble changelog notes
+        id: changelog
+        run: |
+          mkdir -p dist
+          awk -v v="${TAG#v}" 'index($0, "## [" v "]") == 1 { f = 1; next } /^## \[/ { if (f) exit } f' CHANGELOG.md \
+            | sed -E "s#\]\((\./)?([^)\#:][^):]*)\)#](https://github.com/${{ github.repository }}/blob/$TAG/\2)#g" \
+            > dist/changelog-body.md
+          if grep -q '[^[:space:]]' dist/changelog-body.md; then
+            { echo "## Changelog"; cat dist/changelog-body.md; echo; } > dist/changelog-notes.md
+            echo "has_changelog=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::CHANGELOG.md has no [${TAG#v}] section -- release notes will skip it"
+          fi
+
       - name: Assemble bench notes
         id: bench
         run: |
@@ -274,6 +290,7 @@ jobs:
           flag=""
           [ "${{ steps.v.outputs.prerelease }}" = "true" ] && flag="--prerelease"
           notes=()
+          [ "${{ steps.changelog.outputs.has_changelog }}" = "true" ] && notes+=(dist/changelog-notes.md)
           [ "${{ steps.soak.outputs.has_soak }}" = "true" ] && notes+=(dist/soak-notes.md)
           [ "${{ steps.bench.outputs.has_bench }}" = "true" ] && notes+=(dist/bench-notes.md)
           notes_flag=()

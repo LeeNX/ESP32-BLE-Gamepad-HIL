@@ -20,6 +20,10 @@ What a bump means:
 
 ## [0.16.0] — 2026-12-23
 
+Validated by the full HIL run [51148253646](https://github.com/LeeNX/ESP32-BLE-Gamepad-HIL/actions/runs/51148253646)
+on `702e136`. The release-notes fix below landed after it, in `release.yml`, which no HIL run exercises, so this tag
+was cut with `--skip-hil-check`.
+
 ### Added
 
 - **The idle soak's totals since the previous release open the release notes.** `release.yml` joins the tailnet
@@ -77,6 +81,10 @@ What a bump means:
 
 ### Fixed
 
+- **The release notes carry the release's CHANGELOG section.** RELEASE.md has always said they do, but
+  `release.yml` never read `CHANGELOG.md`: published notes were GitHub's generated PR list plus the bench snapshot.
+  The `## [X.Y.Z]` section now opens them, under "Changelog", with relative links pointed at the tag; a version
+  with no section publishes with a warning.
 - **`PEERINFO?` and `BAN CURRENT` find the live link by connection handle** (`liveLinkHandle()` in
   `firmware/src/hil_runner.cpp`, as `SEC?` does), not through `getPeerInfo()`. NimBLE-Arduino 2.6.1, out
   2026-12-21, still has its slot bug, so whenever the live link wasn't in slot 0 `PEERINFO?` read all zeros and
