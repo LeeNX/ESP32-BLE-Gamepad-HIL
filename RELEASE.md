@@ -69,12 +69,13 @@ GitHub Release, and two attached tarballs:
    and publishes the release with `--generate-notes`. A `-rcN` / `-beta` suffix
    marks it a prerelease. The notes open with the tag's `## [X.Y.Z]` CHANGELOG
    section (relative links pointed at the tag; a missing section is a warning),
-   then "Tested on": where the full validation ran, from the newest successful
-   manual `hil.yml` run on `main` behind the tag. Each of its jobs' results
+   then "Tested on": where the full validation ran, from the run the tag step
+   checks for (`--skip-hil-check`: the newest run behind the tag, and the notes
+   list the files changed since). Each of its jobs' results
    artifacts names the BLE host it used and what passed there
    (`scripts/release-tested-on.py`): BlueZ on the rig, BlueZ on the remote
-   arm64 host, Bluepad32 on the ESP32 observers. An expired artifact drops its
-   entry. Then the idle soak's totals since the
+   arm64 host, Bluepad32 on the ESP32 observers. An expired or unreadable
+   artifact drops its entry. Then the idle soak's totals since the
    previous `v*` tag (per board: time soaked, sessions, dropped events, link
    drops, reconnects, heap), read from the rig over the same Tailscale + ssh as
    `hil.yml` (`host/hil/soak.py report --since`). The section names where the

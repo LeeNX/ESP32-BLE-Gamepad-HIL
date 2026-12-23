@@ -50,6 +50,8 @@ def _n(n, word):
 
 
 def _count(oks, total):
+    if not total:
+        return "none ran"
     return f"{oks}/{total} passed" if oks != total else f"all {total} passed"
 
 
@@ -70,7 +72,7 @@ def x64(d):
     profiles = sorted({p for _, _, p in runs})
     oks = sum(v == "PASS" for v, _, _ in ran)
     detail = (
-        f"the suite on {len(boards)} boards × {len(profiles)} profiles, {_count(oks, len(ran))}"
+        f"the suite on {_n(len(boards), 'board')} × {_n(len(profiles), 'profile')}, {_count(oks, len(ran))}"
         if runs
         else "the suite"
     )
@@ -83,26 +85,29 @@ def x64(d):
 def arm64(d):
     """(platform, detail, host line, machines) for the remote host's suite + kept-bond reconnect rounds, or None."""
     d = d / "arm64" if (d / "arm64").is_dir() else d
-    heads, verdicts = [], []
+    heads, verdicts, reconnects = [], [], []
     for ln in _lines(d / "remote-verdicts.md"):
         if ln.startswith("## "):
             heads.append(ln)
         elif m := re.match(r"(PASS|FAIL)\s+([\w-]+):", ln.strip()):
             verdicts.append(m.groups())
+            # a profile that skips the reconnect loop (sinput) has no "reconnect n/m" on its verdict line
+            if r := re.search(r"reconnect (\d+)/(\d+)", ln):
+                reconnects.append((int(r.group(1)), int(r.group(2))))
     env = _env(d / "host-env.json")
     host = _host(env)
     if not verdicts and not host:
         return None
     prof = sorted({m.group(1) for h in heads if (m := re.search(r"profile=(\S+)", h))})
-    rounds = sorted({m.group(1) for h in heads if (m := re.search(r"rounds=(\d+)", h))})
     oks = sum(v == "PASS" for v, _ in verdicts)
     detail = "the suite"
     if prof:
         detail += f" on `{'`, `'.join(prof)}`"
-    if rounds:
-        detail += f" plus {rounds[-1]} kept-bond reconnect rounds"
+    if reconnects:
+        done, tried = sum(r[0] for r in reconnects), sum(r[1] for r in reconnects)
+        detail += f" plus kept-bond reconnects ({done}/{tried} OK)"
     if verdicts:
-        detail += f", {len({b for _, b in verdicts})} boards, {_count(oks, len(verdicts))}"
+        detail += f", {_n(len({b for _, b in verdicts}), 'board')}, {_count(oks, len(verdicts))}"
     arch = ((env or {}).get("static") or {}).get("arch") or "aarch64"
     return f"BlueZ on {arch} Linux", detail, host, 1
 
@@ -113,7 +118,7 @@ def bp32(d):
     cells = []
     for ln in _lines(d / "matrix-verdicts.md"):
         if m := re.match(r"(PASS|FAIL|INFO) observer=(\S+) profile=(\S+) lane=(\S+)", ln):
-            cells.append((*m.groups(), re.search(r"bluepad32=(\S+?)\]?(\s|$)", ln)))
+            cells.append((*m.groups(), re.search(r"bluepad32=(\S+?)\]?(\s|$)", ln), ln))
     lanes = [c for c in cells if c[3] == "bp32"]
     if not lanes:
         return None
@@ -122,7 +127,9 @@ def bp32(d):
     oks = sum(c[0] == "PASS" for c in lanes)
     # the rig's own lanes: BlueZ pass/fail cells, and SDL3 comparisons, which are INFO lines (gaps, not verdicts)
     bluez = [c for c in cells if c[3] == "bluez" and c[0] != "INFO"]
-    sdl3 = [c for c in cells if c[3] == "sdl3"]
+    # an SDL3 INFO line is a comparison only when it says SDL3 COMPARE; SKIP, ERROR or "no result" is an attempt
+    sdl3 = [c for c in cells if c[3] == "sdl3" and "SDL3 COMPARE" in c[5]]
+    sdl3_not = sum(c[3] == "sdl3" and "SDL3 COMPARE" not in c[5] for c in cells)
     version = next((c[4].group(1) for c in lanes if c[4]), None)
     detail = (
         f"the observer matrix: each of {', '.join(observers)} in turn as the host, on "
@@ -135,6 +142,8 @@ def bp32(d):
         )
     if sdl3:
         rig.append(_n(len(sdl3), "SDL3 comparison"))
+    if sdl3_not:
+        rig.append(f"{_n(sdl3_not, 'SDL3 comparison')} skipped or without a result")
     if rig:
         detail += f" (plus, on the rig: {'; '.join(rig)})"
     host = (

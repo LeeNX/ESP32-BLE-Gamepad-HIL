@@ -181,27 +181,34 @@ jobs:
             echo "::warning::CHANGELOG.md has no [${TAG#v}] section -- release notes will skip it"
           fi
 
-      # Where the release's full validation ran: the newest successful manual hil.yml run on main whose commit is
-      # in the tag's history (the run scripts/release.sh --tag checks for), from its jobs' results artifacts (the
-      # newest of each name, since a re-run job uploads another). An expired or missing artifact only drops its
-      # entry; no run at all drops the section, with a warning.
+      # Where the release's full validation ran, from its jobs' results artifacts (the newest of each name, since a
+      # re-run job uploads another). The run is the one scripts/release.sh --tag checks for: the newest successful
+      # manual hil.yml run on main in the tag's history that differs from the tag only in docs, *.md and VERSION.
+      # A tag cut with --skip-hil-check has none: then the newest run in its history stands in, and the notes say
+      # which files changed since. An expired, missing or unreadable artifact drops its entry; no run at all drops
+      # the section, with a warning.
       - name: Assemble tested-on notes
         id: tested
         continue-on-error: true   # notes only: never what stops a release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          run=""
+          run="" fallback=""
           while read -r id sha url; do
-            if git merge-base --is-ancestor "$sha" "$TAG" 2>/dev/null; then run="$id $sha $url"; break; fi
+            git merge-base --is-ancestor "$sha" "$TAG" 2>/dev/null || continue
+            [ -n "$fallback" ] || fallback="$id $sha $url"
+            if [ -z "$(git diff --name-only "$sha" "$TAG" -- . ':(exclude)VERSION' ':(exclude)*.md' ':(exclude)docs/**')" ]
+            then run="$id $sha $url"; break; fi
           done < <(gh run list --workflow hil.yml --branch main --event workflow_dispatch --status success \
                      --limit 30 --json databaseId,headSha,url --jq '.[] | "\(.databaseId) \(.headSha) \(.url)"')
+          [ -n "$run" ] || run=$fallback
           if [ -z "$run" ]; then
             echo "::warning::no successful manual HIL run on main behind $TAG -- release notes will skip 'Tested on'"
             exit 0
           fi
           read -r id sha url <<< "$run"
           echo "validation run: $url ($sha)"
+          changed=$(git diff --name-only "$sha" "$TAG" -- . ':(exclude)VERSION' ':(exclude)*.md' ':(exclude)docs/**')
           mkdir -p dist/validation
           args=()
           for pair in x64:hil-results arm64:hil-results-arm64 bp32:hil-results-bp32; do
@@ -213,11 +220,24 @@ jobs:
               echo "::warning::validation run $id has no $name artifact -- 'Tested on' leaves out $job"
               continue
             fi
-            unzip -q -o "dist/validation/$name.zip" -d "dist/validation/$name"
+            if ! unzip -q -o "dist/validation/$name.zip" -d "dist/validation/$name"; then
+              echo "::warning::validation run $id has an unreadable $name artifact -- 'Tested on' leaves out $job"
+              continue
+            fi
             args+=(--"$job" "dist/validation/$name")
           done
           python3 scripts/release-tested-on.py --run-url "$url" --sha "$sha" "${args[@]}" > dist/tested-notes.md
-          if [ -s dist/tested-notes.md ]; then echo >> dist/tested-notes.md; echo "has_tested=true" >> "$GITHUB_OUTPUT"; fi
+          if [ -s dist/tested-notes.md ]; then
+            if [ -n "$changed" ]; then
+              n=$(printf '%s\n' "$changed" | wc -l | tr -d ' ')
+              list=$(printf '%s\n' "$changed" | head -n 5 | sed "s/.*/\`&\`/" | paste -sd, - | sed 's/,/, /g')
+              [ "$n" -gt 5 ] && list="$list, and $((n - 5)) more"
+              { echo; echo "The tag differs from that run's commit outside docs in $n file(s) ($list): it was cut" \
+                           "with \`--skip-hil-check\`, and no full HIL run covers those changes."; } >> dist/tested-notes.md
+            fi
+            echo >> dist/tested-notes.md
+            echo "has_tested=true" >> "$GITHUB_OUTPUT"
+          fi
           rm -rf dist/validation
 
       - name: Assemble bench notes
@@ -301,11 +321,13 @@ jobs:
           cpu=$(sed -n "s/^model name[[:space:]]*: //p" /proc/cpuinfo | head -n 1 | sed -E "s/\((R|TM)\)//g; s/ CPU @.*//")
           [ -n "$cpu" ] || cpu=$(tr -d "\0" < /proc/device-tree/model 2>/dev/null)
           bz=$(bluetoothctl --version 2>/dev/null); bz=${bz#bluetoothctl: }
-          # The adapter the soak used, from the lane in its newest session file (<host>/<hciN>/<board>, as
+          # The adapter the soak used, from the lane in its newest session record, a running one or a filed day
+          # .jsonl (<host>/<hciN>/<board>, as
           # bluetooth.adapter() picked it: HIL_BT_ADAPTER or the sole one), not a guess at hci0. None found leaves the
           # adapter out. (No apostrophes in here: this script is single-quoted.)
-          f=$(find "$root" -name session.json -printf "%T@ %p\n" 2>/dev/null | sort -n | tail -n 1 | cut -d" " -f2-)
-          hci=$( [ -n "$f" ] && grep -oE "/hci[0-9]+/" "$f" | head -n 1 | tr -d /)
+          f=$(find "$root" \( -name session.json -o -name "*.jsonl" \) -printf "%T@ %p\n" 2>/dev/null | sort -n \
+                | tail -n 1 | cut -d" " -f2-)
+          hci=$( [ -n "$f" ] && grep -oE "/hci[0-9]+/" "$f" | tail -n 1 | tr -d /)
           ad=""
           if [ -n "$hci" ] && [ -e "/sys/class/bluetooth/$hci/device" ]; then
             usb=$(readlink -f "/sys/class/bluetooth/$hci/device")/..
@@ -334,17 +356,23 @@ jobs:
                       "${h_bluez:+BlueZ $h_bluez}" "$h_adapter"; do
             [ -n "${part// /}" ] && host_line="${host_line:+$host_line · }$part"
           done
-          what="the rig's boards"
-          [ -n "$s_boards" ] && what="the rig's boards ($(printf '%s' "$s_boards" | sed 's/ /, /g'))"
-          [ -n "$s_profile" ] && what="$what on the \`$s_profile\` profile"
-          [ -n "$s_min" ] && what="$what, in ${s_min}-min sessions"
+          # The timer's settings as they are now, which is all the tester can say: a session counted here may predate
+          # a change to them, so the notes say "as set at this release".
+          timer=""
+          if [ -n "$s_boards$s_profile$s_min" ]; then
+            timer="the rig's boards"
+            [ -n "$s_boards" ] && timer="the rig's boards ($(printf '%s' "$s_boards" | sed 's/ /, /g'))"
+            [ -n "$s_profile" ] && timer="$timer on the \`$s_profile\` profile"
+            [ -n "$s_min" ] && timer="$timer, in ${s_min}-min sessions"
+            timer=" Its timer, as set at this release, soaks $timer."
+          fi
           {
             echo "## Idle soak since $prev"
             echo
-            echo "The rig's idle soak since $prev was tagged (${since%%T*}): $what, paired to the tester's own" \
-                 "Bluetooth adapter, the BLE host \`hil.yml\`'s x64 job uses. Only that host soaks: the arm64" \
-                 "Raspberry Pi's CI checks and the macOS desktop runs aren't in these numbers. It runs when no HIL" \
-                 "run needs the rig; a session one cut short counts as preempted (\`host/hil/soak.py report\`)."
+            echo "The rig's idle soak since $prev was tagged (${since%%T*}), on the tester's own Bluetooth adapter," \
+                 "the BLE host \`hil.yml\`'s x64 job uses. Only that host soaks: the arm64 Raspberry Pi's CI checks" \
+                 "and the macOS desktop runs aren't in these numbers.$timer It runs when no HIL run needs the rig;" \
+                 "a session one cut short counts as preempted (\`host/hil/soak.py report\`)."
             if [ -n "$host_line" ]; then echo; echo "> $host_line"; fi
             # its own title names the tester's path, and the per-session table is too long for release notes
             # the totals count boards; the hosts are always one, the tester, so say so
