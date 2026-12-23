@@ -325,6 +325,9 @@ def ensure_link(d, name, summary):
         log(f"{how} took over {PAIR_ASSIST_TIMEOUT_S} s: killed")
     summary["pair_assist"] = out[-2000:]
     summary["pair_assist_rc"] = rc
+    # A Forget run that failed may have cleared the board's bonds and still left the Mac's: the next run Forgets again.
+    # Recorded before the reopen, which can raise SerialError and end this run with no further state written.
+    summary["forget_pending"] = forget and rc != 0
     d._reopen()  # SerialError if the board went away: the caller's failed start
     # macOS can drop the HID link for a moment just after pairing: give it a few seconds before calling it down.
     for _ in range(10):
@@ -340,8 +343,6 @@ def ensure_link(d, name, summary):
     # Bonded and down makes the next run Forget, so only when this pairing failed: one pair-assist just made is
     # given another run first. A failed Forget that left the board's bond: retry next run.
     summary["bonded"] = rc != 0 and bool(d.bonds())
-    # A Forget run that failed may have cleared the board's bonds and still left the Mac's: the next run Forgets again.
-    summary["forget_pending"] = forget and rc != 0
     summary["link"] = "down"
     return False
 
