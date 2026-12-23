@@ -414,11 +414,21 @@ a few minutes of a CI run asking for it.
   ended by itself. Rotation is per session, not per day, over the boards
   with a bundle of `SOAK_PROFILE` (maxfeat) in `~/hil-bundles`; each session
   puts that bundle on the board first, leaving a board that already runs it
-  alone (`flash.py --keep-running`). x64 lanes only (mimir's adapter): no
-  observer or arm64 lanes yet. Running on mimir since 2026-12-05: its first
+  alone (`flash.py --keep-running`). Arm64 lanes: `SOAK_HOSTS="local
+  hil-arm64"` takes turns on each board between mimir's adapter and the Pi
+  3B+ (`tester/remote-soak.sh`: the board stays on the rig and is served over
+  RFC2217, as CI's arm64 target does; the session runs on the Pi with
+  `idle-soak.sh --no-file` and is filed into mimir's root, so `soak.py
+  report` shows both hosts side by side). No observer lanes yet. Running on mimir since 2026-12-05: its first
   session (esp32c3) gave the rig to CI run 47502094854 within about 7 s of
   the request, ended `preempted`. Sessions default to 60 min
   (`SOAK_RUN_MIN`). Next: a longer cooldown (`SOAK_COOLDOWN_MIN=15`).
+- [ ] **Soak lanes side by side (follow-up to the arm64 lanes).** Today the
+  rig lock covers every board, so mimir and the Pi take turns: one lane at a
+  time. Running mimir on one board while the Pi soaks another needs a lock
+  per board, with CI (and anything that flashes or re-pairs every board)
+  taking all of them, and the yield/pending markers per board too. Worth it
+  once the turn-taking has shown the Pi lanes are worth more hours.
 - [ ] **Preemptible lock holder.** Today `rig.lock` (`tester/rig-lock.sh`, and
   the raw `flock -w 2700` in `.github/actions/rig-session/action.yml`) has one kind of
   holder. Add a second: `host/hil/riglock.py write busy` gains

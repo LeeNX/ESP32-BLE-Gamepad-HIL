@@ -254,11 +254,51 @@ job's own rig lock, so nothing outlives the job.
 - **Ad hoc**: dispatch `hil.yml` with `targets: arm64` and the profiles in
   `arm64_profiles`.
 
+## Idle soak from the Pi
+
+The rig's idle soak ([`docs/TODO.md`](TODO.md) "Idle soak") can take turns
+between its own adapter and the Pi. Set `SOAK_HOSTS="local hil-arm64"` in
+`/etc/default/hil-idle-soak`. Each board is then soaked by mimir, then by the
+Pi, then the next board by mimir, and so on. The rig lock covers every board,
+so the two never run at once (a lock per board is a `docs/TODO.md` follow-up).
+
+```text
+ rig (mimir), as a preemptible idle soak under its rig lock
+   tester/soak-scheduler.sh -> tester/remote-soak.sh --host hil-arm64 --board esp32dev
+     flash.py --keep-running (only when the board doesn't run the bundle yet)
+     rfc2217_serve.py --lock none --unbond esp32dev=4001
+     ssh -R 4001:127.0.0.1:4001 hil-arm64   ----LAN---->  Pi, under its own rig lock
+                                             ~/hil-soak reset to the rig's soak commit
+                                             idle-soak.sh --no-file --root /tmp/esp32-hil-soak-remote
+                                             forget the board here (BlueZ mustn't reconnect it later)
+     copy the Pi's ended sessions into the rig's soak root, file them there (soak.py file)
+```
+
+- **Same key and setup as the CI target**: the rig's `hil-arm64` ssh
+  destination and the Pi's `restrict,port-forwarding,permitlisten=...` line.
+  The soak needs nothing new on the Pi but its own checkout, `~/hil-soak`. It
+  is cloned from the CI checkout's `origin` on the first session. CI resets
+  `~/ESP32-BLE-Gamepad-HIL`, so the soak doesn't run there; it links that
+  checkout's `hil_config.local.toml` for the board ports.
+- **The Pi's SD card**: the session runs in `/tmp` (tmpfs) and is moved to the
+  rig as it ends. What's left on the card is BlueZ's own bond files, one
+  rewrite per kept-bond reconnect (every 5 cycles; `tester/pi-storage` keeps
+  BlueZ's state in RAM on the reference Pi).
+- **CI still wins**: the rig side holds the rig lock as a preemptible idle
+  soak, so CI's yield request reaches it. It passes the request on to the Pi's
+  soak (`soak.py yield` there), which stops within a minute or so. If the
+  Pi's soak hasn't stopped after 3 min, the ssh session is ended. CI's arm64
+  session, which waits for the Pi's own lock, starts after that.
+- **One report**: each session's lane is `<host>/<adapter>/<board>`, so
+  `soak.py report` on the rig counts both hosts. The Total line reads "on 3
+  board(s) and 2 host(s)", and a "By host" section puts them side by side.
+  A session that couldn't be collected (the copy failed) stays in the Pi's
+  `/tmp/esp32-hil-soak-remote/running/` and is collected by the next one.
+- **Pairing**: the rig's BlueZ forgets the board for the session
+  (`--unbond`), and the Pi forgets it after. Each host pairs again at its next
+  turn; a soak's kept-bond reconnects happen within a session.
+
 ## Not done yet
 
-- A kept-bond reconnect test in the suite itself, so every host, the rig
-  included, checks it on every run (`docs/TODO.md`).
-- An idle soak driven from a remote host can't be asked to yield, so CI waits
-  for it like any other holder (`docs/TODO.md` "Preemptible lock holder").
-- The arm64 gate: on once the target has a run of green pushes
-  (`docs/TODO.md` "Gate on arm64").
+- Soak lanes side by side: a lock per board, so mimir and the Pi soak
+  different boards at once (`docs/TODO.md` "Soak lanes side by side").
