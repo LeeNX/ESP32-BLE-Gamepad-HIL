@@ -74,11 +74,12 @@ fport=$(cfg "board.$board.flash_port"); fport=${fport:-$port}
 
 SSH=(ssh -o BatchMode=yes -o ConnectTimeout=15 -o ServerAliveInterval=15 -o ServerAliveCountMax=4)
 # rsh <script> [args...]: run a bash script on the remote host with its own positional args. ssh joins its arguments
-# into one string for the remote shell, so the script and each arg are quoted for it here.
+# into one string for the remote shell, so the script and each arg are quoted for it here. -n: none of them reads
+# stdin, and this script's own (a heredoc, say) isn't theirs to take.
 rsh() {
   local script=$1
   shift
-  "${SSH[@]}" "$host" "bash -c $(printf %q "$script") _$(printf ' %q' "$@")"
+  "${SSH[@]}" -n "$host" "bash -c $(printf %q "$script") _$(printf ' %q' "$@")"
 }
 # The forwarded port: the one the remote config gives this board, so its checkout needs no config of ours.
 # shellcheck disable=SC2016  # $HOME and $1 expand on the remote host
@@ -95,7 +96,7 @@ print(m.group(1))
 PY
 )" "$rconfig" "$board") || rport=''
 if [ -z "$rport" ]; then
-  if ! "${SSH[@]}" "$host" true 2>/dev/null; then
+  if ! "${SSH[@]}" -n "$host" true 2>/dev/null; then
     echo "remote-soak: remote host '$host' unreachable over ssh (HIL_ARM64_HOST; docs/remote-ble-host.md)" >&2
     exit 3
   fi
