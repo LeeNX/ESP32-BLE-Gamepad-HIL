@@ -186,6 +186,8 @@ cd "$RDIR" || exit 3
 git fetch -q origin && git reset -q --hard "$SHA" || { echo "remote: commit $SHA not reachable from its origin"; exit 3; }
 [ -e hil_config.local.toml ] || ln -s "$HOME/$RCONFIG" hil_config.local.toml || exit 3
 rc=0
+# Each cycle's line as it happens (ssh's stdout isn't a terminal), as the scheduler does for a local soak's journal.
+export PYTHONUNBUFFERED=1
 # shellcheck disable=SC2086  # PROF_ARGS is pre-quoted
 tester/idle-soak.sh --board "$BOARD" --runs "$RUNS" --run-min "$RUN_MIN" --root "$RROOT" --no-file $PROF_ARGS </dev/null || rc=$?
 # Forget the board here, by its exact name (as remote-host-check.sh does), on the adapter the soak used
