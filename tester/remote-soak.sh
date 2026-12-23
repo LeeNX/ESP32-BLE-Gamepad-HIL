@@ -25,11 +25,11 @@
 # then forget the board there, so the remote host's BlueZ doesn't reconnect it during the rig's own soak.
 #
 # A yield request here (CI wants the rig) is passed on to the remote soak, which stops within a minute or so; the
-# ssh session is ended if it hasn't after YIELD_WAIT_S. At the end, every session left in the remote root's running/
+# remote soak (its whole process group there) is stopped if it hasn't after YIELD_WAIT_S. At the end, every session left in the remote root's running/
 # (this one, and any an earlier run couldn't collect) is copied into this root's running/, filed into its day
 # records (host/hil/soak.py file) and removed there; the lane in each says which host ran it.
 #
-# Exits as tester/idle-soak.sh: 0 done (or gave the rig up on request), 1 the board restarted or a cycle failed,
+# Exits as tester/idle-soak.sh: 0 done (or gave the rig up on request, stopped or not), 1 the board restarted or a cycle failed,
 # 75 the rig or the remote host was busy, 2 setup (no bundle, flash, server), 3 the remote host unreachable.
 set -uo pipefail
 cd "$(dirname "$0")/.." || exit 2
@@ -129,10 +129,27 @@ stop_server() {
   wait "$srv" 2>/dev/null
   srv=''
 }
+# stop_remote: end the remote soak's process group (TERM, then KILL after 20 s) and clear the yield request it never
+# answered there. Ending ssh alone isn't enough: the remote shell and its pytest carry on without it.
+# shellcheck disable=SC2016  # expands on the remote host
+stop_remote() {
+  rsh 'g=$(cat "$1/.soak.pgid" 2>/dev/null)
+    if [ -n "$g" ]; then
+      kill -TERM -- "-$g" 2>/dev/null
+      for _ in $(seq 1 20); do kill -0 -- "-$g" 2>/dev/null || break; sleep 1; done
+      kill -KILL -- "-$g" 2>/dev/null && sleep 1
+      kill -0 -- "-$g" 2>/dev/null && exit 1
+    fi
+    cd "$HOME/$2" 2>/dev/null && python3 host/hil/soak.py answered
+    exit 0' "$rroot" "$rdir"
+}
 # shellcheck disable=SC2329  # run by the traps
 on_exit() {
   local rc=$?
-  [[ -n $sshpid ]] && kill -TERM "$sshpid" 2>/dev/null
+  if [[ -n $sshpid ]]; then
+    kill -TERM "$sshpid" 2>/dev/null
+    stop_remote >/dev/null 2>&1 || echo "remote-soak: couldn't stop the soak on $host" >&2
+  fi
   stop_server
   _rl_on_exit "$rc"
 }
@@ -185,11 +202,18 @@ fi
 cd "$RDIR" || exit 3
 git fetch -q origin && git reset -q --hard "$SHA" || { echo "remote: commit $SHA not reachable from its origin"; exit 3; }
 [ -e hil_config.local.toml ] || ln -s "$HOME/$RCONFIG" hil_config.local.toml || exit 3
+mkdir -p "$RROOT" || exit 3
 rc=0
 # Each cycle's line as it happens (ssh's stdout isn't a terminal), as the scheduler does for a local soak's journal.
 export PYTHONUNBUFFERED=1
+# In its own process group (setsid, which doesn't fork here: a background job isn't a group leader), so the rig can
+# stop all of it (remote-soak.sh stop_remote) if it doesn't yield in time.
 # shellcheck disable=SC2086  # PROF_ARGS is pre-quoted
-tester/idle-soak.sh --board "$BOARD" --runs "$RUNS" --run-min "$RUN_MIN" --root "$RROOT" --no-file $PROF_ARGS </dev/null || rc=$?
+setsid tester/idle-soak.sh --board "$BOARD" --runs "$RUNS" --run-min "$RUN_MIN" --root "$RROOT" --no-file $PROF_ARGS </dev/null &
+pid=$!
+echo "$pid" >"$RROOT/.soak.pgid"
+wait "$pid" || rc=$?
+rm -f "$RROOT/.soak.pgid"
 # Forget the board here, by its exact name (as remote-host-check.sh does), on the adapter the soak used
 # (hil.bluetooth: HIL_BT_ADAPTER), not bluetoothctl's default: bonded and known, this host's BlueZ could take the
 # board from the rig's own soak.
@@ -207,8 +231,8 @@ REMOTE
 } | "${SSH[@]}" -o ExitOnForwardFailure=yes -R "$rport:127.0.0.1:$rport" "$host" bash -s &
 sshpid=$!
 
-# Pass a yield request on to the remote soak, and end the session if it doesn't stop in time.
-asked=0
+# Pass a yield request on to the remote soak, and stop it if it doesn't in time.
+asked=0 stopped=1
 while kill -0 "$sshpid" 2>/dev/null; do
   if ((!asked)) && python3 host/hil/soak.py pending >/dev/null; then
     asked=$(date +%s)
@@ -218,7 +242,10 @@ while kill -0 "$sshpid" 2>/dev/null; do
       echo "remote-soak: couldn't pass the yield on to $host" >&2
   fi
   if ((asked)) && (($(date +%s) - asked > YIELD_WAIT_S)); then
-    echo "remote-soak: $host's soak didn't stop within ${YIELD_WAIT_S}s of the yield: ending the session" >&2
+    echo "remote-soak: $host's soak didn't stop within ${YIELD_WAIT_S}s of the yield: stopping it" >&2
+    stop_remote || { stopped=0; echo "remote-soak: couldn't stop the soak on $host" >&2; }
+    # The remote shell goes on to forget the board, then ends the session.
+    for _ in $(seq 1 30); do kill -0 "$sshpid" 2>/dev/null || break; sleep 1; done
     kill -TERM "$sshpid" 2>/dev/null
     break
   fi
@@ -227,6 +254,8 @@ done
 wait "$sshpid"
 rc=$?
 sshpid=''
+# Asked to yield, the rig is given up whatever the remote side's ending: that's a 0, as for tester/idle-soak.sh.
+((asked)) && [[ $rc != 1 ]] && rc=0
 stop_server
 rm -f "$log"
 python3 host/hil/soak.py answered  # the yield request it answered, if any
@@ -240,9 +269,12 @@ fi
 
 # Collect: every session in the remote root's running/, into this root's, then filed and removed there. A session is
 # removed there only once it's filed here, so one whose copy failed is collected by the next run.
+# A remote soak that couldn't be stopped is still writing its session: leave it for the next run.
 collected=$(mktemp -d "$root/running/.collect.XXXXXX")
 # shellcheck disable=SC2016
-if rsh 'cd "$1/running" 2>/dev/null && tar -cf - . || tar -cf - -T /dev/null' "$rroot" | tar -xf - -C "$collected"; then
+if ((!stopped)); then
+  echo "remote-soak: not collecting from $host while its soak may still run (the next run collects it)" >&2
+elif rsh 'cd "$1/running" 2>/dev/null && tar -cf - . || tar -cf - -T /dev/null' "$rroot" | tar -xf - -C "$collected"; then
   for d in "$collected"/*/; do
     [ -d "$d" ] || continue
     id=$(basename "$d")

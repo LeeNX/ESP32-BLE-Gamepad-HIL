@@ -439,11 +439,13 @@ a few minutes of a CI run asking for it.
   needs a way to pass the fields through (for example `--holder-mode
   idle-soak`), and a way to get a yield request to a remote runner (the
   runner checks for it over its ssh link, or the server drops its clients
-  and releases the lock). Until then, an idle soak driven from a remote host
-  is **not** preemptible, and CI waits for it like any other holder.
-  *Partly built:* `riglock.py` writes `mode`, `preemptible`, `yield_eta_s` and
+  and releases the lock).
+  *Mostly built:* `riglock.py` writes `mode`, `preemptible`, `yield_eta_s` and
   `board` from `HIL_RUN_*` (set by `tester/idle-soak.sh`) and `rig-status.sh`
-  shows them. Not built: the `rfc2217_serve.py` pass-through and remote yield.
+  shows them. The idle soak from a remote host (`tester/remote-soak.sh`) holds
+  the lock itself (`--lock none` on the server), as a preemptible holder, and
+  passes a yield request on over ssh. Not built: the `rfc2217_serve.py`
+  pass-through, for a remote runner that leaves `--lock server` on.
 - [ ] **Every board soaking at once, on three host adapters (roadmap,
   maybe wishful).** The runner soaks one board from one host adapter, so an
   idle day gives one board-day while the other two of mimir's three boards
