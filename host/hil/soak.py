@@ -626,9 +626,12 @@ def _facts_from(sid, rows, meta):
     ):  # still running: session.json is written at its start but has no "started" from pytest
         t = float(rows[0]["wall"]) - (_num(rows[0].get("cycle_s")) or 0)
         started = dt.datetime.fromtimestamp(t, dt.timezone.utc).replace(microsecond=0).isoformat()
+    parts = lane.split("/")
     return {
         "dir": sid,
         "board": board,
+        # the BLE host that ran it: the lane's first part (<host>/<adapter>/<board>); "" for a session without one
+        "host": parts[0] if len(parts) == 3 else "",
         "started": started,
         "span_s": span,
         "ended": meta.get("ended") or ("running" if rows else "no cycles"),
@@ -682,7 +685,7 @@ def _end_kind(ended):
 # it was filed) and only goes back to the CSV for a line whose facts are from an older FACTS_V.
 RUNNING = "running"
 LEGACY = "sessions"  # before the per-day records: one directory per session, all in here
-FACTS_V = 1
+FACTS_V = 2
 _MD_MARK = "<!-- soak-session: {} -->"
 
 
@@ -925,8 +928,10 @@ def report(root=DEFAULT_ROOT, last=30, since=None):
     counted = [f for f in facts if f["events"] is not None]
     events = sum(f["events"] for f in counted)
     dropped = sum(f["drops"] for f in facts)
+    hosts = sorted({f.get("host") or "" for f in facts} - {""})
+    on_hosts = f" and {len(hosts)} host(s)" if hosts else ""
     lines.append(
-        f"**Total:** {len(facts)} session(s) on {len({f['board'] for f in facts})} board(s), "
+        f"**Total:** {len(facts)} session(s) on {len({f['board'] for f in facts})} board(s){on_hosts}, "
         f"{_dur(sum(f['span_s'] for f in facts))} soaked, {sum(f['cycles'] for f in facts)} cycles; "
         + (
             f"{events} input events sent, {dropped} dropped"
@@ -940,6 +945,20 @@ def report(root=DEFAULT_ROOT, last=30, since=None):
         )
     )
     lines.append("")
+
+    # The BLE hosts side by side, when more than one soaked (the rig, a remote host over RFC2217).
+    if len(hosts) > 1:
+        lines += ["### By host", ""]
+        for host in hosts:
+            mine = [f for f in facts if f.get("host") == host]
+            ok = sum(f["rec"][0] for f in mine)
+            tot = sum(f["rec"][1] for f in mine)
+            lines.append(
+                f"- **{host}:** {len(mine)} session(s) on {', '.join(sorted({f['board'] for f in mine}))}, "
+                f"{_dur(sum(f['span_s'] for f in mine))} soaked; {sum(f['drops'] for f in mine)} dropped events, "
+                f"{sum(f['link_drops'] for f in mine)} link drops, reconnects {ok}/{tot}"
+            )
+        lines.append("")
 
     lines += ["### By board", ""]
     for board in sorted({f["board"] for f in facts}):
@@ -993,7 +1012,8 @@ def report(root=DEFAULT_ROOT, last=30, since=None):
     ]
     for f in reversed(facts[-last:]):
         lines.append(
-            f"| {f['started'][:16].replace('T', ' ') or f['dir']} | {f['board']} | {_dur(f['span_s'])} "
+            f"| {f['started'][:16].replace('T', ' ') or f['dir']} "
+            f"| {f['board']}{' @ ' + f['host'] if len(hosts) > 1 and f.get('host') else ''} | {_dur(f['span_s'])} "
             f"| {str(f['ended'])[:40]}{' (restarted)' if f['restarts'] else ''} | {f['cycles']} | {f['drops']} "
             f"| {f['rec'][0]}/{f['rec'][1]} | {fmt(f['heap'][0])} -> {fmt(f['heap'][1])} |"
         )
