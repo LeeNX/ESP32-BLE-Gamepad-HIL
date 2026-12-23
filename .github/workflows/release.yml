@@ -336,7 +336,8 @@ jobs:
           fi
           printf "@@host %s\037%s\037%s\037%s\037%s\037%s\037%s\n" "$(hostname -s)" "$(uname -m)" "$cpu" "${PRETTY_NAME:-}" \
             "$(uname -r)" "$bz" "$ad"
-          printf "@@soak %s\037%s\037%s\n" "${SOAK_BOARDS:-}" "${SOAK_PROFILE:-}" "${SOAK_RUN_MIN:-}"
+          printf "@@soak %s\037%s\037%s\037%s\n" "${SOAK_BOARDS:-}" "${SOAK_PROFILE:-}" "${SOAK_RUN_MIN:-}" \
+            "${SOAK_HOSTS:-}"
           exec python3 - report "$root" --since "$1" --last 1'
           # Bounded: ConnectTimeout covers only the connect, and a report that stalls on the tester mustn't hold up
           # the release. A timeout is a failed read like any other.
@@ -348,7 +349,8 @@ jobs:
           fi
           IFS=$'\037' read -r h_name h_arch h_cpu h_os h_kernel h_bluez h_adapter \
             <<< "$(printf '%s\n' "$out" | sed -n 's/^@@host //p')" || true
-          IFS=$'\037' read -r s_boards s_profile s_min <<< "$(printf '%s\n' "$out" | sed -n 's/^@@soak //p')" || true
+          IFS=$'\037' read -r s_boards s_profile s_min s_hosts \
+            <<< "$(printf '%s\n' "$out" | sed -n 's/^@@soak //p')" || true
           out=$(printf '%s\n' "$out" | { grep -v '^@@' || true; })
           # " · "-joined, blanks left out
           host_line=""
@@ -364,20 +366,32 @@ jobs:
             [ -n "$s_boards" ] && timer="the rig's boards ($(printf '%s' "$s_boards" | sed 's/ /, /g'))"
             [ -n "$s_profile" ] && timer="$timer on the \`$s_profile\` profile"
             [ -n "$s_min" ] && timer="$timer, in ${s_min}-min sessions"
+            # SOAK_HOSTS: "local" is the tester itself; any other is a remote BLE host it takes turns with.
+            others=$(tr -s ' ' '\n' <<< "$s_hosts" | { grep -vx -e local -e '' || true; } | paste -sd, - | sed 's/,/, /g')
+            [ -n "$others" ] && timer="$timer, taking turns with $others"
             timer=" Its timer, as set at this release, soaks $timer."
+          fi
+          # Which hosts the sessions came from: the report counts and names them on its Total line (soak.py,
+          # from each session lane, <host>/<adapter>/<board>), so the notes follow the sessions, not the settings.
+          n_hosts=$(printf '%s\n' "$out" | sed -n 's/^\*\*Total:\*\* .* board(s) and \([0-9]*\) host(s).*/\1/p' | head -n 1)
+          if [ "${n_hosts:-1}" -gt 1 ]; then
+            where="on the tester's own Bluetooth adapter (the BLE host \`hil.yml\`'s x64 job uses) and, taking turns"
+            where="$where with it, from the arm64 Raspberry Pi, which reaches the rig's boards over RFC2217 as its CI"
+            where="$where checks do (that machine is under Tested on). The macOS desktop runs aren't in these numbers."
+          else
+            where="on the tester's own Bluetooth adapter, the BLE host \`hil.yml\`'s x64 job uses. Only that host"
+            where="$where soaked: the arm64 Raspberry Pi's CI checks and the macOS desktop runs aren't in these numbers."
           fi
           {
             echo "## Idle soak since $prev"
             echo
-            echo "The rig's idle soak since $prev was tagged (${since%%T*}), on the tester's own Bluetooth adapter," \
-                 "the BLE host \`hil.yml\`'s x64 job uses. Only that host soaks: the arm64 Raspberry Pi's CI checks" \
-                 "and the macOS desktop runs aren't in these numbers.$timer It runs when no HIL run needs the rig;" \
-                 "a session one cut short counts as preempted (\`host/hil/soak.py report\`)."
+            echo "The rig's idle soak since $prev was tagged (${since%%T*}), $where$timer It runs when no HIL run" \
+                 "needs the rig; a session one cut short counts as preempted (\`host/hil/soak.py report\`)."
             if [ -n "$host_line" ]; then echo; echo "> $host_line"; fi
-            # its own title names the tester's path, and the per-session table is too long for release notes
-            # the totals count boards; the hosts are always one, the tester, so say so
+            # its own title names the tester's path, and the per-session table is too long for release notes.
+            # A report from before soak.py counted hosts (its Total line ends "board(s), ") had only the tester.
             printf '%s\n' "$out" | sed -e '1d' -e '/^### Sessions/,$d' \
-              -e "s/^\(\*\*Total:\*\* .* board(s)\), /\1 and 1 host (${h_name:-the tester}), /"
+              -e "s/^\(\*\*Total:\*\* .* board(s)\), /\1 and 1 host(s) (${h_name:-the tester}), /"
           } > dist/soak-notes.md
           echo "has_soak=true" >> "$GITHUB_OUTPUT"
 

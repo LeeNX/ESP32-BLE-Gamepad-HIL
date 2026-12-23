@@ -23,9 +23,11 @@ What a bump means:
 - **The release notes' soak section says where the soak ran.** The tester prints its host ahead of the report:
   hostname, arch and CPU, OS, kernel, BlueZ, and the Bluetooth adapter's USB product and ID. It also prints the
   timer's current boards, profile and session length, labelled as set at this release. The adapter is the one the
-  soak's session records name. The section shows the host as a line like the bench section's and says
-  that only the tester soaks, so the arm64 Pi's CI checks and the macOS desktop runs aren't counted. Its Total line
-  now says "and 1 host (<name>)" next to the board count. A probe that comes back empty is left out.
+  soak's session records name. The section shows the host as a line like the bench section's. It goes by the
+  report's own host count: with one host it says only the tester soaked, so the arm64 Pi's CI checks and the macOS
+  desktop runs aren't counted; with the Pi's turns (`SOAK_HOSTS`) it says the Pi soaked too, taking turns with the
+  tester. A report from before `soak.py` counted hosts gets "and 1 host(s) (<name>)" on its Total line. A probe
+  that comes back empty is left out.
 
 ### Added
 
@@ -50,7 +52,7 @@ What a bump means:
 - **`idle-soak.sh --no-file`** leaves the ended session in `running/`, and files no leftovers, for another host to
   collect.
 - **`soak.py report` counts hosts.** Each session's host comes from its lane (`<host>/<adapter>/<board>`). The Total
-  line says "on N board(s) and M host(s)". With more than one host, a "By host" section lists each one's sessions,
+  line says "on N board(s) and M host(s) (<names>)". With more than one host, a "By host" section lists each one's sessions,
   time soaked, drops and reconnects, and the session table shows `board @ host`. Facts filed by an older version are
   worked out again from the day CSVs (`FACTS_V` 2).
 
