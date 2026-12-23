@@ -82,8 +82,9 @@ What a bump means:
   --auto`: clear the board's bonds, Forget on the Mac, then a fresh pairing. The record must be the same board's, and
   a pairing pair-assist reports done is never flagged for Forget, even if its link is slow to come up. One failed
   connect is left alone, as blueutil can't tell a half bond from a good pairing (`--info` says "not paired" for
-  healthy BLE ones too) and Forget would destroy it. `summary["link"]` says "re-paired" only when pair-assist
-  succeeded.
+  healthy BLE ones too) and Forget would destroy it. A Forget that fails (on a locked screen, say) is retried by the
+  next run, even though `--clear-bonds` has already emptied the board. `summary["link"]` says "re-paired" only when
+  pair-assist succeeded.
 
 - **`PEERINFO?` and `BAN CURRENT` find the live link by connection handle** (`liveLinkHandle()` in
   `firmware/src/hil_runner.cpp`, as `SEC?` does), not through `getPeerInfo()`. NimBLE-Arduino 2.6.1, out

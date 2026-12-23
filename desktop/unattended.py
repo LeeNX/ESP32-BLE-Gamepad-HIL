@@ -262,27 +262,39 @@ def ensure_link(d, name, summary):
     # slow to come back (--paired kept the lost entry listed; --info says "not paired" for healthy BLE pairings too),
     # and Forget destroys a good one. So Forget only when the last run on this port also ended with no link while
     # bonded: one failed connect is left alone, a half bond costs one run.
-    if not d.bonds():
-        forget = False
-    else:
-        prev = last_run(d.port) or {}
-        # The same board, not just the same port: another board plugged in there mustn't inherit its record.
-        if not (prev.get("link") == "down" and prev.get("bonded") and prev.get("name") == name):
-            log(
-                f"{name!r} is bonded but won't connect; Forget and re-pair if the next run can't connect either"
-            )
-            summary["bonded"] = True
-            summary["link"] = "down"
-            return False
+    # The previous run counts only for the same board, not just the same port: another board plugged in there
+    # mustn't inherit its record.
+    prev = last_run(d.port) or {}
+    if prev.get("name") != name:
+        prev = {}
+    if prev.get("forget_pending"):
+        # The last Forget failed after pair-assist had cleared the board's bonds (--clear-bonds goes first): the board
+        # may have no bond now, but the Mac still holds its stale pairing, which plain --auto can't mend. Forget again.
         forget = True
+    elif not d.bonds():
+        forget = False
+    elif prev.get("link") == "down" and prev.get("bonded"):
+        forget = True
+    else:
+        log(
+            f"{name!r} is bonded but won't connect; Forget and re-pair if the next run can't connect either"
+        )
+        summary["bonded"] = True
+        summary["link"] = "down"
+        return False
     if up():  # it came back meanwhile: keep it, don't start a Forget
         summary["link"] = "reconnected (blueutil)"
         return True
     how = "pair-assist --clear-bonds --forget --auto" if forget else "pair-assist --auto"
-    summary["pair_assist_how"] = how
-    log(
-        f"{name!r} {'holds a bond the Mac has lost (half bond)' if forget else 'has no bond'}: {how}"
+    why = (
+        "a Forget is still owed from the last run"
+        if prev.get("forget_pending")
+        else "holds a bond the Mac has lost (half bond)"
+        if forget
+        else "has no bond"
     )
+    summary["pair_assist_how"] = how
+    log(f"{name!r} {why}: {how}")
     d.close()  # pair-assist opens the port itself; one process on it at a time
     # --clear-bonds with --forget: pair-assist's Forget drops the board's side only by banning a connected host, and
     # there is no link here. A desktop board bonds with this Mac alone, so clearing its bonds loses nothing.
@@ -328,6 +340,8 @@ def ensure_link(d, name, summary):
     # Bonded and down makes the next run Forget, so only when this pairing failed: one pair-assist just made is
     # given another run first. A failed Forget that left the board's bond: retry next run.
     summary["bonded"] = rc != 0 and bool(d.bonds())
+    # A Forget run that failed may have cleared the board's bonds and still left the Mac's: the next run Forgets again.
+    summary["forget_pending"] = forget and rc != 0
     summary["link"] = "down"
     return False
 
