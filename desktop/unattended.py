@@ -10,7 +10,8 @@ Each start decides whether to run, and exits quietly if not:
 A run then:
   1. holds the Mac awake (`caffeinate -i` for this process's life) and turns Bluetooth on (blueutil);
   2. checks the board over serial ($HIL_PORT) and its link: not connected -> `blueutil --connect` by name; still not,
-     and the board has no bond -> `pair-assist.py --auto` (needs Accessibility for this Python under launchd);
+     and the board has no bond -> `pair-assist.py --auto`; it holds a bond the Mac won't connect (a half bond) ->
+     `pair-assist.py --forget --auto` (both need Accessibility for this Python under launchd);
   3. runs the desktop suite (`pytest --no-flash`, the board's own profile; $HIL_BUNDLE, $HIL_UNITY_PROBE and the
      other conftest variables pass through), with a time limit;
   4. writes results/unattended/<UTC time>/ (pytest.log, junit.xml, observations.json, summary.json), points
@@ -234,27 +235,35 @@ def ensure_link(d, name, summary):
                 summary["link"] = "reconnected (blueutil)"
                 return True
             time.sleep(1)
-    if not d.bonds():
-        log(f"{name!r} has no bond: pair-assist.py --auto")
-        d.close()  # pair-assist opens the port itself; one process on it at a time
-        r = subprocess.run(
-            [
-                sys.executable,
-                str(HERE / "pair-assist.py"),
-                "--port",
-                d.port,
-                "--auto",
-                "--timeout",
-                "90",
-            ],
-            capture_output=True,
-            text=True,
-        )
-        summary["pair_assist"] = r.stdout[-2000:]
-        d._reopen()  # SerialError if the board went away: the caller's failed start
-        if up():
-            summary["link"] = "paired (pair-assist --auto)"
-            return True
+    # Still no link. No bond on the board: pair from scratch. A bond the board kept but the Mac no longer honours
+    # (blueutil can't connect it): a half bond -- the board keeps offering keys the Mac lost, and no number of
+    # blueutil connects mends that. Forget it on the Mac (pair-assist drops the board's side too), then re-pair.
+    forget = bool(d.bonds())
+    how = "pair-assist --forget --auto" if forget else "pair-assist --auto"
+    summary["pair_assist_how"] = how
+    log(
+        f"{name!r} {'holds a bond the Mac will not connect (half bond)' if forget else 'has no bond'}: {how}"
+    )
+    d.close()  # pair-assist opens the port itself; one process on it at a time
+    r = subprocess.run(
+        [
+            sys.executable,
+            str(HERE / "pair-assist.py"),
+            "--port",
+            d.port,
+            *(["--forget"] if forget else []),
+            "--auto",
+            "--timeout",
+            "90",
+        ],
+        capture_output=True,
+        text=True,
+    )
+    summary["pair_assist"] = r.stdout[-2000:]
+    d._reopen()  # SerialError if the board went away: the caller's failed start
+    if up():
+        summary["link"] = f"{'re-paired' if forget else 'paired'} ({how})"
+        return True
     summary["link"] = "down"
     return False
 
@@ -362,7 +371,9 @@ def main(argv=None):
             log(summary["error"])
             return 2
         if not linked:  # the link tests would only skip, and a skip-only run would read as a pass
-            summary["error"] = f"no BLE link to {name!r} (blueutil, then pair-assist --auto)"
+            summary["error"] = (
+                f"no BLE link to {name!r} (blueutil, then {summary.get('pair_assist_how', 'pair-assist')})"
+            )
             log(summary["error"])
             return 2
         log(f"link: {summary['link']}")

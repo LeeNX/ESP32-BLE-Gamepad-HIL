@@ -439,8 +439,11 @@ Grants are per program path: a new venv, or a different Python, needs them again
 - **Skip** if another run holds the lock, if the last run started less than `--cooldown` hours ago (default 4), or
   if the keyboard, mouse or trackpad was used in the last `--idle` minutes (default 15, from `ioreg` `HIDIdleTime`).
 - **Run:** it holds the Mac awake (`caffeinate -i`) and turns Bluetooth on. Then it brings the board's link up:
-  `blueutil --connect` by name, or `pair-assist.py --auto` if the board has no bond. It then runs the suite with
-  `--no-flash` and the board's own profile, with a 30-minute limit.
+  `blueutil --connect` by name; if that fails, `pair-assist.py --auto` when the board has no bond, or
+  `pair-assist.py --forget --auto` when it still holds one. That second case is a half bond: the board keeps keys the
+  Mac has lost (`blueutil --info` says "not paired"), and only forgetting and re-pairing mends it. `--forget` presses
+  through System Settings, so it needs an unlocked screen; on a locked one the run still ends "no BLE link". It then
+  runs the suite with `--no-flash` and the board's own profile, with a 30-minute limit.
 - **Results** go to `results/unattended/<UTC time>/`: `pytest.log`, `junit.xml` and `summary.json`.
   `results/unattended/latest` points at the newest run, and `results/unattended/runs.jsonl` gets one line per run.
 
