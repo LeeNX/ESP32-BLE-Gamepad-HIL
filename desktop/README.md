@@ -442,9 +442,11 @@ Grants are per program path: a new venv, or a different Python, needs them again
   `blueutil --connect` by name; if that fails, `pair-assist.py --auto` when the board has no bond. When the board
   still holds one, it may be a half bond: the board keeps keys the Mac has lost, and only forgetting and re-pairing
   mends it. blueutil can't tell that from a good pairing that's slow to come back, and Forget destroys a good one,
-  so the run waits: when the last run on this port also ended with no link while bonded, this one runs
-  `pair-assist.py --forget --auto`. `--forget` presses through System Settings, so it needs an unlocked screen; on a
-  locked one the run still ends "no BLE link" and the next run tries again. It then
+  so the run waits: when the last run on this port, with the same board, also ended with no link while bonded,
+  this one runs `pair-assist.py --clear-bonds --forget --auto`. (`--clear-bonds` because, with no link, Forget can't
+  make the board drop its side; a desktop board bonds with this Mac only.) `--forget` presses through System
+  Settings, so it needs an unlocked screen; on a locked one the run still ends "no BLE link" and the next run tries
+  again. A pair-assist that runs past 5 minutes is killed, so it can't hold the run lock. It then
   runs the suite with `--no-flash` and the board's own profile, with a 30-minute limit.
 - **Results** go to `results/unattended/<UTC time>/`: `pytest.log`, `junit.xml` and `summary.json`.
   `results/unattended/latest` points at the newest run, and `results/unattended/runs.jsonl` gets one line per run.
