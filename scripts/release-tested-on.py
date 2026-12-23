@@ -1,0 +1,170 @@
+#!/usr/bin/env python3
+"""The release notes' "Tested on" section: where the release's full HIL validation ran, from its artifacts.
+
+    scripts/release-tested-on.py --run-url URL --sha SHA [--x64 DIR] [--arm64 DIR] [--bp32 DIR]
+
+Each DIR is that job's downloaded results artifact (hil-results, hil-results-arm64, hil-results-bp32). Reads the
+BLE host each job used (host-env.json, as host/hil/hostsummary.py does for the job summaries) and that job's
+verdicts: run-verdicts.md (x64 suite), arm64/remote-verdicts.md (remote host), matrix-verdicts.md (observer
+matrix). A job whose directory is missing or empty is left out. Prints nothing (exit 0) if none has anything,
+so release.yml can skip the section.
+
+Stdlib only; imports host_line from host/hil/hostsummary.py by path.
+"""
+
+import argparse
+import json
+import re
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "host" / "hil"))
+from hostsummary import host_line  # noqa: E402
+
+
+def _env(path):
+    try:
+        return json.loads(Path(path).read_text())
+    except (OSError, ValueError):
+        return None
+
+
+def _host(env):
+    """hostsummary's line, plus the CPU/board model when it says more than the arch (a Raspberry Pi's model)."""
+    line = host_line(env)
+    cpu = ((env or {}).get("static") or {}).get("cpu") or ""
+    if line and cpu.startswith("Raspberry Pi"):
+        line += f" · {cpu}"
+    return line
+
+
+def _lines(path):
+    try:
+        return Path(path).read_text(errors="replace").splitlines()
+    except OSError:
+        return []
+
+
+def _n(n, word):
+    return f"{n} {word}" + ("" if n == 1 else "s")
+
+
+def _count(oks, total):
+    return f"{oks}/{total} passed" if oks != total else f"all {total} passed"
+
+
+def x64(d):
+    """(platform, detail, host line, machines) for the rig's own suite runs, or None."""
+    runs = [
+        m.groups()
+        for ln in _lines(d / "run-verdicts.md")
+        if (m := re.match(r"-?\s*(PASS|FAIL)\s+([\w-]+)/([\w-]+)", ln.strip()))
+    ]
+    host = _host(_env(d / "host-env.json"))
+    if not runs and not host:
+        return None
+    boards = sorted({b for _, b, _ in runs})
+    profiles = sorted({p for _, _, p in runs})
+    oks = sum(v == "PASS" for v, _, _ in runs)
+    detail = (
+        f"the suite on {len(boards)} boards × {len(profiles)} profiles, {_count(oks, len(runs))}"
+        if runs
+        else "the suite"
+    )
+    arch = (((_env(d / "host-env.json") or {}).get("static") or {}).get("arch")) or "x86_64"
+    return f"BlueZ on {arch} Linux", detail, host, 1
+
+
+def arm64(d):
+    """(platform, detail, host line, machines) for the remote host's suite + kept-bond reconnect rounds, or None."""
+    d = d / "arm64" if (d / "arm64").is_dir() else d
+    heads, verdicts = [], []
+    for ln in _lines(d / "remote-verdicts.md"):
+        if ln.startswith("## "):
+            heads.append(ln)
+        elif m := re.match(r"(PASS|FAIL)\s+([\w-]+):", ln.strip()):
+            verdicts.append(m.groups())
+    env = _env(d / "host-env.json")
+    host = _host(env)
+    if not verdicts and not host:
+        return None
+    prof = sorted({m.group(1) for h in heads if (m := re.search(r"profile=(\S+)", h))})
+    rounds = sorted({m.group(1) for h in heads if (m := re.search(r"rounds=(\d+)", h))})
+    oks = sum(v == "PASS" for v, _ in verdicts)
+    detail = "the suite"
+    if prof:
+        detail += f" on `{'`, `'.join(prof)}`"
+    if rounds:
+        detail += f" plus {rounds[-1]} kept-bond reconnect rounds"
+    if verdicts:
+        detail += f", {len({b for _, b in verdicts})} boards, {_count(oks, len(verdicts))}"
+    arch = ((env or {}).get("static") or {}).get("arch") or "aarch64"
+    return f"BlueZ on {arch} Linux", detail, host, 1
+
+
+def bp32(d):
+    """(platform, detail, host line, machines) for the observer matrix's Bluepad32 lanes, or None. Its BlueZ lanes run on
+    the rig, which the x64 entry already names."""
+    cells = []
+    for ln in _lines(d / "matrix-verdicts.md"):
+        if m := re.match(r"(PASS|FAIL) observer=(\S+) profile=(\S+) lane=(\S+)", ln):
+            cells.append((*m.groups(), re.search(r"bluepad32=(\S+?)\]?(\s|$)", ln)))
+    lanes = [c for c in cells if c[3] == "bp32"]
+    if not lanes:
+        return None
+    observers = sorted({c[1] for c in lanes})
+    profiles = sorted({c[2] for c in lanes})
+    oks = sum(c[0] == "PASS" for c in lanes)
+    others = len(cells) - len(lanes)
+    version = next((c[4].group(1) for c in lanes if c[4]), None)
+    detail = (
+        f"the observer matrix: each of {', '.join(observers)} in turn as the host, on "
+        f"`{'`, `'.join(profiles)}`: {len(lanes)} Bluepad32 lanes, {_count(oks, len(lanes))}"
+    )
+    if others:
+        detail += f" (plus {others} BlueZ / SDL3 lanes on the rig)"
+    host = (
+        f"Bluepad32 `{version}` on the ESP32 observers"
+        if version
+        else "Bluepad32 on the ESP32 observers"
+    )
+    return "Bluepad32 on ESP32", detail, host, len(observers)
+
+
+def render(run_url, sha, entries):
+    entries = [e for e in entries if e]
+    if not entries:
+        return ""
+    platforms = list(dict.fromkeys(p for p, _, _, _ in entries))
+    machines = sum(n for _, _, _, n in entries)
+    run_id = run_url.rstrip("/").rsplit("/", 1)[-1]
+    out = [
+        "## Tested on",
+        "",
+        f"This release's full HIL validation, [run {run_id}]({run_url}) on `{sha[:7]}`, ran against "
+        f"{_n(len(platforms), 'kind')} of BLE host on {_n(machines, 'machine')}:",
+        "",
+    ]
+    for platform, detail, host, _ in entries:
+        out.append(f"- **{platform}:** {detail}." + (f"  \n  {host}" if host else ""))
+    return "\n".join(out) + "\n"
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    ap.add_argument("--run-url", required=True)
+    ap.add_argument("--sha", required=True)
+    ap.add_argument("--x64", type=Path)
+    ap.add_argument("--arm64", type=Path)
+    ap.add_argument("--bp32", type=Path)
+    a = ap.parse_args(argv)
+    entries = [
+        x64(a.x64) if a.x64 else None,
+        arm64(a.arm64) if a.arm64 else None,
+        bp32(a.bp32) if a.bp32 else None,
+    ]
+    sys.stdout.write(render(a.run_url, a.sha, entries))
+
+
+if __name__ == "__main__":
+    main()

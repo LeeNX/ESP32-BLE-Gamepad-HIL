@@ -24,6 +24,7 @@ concurrency:
 
 permissions:
   contents: write          # create the release, upload assets
+  actions: read            # the validation run's results artifacts, for the "Tested on" notes
 
 env:
   TAG: ${{ inputs.tag || github.ref_name }}
@@ -180,6 +181,45 @@ jobs:
             echo "::warning::CHANGELOG.md has no [${TAG#v}] section -- release notes will skip it"
           fi
 
+      # Where the release's full validation ran: the newest successful manual hil.yml run on main whose commit is
+      # in the tag's history (the run scripts/release.sh --tag checks for), from its jobs' results artifacts (the
+      # newest of each name, since a re-run job uploads another). An expired or missing artifact only drops its
+      # entry; no run at all drops the section, with a warning.
+      - name: Assemble tested-on notes
+        id: tested
+        continue-on-error: true   # notes only: never what stops a release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          run=""
+          while read -r id sha url; do
+            if git merge-base --is-ancestor "$sha" "$TAG" 2>/dev/null; then run="$id $sha $url"; break; fi
+          done < <(gh run list --workflow hil.yml --branch main --event workflow_dispatch --status success \
+                     --limit 30 --json databaseId,headSha,url --jq '.[] | "\(.databaseId) \(.headSha) \(.url)"')
+          if [ -z "$run" ]; then
+            echo "::warning::no successful manual HIL run on main behind $TAG -- release notes will skip 'Tested on'"
+            exit 0
+          fi
+          read -r id sha url <<< "$run"
+          echo "validation run: $url ($sha)"
+          mkdir -p dist/validation
+          args=()
+          for pair in x64:hil-results arm64:hil-results-arm64 bp32:hil-results-bp32; do
+            job=${pair%%:*} name=${pair#*:}
+            aid=$(gh api "repos/${{ github.repository }}/actions/runs/$id/artifacts" --paginate \
+                    --jq ".artifacts[] | select(.name == \"$name\" and (.expired | not)) | .id" | sort -n | tail -n 1)
+            if [ -z "$aid" ] || ! gh api "repos/${{ github.repository }}/actions/artifacts/$aid/zip" \
+                                     > "dist/validation/$name.zip"; then
+              echo "::warning::validation run $id has no $name artifact -- 'Tested on' leaves out $job"
+              continue
+            fi
+            unzip -q -o "dist/validation/$name.zip" -d "dist/validation/$name"
+            args+=(--"$job" "dist/validation/$name")
+          done
+          python3 scripts/release-tested-on.py --run-url "$url" --sha "$sha" "${args[@]}" > dist/tested-notes.md
+          if [ -s dist/tested-notes.md ]; then echo >> dist/tested-notes.md; echo "has_tested=true" >> "$GITHUB_OUTPUT"; fi
+          rm -rf dist/validation
+
       - name: Assemble bench notes
         id: bench
         run: |
@@ -299,7 +339,9 @@ jobs:
                  "run needs the rig; a session one cut short counts as preempted (\`host/hil/soak.py report\`)."
             if [ -n "$host_line" ]; then echo; echo "> $host_line"; fi
             # its own title names the tester's path, and the per-session table is too long for release notes
-            printf '%s\n' "$out" | sed -e '1d' -e '/^### Sessions/,$d'
+            # the totals count boards; the hosts are always one, the tester, so say so
+            printf '%s\n' "$out" | sed -e '1d' -e '/^### Sessions/,$d' \
+              -e "s/^\(\*\*Total:\*\* .* board(s)\), /\1 and 1 host (${h_name:-the tester}), /"
           } > dist/soak-notes.md
           echo "has_soak=true" >> "$GITHUB_OUTPUT"
 
@@ -321,6 +363,7 @@ jobs:
           [ "${{ steps.v.outputs.prerelease }}" = "true" ] && flag="--prerelease"
           notes=()
           [ "${{ steps.changelog.outputs.has_changelog }}" = "true" ] && notes+=(dist/changelog-notes.md)
+          [ "${{ steps.tested.outputs.has_tested }}" = "true" ] && notes+=(dist/tested-notes.md)
           [ "${{ steps.soak.outputs.has_soak }}" = "true" ] && notes+=(dist/soak-notes.md)
           [ "${{ steps.bench.outputs.has_bench }}" = "true" ] && notes+=(dist/bench-notes.md)
           notes_flag=()

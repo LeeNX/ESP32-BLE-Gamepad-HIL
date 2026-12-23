@@ -23,8 +23,18 @@ What a bump means:
 - **The release notes' soak section says where the soak ran.** The tester prints its host ahead of the report:
   hostname, arch and CPU, OS, kernel, BlueZ, and the Bluetooth adapter's USB product and ID. It also prints the
   timer's boards, profile and session length. The section shows the host as a line like the bench section's and says
-  that only the tester soaks, so the arm64 Pi's CI checks and the macOS desktop runs aren't counted. A probe that
-  comes back empty is left out.
+  that only the tester soaks, so the arm64 Pi's CI checks and the macOS desktop runs aren't counted. Its Total line
+  now says "and 1 host (<name>)" next to the board count. A probe that comes back empty is left out.
+
+### Added
+
+- **"Tested on" in the release notes: where the release's full validation ran.** `release.yml` finds the newest
+  successful manual `hil.yml` run on `main` behind the tag and downloads its jobs' results artifacts.
+  `scripts/release-tested-on.py` turns them into one entry per kind of BLE host: BlueZ on the rig (x86_64), BlueZ on
+  the remote arm64 Pi, and Bluepad32 on the ESP32 observers. Each entry gives the host's own line (from
+  `host-env.json`, as the job summaries have it) and what passed there. For v0.16.0 that's 3 kinds of BLE host on 5
+  machines. The step is best effort: an expired artifact drops its entry, and no run at all drops the section with a
+  warning. The release job gains `actions: read` for the download.
 
 ## [0.16.0] — 2026-12-23
 
