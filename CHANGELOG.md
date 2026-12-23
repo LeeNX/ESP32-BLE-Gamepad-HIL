@@ -18,6 +18,23 @@ What a bump means:
 
 ## [Unreleased]
 
+### Added
+
+- **The idle soak takes turns with the arm64 Pi** (`tester/remote-soak.sh`, `SOAK_HOSTS`). With
+  `SOAK_HOSTS="local hil-arm64"`, `tester/soak-scheduler.sh` rotates over lanes, not just boards: each board is
+  soaked by mimir's adapter, then by the Pi, then the next board. For a Pi turn, the rig takes its lock as a
+  preemptible idle soak and flashes the board if needed. It serves the board's console over RFC2217, the way CI's
+  arm64 target does. The session itself runs on the Pi with `idle-soak.sh --no-file`, under the Pi's own rig lock,
+  from a soak checkout of its own (`~/hil-soak`, reset to the rig's soak commit) and in `/tmp`. When it ends, the
+  rig copies it back and files it into its own soak root. A yield request on the rig is passed on to the Pi's soak.
+  The two hosts take turns because the rig lock covers every board; a lock per board is a TODO follow-up.
+- **`idle-soak.sh --no-file`** leaves the ended session in `running/`, and files no leftovers, for another host to
+  collect.
+- **`soak.py report` counts hosts.** Each session's host comes from its lane (`<host>/<adapter>/<board>`). The Total
+  line says "on N board(s) and M host(s)". With more than one host, a "By host" section lists each one's sessions,
+  time soaked, drops and reconnects, and the session table shows `board @ host`. Facts filed by an older version are
+  worked out again from the day CSVs (`FACTS_V` 2).
+
 ## [0.16.0] — 2026-12-23
 
 Validated by the full HIL run [51148253646](https://github.com/LeeNX/ESP32-BLE-Gamepad-HIL/actions/runs/51148253646)

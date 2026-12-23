@@ -28,6 +28,9 @@
 #   --copy-to DEST   rsync the session to DEST (user@host:dir/) after every run, into DEST/running/<id>/, and at
 #                    the end the day's records into DEST/YYYY/MM/ (and DEST/running/<id>/ removed); best effort
 #   --copy-key KEY   ssh key for that copy
+#   --no-file        leave the session in DIR/running/<id>/ when it ends, and file no leftovers at the start: another
+#                    host collects it and files it into its own root (tester/remote-soak.sh, on the rig, for a
+#                    session run here from a remote BLE host)
 #   --wait SECS | --no-wait   how long to wait for the rig lock (default: don't wait; an idle soak only starts on an
 #                    idle rig)
 #
@@ -40,7 +43,7 @@ REPO=$(pwd)
 PY=${HIL_PY:-${HIL_VENV:-$HOME/.venvs/hil}/bin/python}
 
 board='' bundle='' profile='' runs=1 run_min=15 check_min=5 cycle_s=60 root=${HIL_SOAK_ROOT:-/tmp/esp32-hil-soak}
-reconnect_every=${HIL_SOAK_RECONNECT_EVERY:-5} ram_cache=0 copy_to='' copy_key='' wait_args=(--no-wait)
+reconnect_every=${HIL_SOAK_RECONNECT_EVERY:-5} ram_cache=0 copy_to='' copy_key='' wait_args=(--no-wait) no_file=0
 while [ $# -gt 0 ]; do
   case $1 in
     --board) board=$2; shift 2 ;;
@@ -55,6 +58,7 @@ while [ $# -gt 0 ]; do
     --ram-cache) ram_cache=1; shift ;;
     --copy-to) copy_to=$2; shift 2 ;;
     --copy-key) copy_key=$2; shift 2 ;;
+    --no-file) no_file=1; shift ;;
     --wait) wait_args=(--wait "$2"); shift 2 ;;
     --no-wait) wait_args=(--no-wait); shift ;;
     -h|--help) awk 'NR > 1 && !/^#/ { exit } NR > 1 { sub(/^# ?/, ""); print }' "$0"; exit 0 ;;
@@ -120,7 +124,10 @@ fi
 # Sessions left unfiled (killed before they ended, or the old one-directory-per-session layout). One written to in
 # the last 2 h is left alone: it may still be running in another lane, or filing itself after a yield.
 # "<day> <id>" a line, for the final copy.
-filed=$(python3 host/hil/soak.py tidy "$root") || echo "idle-soak: filing leftover sessions failed" >&2
+filed=''
+if [ "$no_file" = 0 ]; then
+  filed=$(python3 host/hil/soak.py tidy "$root") || echo "idle-soak: filing leftover sessions failed" >&2
+fi
 sid="$(hostname -s)-$board-$(date -u +%Y%m%dT%H%M%SZ)"
 session="$root/running/$sid"
 mkdir -p "$session" || { python3 host/hil/soak.py answered; exit 2; }
@@ -170,7 +177,9 @@ fi
 [ -f "$session/summary.md" ] && cat "$session/summary.md"
 disk_kb=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["disk_written_kb"])' "$session/session.json" 2>/dev/null)
 # Into the day's records (YYYY/MM/YYYY-MM-DD.csv/.jsonl/.md): three files a day, not a directory per session.
-if mine=$(python3 host/hil/soak.py file "$session" "$root"); then
+if [ "$no_file" = 1 ]; then
+  echo "== left unfiled, for the host that collects it: $session"
+elif mine=$(python3 host/hil/soak.py file "$session" "$root"); then
   [ -n "$mine" ] && echo "== filed: $mine" && filed+=${filed:+$'\n'}$mine
 else
   echo "idle-soak: filing $session failed; it stays there and the next session files it" >&2

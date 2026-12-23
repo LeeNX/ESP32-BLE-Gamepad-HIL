@@ -64,6 +64,9 @@ if [ ! -f /etc/default/hil-idle-soak ]; then
 SOAK_ENABLED=1
 # rotated: one board per session
 SOAK_BOARDS="esp32dev esp32c3 esp32s3"
+# BLE hosts taking turns on each board: local = this rig's adapter; a remote host's ssh destination (hil-arm64, CI's
+# Pi) is soaked over RFC2217 by tester/remote-soak.sh
+SOAK_HOSTS=local
 # the bundle flashed at a session's start (left alone when the board already runs it)
 SOAK_PROFILE=maxfeat
 # one session: SOAK_RUNS runs of SOAK_RUN_MIN minutes
