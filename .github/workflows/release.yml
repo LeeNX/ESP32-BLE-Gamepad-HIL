@@ -254,6 +254,19 @@ jobs:
             *) wd=$(systemctl show -p WorkingDirectory --value hil-idle-soak.service 2>/dev/null); root=${wd:-$HOME}/$root ;;
           esac
           if [ ! -d "$root" ]; then echo "no idle soak sessions on the tester ($root)" >&2; exit 3; fi
+          # Where the soak ran, one line each ahead of the report: the host as the bench line has it plus CPU and
+          # adapter, then the timer settings. Every probe may come back empty; the notes leave a blank out. Fields
+          # are split on \037 (unit separator), not a tab: read merges runs of whitespace IFS, so a blank would shift.
+          . /etc/os-release 2>/dev/null
+          cpu=$(sed -n "s/^model name[[:space:]]*: //p" /proc/cpuinfo | head -n 1 | sed -E "s/\((R|TM)\)//g; s/ CPU @.*//")
+          [ -n "$cpu" ] || cpu=$(tr -d "\0" < /proc/device-tree/model 2>/dev/null)
+          bz=$(bluetoothctl --version 2>/dev/null); bz=${bz#bluetoothctl: }
+          usb=$(readlink -f /sys/class/bluetooth/hci0/device 2>/dev/null)/..
+          ad=$(cat "$usb/product" 2>/dev/null); id=$(cat "$usb/idVendor" 2>/dev/null):$(cat "$usb/idProduct" 2>/dev/null)
+          [ "$id" = ":" ] || ad="$ad ($id)"
+          printf "@@host %s\037%s\037%s\037%s\037%s\037%s\037%s\n" "$(hostname -s)" "$(uname -m)" "$cpu" "${PRETTY_NAME:-}" \
+            "$(uname -r)" "$bz" "$ad"
+          printf "@@soak %s\037%s\037%s\n" "${SOAK_BOARDS:-}" "${SOAK_PROFILE:-}" "${SOAK_RUN_MIN:-}"
           exec python3 - report "$root" --since "$1" --last 1'
           # Bounded: ConnectTimeout covers only the connect, and a report that stalls on the tester mustn't hold up
           # the release. A timeout is a failed read like any other.
@@ -263,11 +276,28 @@ jobs:
             echo "::warning::couldn't read the soak totals from the rig -- release notes will skip the soak section"
             exit 0
           fi
+          IFS=$'\037' read -r h_name h_arch h_cpu h_os h_kernel h_bluez h_adapter \
+            <<< "$(printf '%s\n' "$out" | sed -n 's/^@@host //p')" || true
+          IFS=$'\037' read -r s_boards s_profile s_min <<< "$(printf '%s\n' "$out" | sed -n 's/^@@soak //p')" || true
+          out=$(printf '%s\n' "$out" | { grep -v '^@@' || true; })
+          # " · "-joined, blanks left out
+          host_line=""
+          for part in "$h_name" "$h_arch${h_cpu:+ $h_cpu}" "$h_os" "${h_kernel:+kernel $h_kernel}" \
+                      "${h_bluez:+BlueZ $h_bluez}" "$h_adapter"; do
+            [ -n "${part// /}" ] && host_line="${host_line:+$host_line · }$part"
+          done
+          what="the rig's boards"
+          [ -n "$s_boards" ] && what="the rig's boards ($(printf '%s' "$s_boards" | sed 's/ /, /g'))"
+          [ -n "$s_profile" ] && what="$what on the \`$s_profile\` profile"
+          [ -n "$s_min" ] && what="$what, in ${s_min}-min sessions"
           {
             echo "## Idle soak since $prev"
             echo
-            echo "The rig's idle soak since $prev was tagged (${since%%T*}). It runs when no HIL run needs the rig;" \
-                 "a session one cut short counts as preempted (\`host/hil/soak.py report\`)."
+            echo "The rig's idle soak since $prev was tagged (${since%%T*}): $what, paired to the tester's own" \
+                 "Bluetooth adapter, the BLE host \`hil.yml\`'s x64 job uses. Only that host soaks: the arm64" \
+                 "Raspberry Pi's CI checks and the macOS desktop runs aren't in these numbers. It runs when no HIL" \
+                 "run needs the rig; a session one cut short counts as preempted (\`host/hil/soak.py report\`)."
+            if [ -n "$host_line" ]; then echo; echo "> $host_line"; fi
             # its own title names the tester's path, and the per-session table is too long for release notes
             printf '%s\n' "$out" | sed -e '1d' -e '/^### Sessions/,$d'
           } > dist/soak-notes.md

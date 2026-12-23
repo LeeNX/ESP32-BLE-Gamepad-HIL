@@ -72,7 +72,11 @@ GitHub Release, and two attached tarballs:
    then the idle soak's totals since the
    previous `v*` tag (per board: time soaked, sessions, dropped events, link
    drops, reconnects, heap), read from the rig over the same Tailscale + ssh as
-   `hil.yml` (`host/hil/soak.py report --since`), then the bench snapshot. If the
+   `hil.yml` (`host/hil/soak.py report --since`). The section names where the
+   soak ran: the timer's boards, profile and session length, and a host line
+   (hostname, arch and CPU, OS, kernel, BlueZ, Bluetooth adapter). Only the
+   tester soaks, so the arm64 Pi's checks and the Mac's desktop runs aren't in
+   it. Then the bench snapshot. If the
    rig can't be reached, the soak section is left out with a warning and the
    release still publishes. A manual re-run for a tag that already has a release
    only re-uploads the assets: the notes stay as they were.

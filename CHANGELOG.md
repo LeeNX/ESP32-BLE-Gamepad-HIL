@@ -18,6 +18,14 @@ What a bump means:
 
 ## [Unreleased]
 
+### Changed
+
+- **The release notes' soak section says where the soak ran.** The tester prints its host ahead of the report:
+  hostname, arch and CPU, OS, kernel, BlueZ, and the Bluetooth adapter's USB product and ID. It also prints the
+  timer's boards, profile and session length. The section shows the host as a line like the bench section's and says
+  that only the tester soaks, so the arm64 Pi's CI checks and the macOS desktop runs aren't counted. A probe that
+  comes back empty is left out.
+
 ## [0.16.0] — 2026-12-23
 
 Validated by the full HIL run [51148253646](https://github.com/LeeNX/ESP32-BLE-Gamepad-HIL/actions/runs/51148253646)
