@@ -281,14 +281,26 @@ so the two never run at once (a lock per board is a `docs/TODO.md` follow-up).
   `~/ESP32-BLE-Gamepad-HIL`, so the soak doesn't run there; it links that
   checkout's `hil_config.local.toml` for the board ports.
 - **The Pi's SD card**: the session runs in `/tmp` (tmpfs) and is moved to the
-  rig as it ends. What's left on the card is BlueZ's own bond files, one
-  rewrite per kept-bond reconnect (every 5 cycles; `tester/pi-storage` keeps
-  BlueZ's state in RAM on the reference Pi).
+  rig as it ends. The soak checkout's `results/` (pytest's logs, and the rig
+  lock's health timeline, a line every 15 s) is a link into the same `/tmp`
+  root. What's still written to the card: the harness cache
+  (`~/.cache/esp32-hil`: the rig lock's status file, a few writes a session)
+  and BlueZ's own bond files, one rewrite per kept-bond reconnect (every 5
+  cycles). `tester/pi-storage` keeps BlueZ's state in RAM on the reference
+  Pi; the cache stays on the card, because CI's arm64 checks share its lock.
 - **CI still wins**: the rig side holds the rig lock as a preemptible idle
   soak, so CI's yield request reaches it. It passes the request on to the Pi's
   soak (`soak.py yield` there), which stops within a minute or so. If the
-  Pi's soak hasn't stopped after 3 min, the ssh session is ended. CI's arm64
-  session, which waits for the Pi's own lock, starts after that.
+  Pi's soak hasn't stopped after 3 min, the rig stops it (its whole process
+  group). CI's arm64 session, which waits for the Pi's own lock, starts after
+  that.
+- **A clean hand-back**: however a session ends (done, yield, a dropped ssh
+  link), the rig keeps its lock until the Pi confirms that its soak has
+  stopped and that the board is forgotten there. A Pi that can't confirm it
+  is retried every 30 s for up to 10 min (`HIL_SOAK_STOP_HOLD_S`), then the
+  rig is given up with a warning, and nothing is collected that time.
+  Sessions are collected only while holding the Pi's own rig lock, so none
+  is still being written.
 - **One report**: each session's lane is `<host>/<adapter>/<board>`, so
   `soak.py report` on the rig counts both hosts. The Total line reads "on 3
   board(s) and 2 host(s)", and a "By host" section puts them side by side.
