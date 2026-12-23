@@ -115,15 +115,18 @@ def arm64(d):
 def bp32(d):
     """(platform, detail, host line, machines) for the observer matrix's Bluepad32 lanes, or None. Its BlueZ lanes run on
     the rig, which the x64 entry already names."""
-    cells = []
+    cells, skipped = [], []
     for ln in _lines(d / "matrix-verdicts.md"):
         if m := re.match(r"(PASS|FAIL|INFO) observer=(\S+) profile=(\S+) lane=(\S+)", ln):
             cells.append((*m.groups(), re.search(r"bluepad32=(\S+?)\]?(\s|$)", ln), ln))
+        # a cell test-matrix.sh couldn't run at all (a missing bundle): none of its lanes ran
+        elif m := re.match(r"SKIP ([\w-]+)/([\w-]+):", ln):
+            skipped.append(m.groups())
     lanes = [c for c in cells if c[3] == "bp32"]
-    if not lanes:
+    if not lanes and not skipped:
         return None
-    observers = sorted({c[1] for c in lanes})
-    profiles = sorted({c[2] for c in lanes})
+    observers = sorted({c[1] for c in lanes} | {o for o, _ in skipped})
+    profiles = sorted({c[2] for c in lanes} | {p for _, p in skipped})
     oks = sum(c[0] == "PASS" for c in lanes)
     # the rig's own lanes: BlueZ pass/fail cells, and SDL3 comparisons, which are INFO lines (gaps, not verdicts)
     bluez = [c for c in cells if c[3] == "bluez" and c[0] != "INFO"]
@@ -131,10 +134,14 @@ def bp32(d):
     sdl3 = [c for c in cells if c[3] == "sdl3" and "SDL3 COMPARE" in c[5]]
     sdl3_not = sum(c[3] == "sdl3" and "SDL3 COMPARE" not in c[5] for c in cells)
     version = next((c[4].group(1) for c in lanes if c[4]), None)
+    who = f"each of {', '.join(observers)} in turn" if len(observers) > 1 else ", ".join(observers)
     detail = (
-        f"the observer matrix: each of {', '.join(observers)} in turn as the host, on "
-        f"`{'`, `'.join(profiles)}`: {len(lanes)} Bluepad32 lanes, {_count(oks, len(lanes))}"
+        f"the observer matrix: {who} as the host, on "
+        f"`{'`, `'.join(profiles)}`: {_n(len(lanes), 'Bluepad32 lane')}, {_count(oks, len(lanes))}"
     )
+    if skipped:
+        names = ", ".join(f"{o}/{p}" for o, p in sorted(set(skipped)))
+        detail += f"; {_n(len(set(skipped)), 'cell')} skipped ({names})"
     rig = []
     if bluez:
         rig.append(
