@@ -119,11 +119,9 @@ def ship():
             return 0, f"mkdir {target}: {err}"
 
     def reachable():
-        """None if the destination takes a write (a dry run: nothing is sent), else why not."""
-        probe = RESULTS / "runs.jsonl"
-        if not probe.exists():
-            return "no runs.jsonl to probe with"
-        return run(rsync + ["--dry-run", str(probe), to], 30)
+        """None if the destination takes a write, else why not. A dry run of results/ with every entry excluded:
+        nothing is sent, and no particular file has to exist for it."""
+        return run(rsync + ["--dry-run", "--exclude=*", f"{RESULTS}/", to], 30)
 
     pending = pending_dirs()
     sent, errors = 0, []
