@@ -10,8 +10,9 @@ Each start decides whether to run, and exits quietly if not:
 A run then:
   1. holds the Mac awake (`caffeinate -i` for this process's life) and turns Bluetooth on (blueutil);
   2. checks the board over serial ($HIL_PORT) and its link: not connected -> `blueutil --connect` by name; still not,
-     and the board has no bond -> `pair-assist.py --auto`; it holds a bond the Mac won't connect (a half bond) ->
-     `pair-assist.py --forget --auto` (both need Accessibility for this Python under launchd);
+     and the board has no bond -> `pair-assist.py --auto`; it holds a bond but the last run on this port also had no
+     link while bonded (a half bond, likely) -> `pair-assist.py --forget --auto` (both need Accessibility for this
+     Python under launchd);
   3. runs the desktop suite (`pytest --no-flash`, the board's own profile; $HIL_BUNDLE, $HIL_UNITY_PROBE and the
      other conftest variables pass through), with a time limit;
   4. writes results/unattended/<UTC time>/ (pytest.log, junit.xml, observations.json, summary.json), points
@@ -216,6 +217,21 @@ def blueutil(*args):
     return subprocess.run(["blueutil", *args], capture_output=True, text=True)
 
 
+def last_run(port):
+    """The last run's record on `port` (runs.jsonl), or None."""
+    f = RESULTS / "runs.jsonl"
+    if not f.exists():
+        return None
+    for ln in reversed(f.read_text().splitlines()):
+        try:
+            r = json.loads(ln)
+        except ValueError:
+            continue
+        if isinstance(r, dict) and r.get("port") == port:
+            return r
+    return None
+
+
 def ensure_link(d, name, summary):
     """Bring the board's link up; record how in summary["link"]. True once the board reports a link and a bond."""
 
@@ -235,14 +251,31 @@ def ensure_link(d, name, summary):
                 summary["link"] = "reconnected (blueutil)"
                 return True
             time.sleep(1)
-    # Still no link. No bond on the board: pair from scratch. A bond the board kept but the Mac no longer honours
-    # (blueutil can't connect it): a half bond -- the board keeps offering keys the Mac lost, and no number of
-    # blueutil connects mends that. Forget it on the Mac (pair-assist drops the board's side too), then re-pair.
-    forget = bool(d.bonds())
+    # Still no link. No bond on the board: pair from scratch. The board still holding a bond can be a half bond: the
+    # board keeps offering keys the Mac has lost, and no number of blueutil connects mends that (Forget on the Mac,
+    # which drops the board's side too, then re-pair). But blueutil can't tell that from a good pairing that is just
+    # slow to come back (--paired kept the lost entry listed; --info says "not paired" for healthy BLE pairings too),
+    # and Forget destroys a good one. So Forget only when the last run on this port also ended with no link while
+    # bonded: one failed connect is left alone, a half bond costs one run.
+    if not d.bonds():
+        forget = False
+    else:
+        prev = last_run(d.port) or {}
+        if not (prev.get("link") == "down" and prev.get("bonded")):
+            log(
+                f"{name!r} is bonded but won't connect; Forget and re-pair if the next run can't connect either"
+            )
+            summary["bonded"] = True
+            summary["link"] = "down"
+            return False
+        forget = True
+    if up():  # it came back meanwhile: keep it, don't start a Forget
+        summary["link"] = "reconnected (blueutil)"
+        return True
     how = "pair-assist --forget --auto" if forget else "pair-assist --auto"
     summary["pair_assist_how"] = how
     log(
-        f"{name!r} {'holds a bond the Mac will not connect (half bond)' if forget else 'has no bond'}: {how}"
+        f"{name!r} {'holds a bond the Mac has lost (half bond)' if forget else 'has no bond'}: {how}"
     )
     d.close()  # pair-assist opens the port itself; one process on it at a time
     r = subprocess.run(
@@ -260,10 +293,20 @@ def ensure_link(d, name, summary):
         text=True,
     )
     summary["pair_assist"] = r.stdout[-2000:]
+    summary["pair_assist_rc"] = r.returncode
     d._reopen()  # SerialError if the board went away: the caller's failed start
     if up():
-        summary["link"] = f"{'re-paired' if forget else 'paired'} ({how})"
+        # Only pair-assist's own success says it (re-)paired; a link that came back while it failed is just a link.
+        done = (
+            ("re-paired" if forget else "paired")
+            if r.returncode == 0
+            else f"connected ({how} exit {r.returncode})"
+        )
+        summary["link"] = f"{done} ({how})" if r.returncode == 0 else done
         return True
+    summary["bonded"] = bool(
+        d.bonds()
+    )  # a Forget that failed before the board dropped its bond: retry next run
     summary["link"] = "down"
     return False
 
@@ -372,7 +415,7 @@ def main(argv=None):
             return 2
         if not linked:  # the link tests would only skip, and a skip-only run would read as a pass
             summary["error"] = (
-                f"no BLE link to {name!r} (blueutil, then {summary.get('pair_assist_how', 'pair-assist')})"
+                f"no BLE link to {name!r} (blueutil, then {summary.get('pair_assist_how', 'Forget + re-pair next run')})"
             )
             log(summary["error"])
             return 2

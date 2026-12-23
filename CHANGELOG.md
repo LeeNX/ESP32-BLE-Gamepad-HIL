@@ -77,8 +77,11 @@ What a bump means:
 
 - **A desktop agent re-pairs a board with a half bond instead of giving up.** When the board keeps a bond the Mac
   has lost, `blueutil --connect` fails on every run, and `unattended.py` only ran `pair-assist.py --auto` for a board
-  with no bond. So esp32dev on the Mac ended every run from 12-19 to 12-23 with "no BLE link" and no tests. It now runs
-  `pair-assist.py --forget --auto` in that case: Forget on the Mac, the board drops its side, then a fresh pairing.
+  with no bond. So esp32dev on the Mac ended every run from 12-19 to 12-23 with "no BLE link" and no tests. Now, when the
+  previous run on that port also ended with no link while bonded, it runs `pair-assist.py --forget --auto`: Forget on
+  the Mac, the board drops its side, then a fresh pairing. One failed connect is left alone, as blueutil can't tell a
+  half bond from a good pairing (`--info` says "not paired" for healthy BLE ones too) and Forget would destroy it.
+  `summary["link"]` says "re-paired" only when pair-assist succeeded.
 
 - **`PEERINFO?` and `BAN CURRENT` find the live link by connection handle** (`liveLinkHandle()` in
   `firmware/src/hil_runner.cpp`, as `SEC?` does), not through `getPeerInfo()`. NimBLE-Arduino 2.6.1, out
