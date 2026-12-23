@@ -301,9 +301,17 @@ jobs:
           cpu=$(sed -n "s/^model name[[:space:]]*: //p" /proc/cpuinfo | head -n 1 | sed -E "s/\((R|TM)\)//g; s/ CPU @.*//")
           [ -n "$cpu" ] || cpu=$(tr -d "\0" < /proc/device-tree/model 2>/dev/null)
           bz=$(bluetoothctl --version 2>/dev/null); bz=${bz#bluetoothctl: }
-          usb=$(readlink -f /sys/class/bluetooth/hci0/device 2>/dev/null)/..
-          ad=$(cat "$usb/product" 2>/dev/null); id=$(cat "$usb/idVendor" 2>/dev/null):$(cat "$usb/idProduct" 2>/dev/null)
-          [ "$id" = ":" ] || ad="$ad ($id)"
+          # The adapter the soak used, from the lane in its newest session file (<host>/<hciN>/<board>, as
+          # bluetooth.adapter() picked it: HIL_BT_ADAPTER or the sole one), not a guess at hci0. None found leaves the
+          # adapter out. (No apostrophes in here: this script is single-quoted.)
+          f=$(find "$root" -name session.json -printf "%T@ %p\n" 2>/dev/null | sort -n | tail -n 1 | cut -d" " -f2-)
+          hci=$( [ -n "$f" ] && grep -oE "/hci[0-9]+/" "$f" | head -n 1 | tr -d /)
+          ad=""
+          if [ -n "$hci" ] && [ -e "/sys/class/bluetooth/$hci/device" ]; then
+            usb=$(readlink -f "/sys/class/bluetooth/$hci/device")/..
+            ad=$(cat "$usb/product" 2>/dev/null); id=$(cat "$usb/idVendor" 2>/dev/null):$(cat "$usb/idProduct" 2>/dev/null)
+            [ "$id" = ":" ] || ad="${ad:-$hci} ($id)"
+          fi
           printf "@@host %s\037%s\037%s\037%s\037%s\037%s\037%s\n" "$(hostname -s)" "$(uname -m)" "$cpu" "${PRETTY_NAME:-}" \
             "$(uname -r)" "$bz" "$ad"
           printf "@@soak %s\037%s\037%s\n" "${SOAK_BOARDS:-}" "${SOAK_PROFILE:-}" "${SOAK_RUN_MIN:-}"

@@ -58,19 +58,24 @@ def x64(d):
     runs = [
         m.groups()
         for ln in _lines(d / "run-verdicts.md")
-        if (m := re.match(r"-?\s*(PASS|FAIL)\s+([\w-]+)/([\w-]+)", ln.strip()))
+        if (m := re.match(r"-?\s*(PASS|FAIL|SKIP)\s+([\w-]+)/([\w-]+)", ln.strip()))
     ]
     host = _host(_env(d / "host-env.json"))
     if not runs and not host:
         return None
+    # a SKIP (board not wired or disabled) never ran: it counts toward the grid, not toward what passed
+    ran = [r for r in runs if r[0] != "SKIP"]
+    skipped = sorted({f"{b}/{p}" for v, b, p in runs if v == "SKIP"})
     boards = sorted({b for _, b, _ in runs})
     profiles = sorted({p for _, _, p in runs})
-    oks = sum(v == "PASS" for v, _, _ in runs)
+    oks = sum(v == "PASS" for v, _, _ in ran)
     detail = (
-        f"the suite on {len(boards)} boards × {len(profiles)} profiles, {_count(oks, len(runs))}"
+        f"the suite on {len(boards)} boards × {len(profiles)} profiles, {_count(oks, len(ran))}"
         if runs
         else "the suite"
     )
+    if skipped:
+        detail += f"; {len(skipped)} skipped ({', '.join(skipped)})"
     arch = (((_env(d / "host-env.json") or {}).get("static") or {}).get("arch")) or "x86_64"
     return f"BlueZ on {arch} Linux", detail, host, 1
 
@@ -107,7 +112,7 @@ def bp32(d):
     the rig, which the x64 entry already names."""
     cells = []
     for ln in _lines(d / "matrix-verdicts.md"):
-        if m := re.match(r"(PASS|FAIL) observer=(\S+) profile=(\S+) lane=(\S+)", ln):
+        if m := re.match(r"(PASS|FAIL|INFO) observer=(\S+) profile=(\S+) lane=(\S+)", ln):
             cells.append((*m.groups(), re.search(r"bluepad32=(\S+?)\]?(\s|$)", ln)))
     lanes = [c for c in cells if c[3] == "bp32"]
     if not lanes:
@@ -115,14 +120,23 @@ def bp32(d):
     observers = sorted({c[1] for c in lanes})
     profiles = sorted({c[2] for c in lanes})
     oks = sum(c[0] == "PASS" for c in lanes)
-    others = len(cells) - len(lanes)
+    # the rig's own lanes: BlueZ pass/fail cells, and SDL3 comparisons, which are INFO lines (gaps, not verdicts)
+    bluez = [c for c in cells if c[3] == "bluez" and c[0] != "INFO"]
+    sdl3 = [c for c in cells if c[3] == "sdl3"]
     version = next((c[4].group(1) for c in lanes if c[4]), None)
     detail = (
         f"the observer matrix: each of {', '.join(observers)} in turn as the host, on "
         f"`{'`, `'.join(profiles)}`: {len(lanes)} Bluepad32 lanes, {_count(oks, len(lanes))}"
     )
-    if others:
-        detail += f" (plus {others} BlueZ / SDL3 lanes on the rig)"
+    rig = []
+    if bluez:
+        rig.append(
+            f"{_n(len(bluez), 'BlueZ lane')}, {_count(sum(c[0] == 'PASS' for c in bluez), len(bluez))}"
+        )
+    if sdl3:
+        rig.append(_n(len(sdl3), "SDL3 comparison"))
+    if rig:
+        detail += f" (plus, on the rig: {'; '.join(rig)})"
     host = (
         f"Bluepad32 `{version}` on the ESP32 observers"
         if version
