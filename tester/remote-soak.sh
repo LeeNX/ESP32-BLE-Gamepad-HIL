@@ -188,11 +188,18 @@ git fetch -q origin && git reset -q --hard "$SHA" || { echo "remote: commit $SHA
 rc=0
 # shellcheck disable=SC2086  # PROF_ARGS is pre-quoted
 tester/idle-soak.sh --board "$BOARD" --runs "$RUNS" --run-min "$RUN_MIN" --root "$RROOT" --no-file $PROF_ARGS </dev/null || rc=$?
-# Forget the board here, by its name: bonded and known, this host's BlueZ could take it from the rig's own soak.
-name="HILpad $BOARD"
-for mac in $(bluetoothctl devices 2>/dev/null | awk -v n="$name" '{ m = $2; $1 = $2 = ""; sub(/^  /, ""); if ($0 == n) print m }'); do
-  bluetoothctl remove "$mac" >/dev/null 2>&1 && echo "remote: forgot $name ($mac)"
-done
+# Forget the board here, by its exact name (as remote-host-check.sh does), on the adapter the soak used
+# (hil.bluetooth: HIL_BT_ADAPTER), not bluetoothctl's default: bonded and known, this host's BlueZ could take the
+# board from the rig's own soak.
+PYTHONPATH=host "${HIL_VENV:-$HOME/.venvs/hil}/bin/python" -W ignore - "HILpad $BOARD" 2>&1 <<'PY' || true
+import sys
+from hil import bluetooth as bt
+want = sys.argv[1]
+for mac, n in bt.known_devices().items():
+    if n == want or n.startswith(want + " "):
+        bt.remove(mac)
+        print(f"remote: forgot {n} ({mac})")
+PY
 exit $rc
 REMOTE
 } | "${SSH[@]}" -o ExitOnForwardFailure=yes -R "$rport:127.0.0.1:$rport" "$host" bash -s &
