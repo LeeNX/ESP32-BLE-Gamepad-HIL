@@ -14,8 +14,8 @@ GitHub Release, and two attached tarballs:
 ## Cutting a release
 
 1. Land everything for the release on `main`. Move the `## [Unreleased]` bullets
-   in [CHANGELOG.md](CHANGELOG.md) into shape (they become the release body
-   alongside GitHub's auto-generated notes).
+   in [CHANGELOG.md](CHANGELOG.md) into shape (the version's section opens the
+   release notes, ahead of GitHub's auto-generated ones).
 2. Full validation on `main`. Everyday pushes run `minimal maxfeat` through
    the suite and a quick observer matrix (`sinput`), without `--bench`; a
    release covers every profile, bench and the full observer matrix. Trigger
@@ -67,7 +67,9 @@ GitHub Release, and two attached tarballs:
    library (repo variable `HIL_LIB_REF`, else `master` — override with the
    `lib_ref` input on a manual re-run), runs `scripts/make-release-artifacts.sh`,
    and publishes the release with `--generate-notes`. A `-rcN` / `-beta` suffix
-   marks it a prerelease. The notes open with the idle soak's totals since the
+   marks it a prerelease. The notes open with the tag's `## [X.Y.Z]` CHANGELOG
+   section (relative links pointed at the tag; a missing section is a warning),
+   then the idle soak's totals since the
    previous `v*` tag (per board: time soaked, sessions, dropped events, link
    drops, reconnects, heap), read from the rig over the same Tailscale + ssh as
    `hil.yml` (`host/hil/soak.py report --since`), then the bench snapshot. If the

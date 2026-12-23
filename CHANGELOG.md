@@ -18,6 +18,12 @@ What a bump means:
 
 ## [Unreleased]
 
+## [0.16.0] — 2026-12-23
+
+Validated by the full HIL run [51148253646](https://github.com/LeeNX/ESP32-BLE-Gamepad-HIL/actions/runs/51148253646)
+on `702e136`. The release-notes fix below landed after it, in `release.yml`, which no HIL run exercises, so this tag
+was cut with `--skip-hil-check`.
+
 ### Added
 
 - **The idle soak's totals since the previous release open the release notes.** `release.yml` joins the tailnet
@@ -75,6 +81,10 @@ What a bump means:
 
 ### Fixed
 
+- **The release notes carry the release's CHANGELOG section.** RELEASE.md has always said they do, but
+  `release.yml` never read `CHANGELOG.md`: published notes were GitHub's generated PR list plus the bench snapshot.
+  The `## [X.Y.Z]` section now opens them, under "Changelog", with relative links pointed at the tag; a version
+  with no section publishes with a warning.
 - **A desktop agent re-pairs a board with a half bond instead of giving up.** When the board keeps a bond the Mac has
   lost, `blueutil --connect` fails on every run, and `unattended.py` only ran `pair-assist.py --auto` for a board with
   no bond. So esp32dev on the Mac ended every run from 12-19 to 12-23 with "no BLE link" and no tests. Now, when the
@@ -85,7 +95,6 @@ What a bump means:
   bond from a good pairing (`--info` says "not paired" for healthy BLE ones too) and Forget would destroy it. A Forget
   that fails (on a locked screen, say) is retried by the next run, even though `--clear-bonds` has already emptied the
   board. `summary["link"]` says "re-paired" only when pair-assist succeeded.
-
 - **`PEERINFO?` and `BAN CURRENT` find the live link by connection handle** (`liveLinkHandle()` in
   `firmware/src/hil_runner.cpp`, as `SEC?` does), not through `getPeerInfo()`. NimBLE-Arduino 2.6.1, out
   2026-12-21, still has its slot bug, so whenever the live link wasn't in slot 0 `PEERINFO?` read all zeros and
@@ -1654,7 +1663,8 @@ descriptor + latency suite, and the Tailscale-based CI. Plus:
   `HIL_RIG_ENABLED=true` is set — so a fork with no tester wired gets a clean
   skipped run, not a failure on the missing Tailscale secret.
 
-[Unreleased]: https://github.com/LeeNX/ESP32-BLE-Gamepad-HIL/compare/v0.15.0...HEAD
+[Unreleased]: https://github.com/LeeNX/ESP32-BLE-Gamepad-HIL/compare/v0.16.0...HEAD
+[0.16.0]: https://github.com/LeeNX/ESP32-BLE-Gamepad-HIL/releases/tag/v0.16.0
 [0.15.0]: https://github.com/LeeNX/ESP32-BLE-Gamepad-HIL/releases/tag/v0.15.0
 [0.14.0]: https://github.com/LeeNX/ESP32-BLE-Gamepad-HIL/releases/tag/v0.14.0
 [0.13.0]: https://github.com/LeeNX/ESP32-BLE-Gamepad-HIL/releases/tag/v0.13.0
