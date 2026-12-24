@@ -103,7 +103,9 @@ def usage(files, since=None):
     totals = defaultdict(lambda: dict.fromkeys((name for name, _ in FIELDS), 0))
     for path in files:
         try:
-            lines = path.read_text(errors="replace").splitlines()
+            # Split on newlines only: splitlines() also breaks a line at U+2028 and the like,
+            # which the transcript's raw JSON may hold, and the response's usage would be lost.
+            lines = path.read_text(errors="replace").split("\n")
         except OSError:
             unreadable.append(path)
             continue
@@ -136,7 +138,7 @@ def usage(files, since=None):
 
 def _short(n):
     for div, unit in ((1_000_000, "M"), (1_000, "k")):
-        if n >= div:
+        if round(n / div, 1) >= 1:  # by the rounded value, so 999_999 is 1.0M, not 1000.0k
             return f"{n / div:.1f}{unit}"
     return str(n)
 
