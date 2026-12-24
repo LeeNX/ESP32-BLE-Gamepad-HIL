@@ -34,7 +34,7 @@ import sys
 import time
 
 import pytest
-from hidgamepad import drain, open_dut, read_after
+from hidgamepad import drain, read_after
 
 from hil import soakcycle
 from hil.serialdev import SerialError
@@ -78,6 +78,22 @@ def _stim(kind, cfg):
         a, b = lo + (hi - lo) // 5, hi - (hi - lo) // 5
         return lambda i: f"AXIS {cfg['axes'][0]} {b if i % 2 else a}"
     return lambda i: f"HAT {cfg['hats']} {1 if i % 2 else 5}"
+
+
+def open_mine(hid, ids, name):
+    """The board's own HID device (usage page 1, usage 5), by its product string, which is its advertised name. No
+    fallback to "the one device with this VID/PID" (hidgamepad.open_dut has it): after a drop that could be another
+    board, before this one's is back. Used at the start and in recovery alike, so a session that starts can recover."""
+    mine = [
+        e
+        for e in hid.enumerate(*ids)
+        if e.get("product_string") == name and (e["usage_page"], e["usage"]) == (1, 5)
+    ]
+    if len({e["path"] for e in mine}) != 1:
+        raise OSError(f"{len(mine)} HID devices named {name!r} with this VID/PID")
+    h = hid.device()
+    h.open_path(mine[0]["path"])
+    return h
 
 
 class MacLink:
@@ -205,18 +221,7 @@ class MacLink:
         )
 
     def _open_mine(self):
-        """The board's own HID device, by its name only: not open_dut's fallback to the one device with this VID/PID,
-        which after a drop could be another board, before this one's is back."""
-        mine = [
-            e
-            for e in self.hid.enumerate(*self.ids)
-            if e.get("product_string") == self.name and (e["usage_page"], e["usage"]) == (1, 5)
-        ]
-        if len({e["path"] for e in mine}) != 1:
-            raise OSError(f"{len(mine)} HID devices named {self.name!r}")
-        h = self.hid.device()
-        h.open_path(mine[0]["path"])
-        return h
+        return open_mine(self.hid, self.ids, self.name)
 
     def reconnect(self):
         return None, "not supported on macOS"
@@ -281,13 +286,14 @@ class MacLink:
 def _open(hid, dut, name):
     """The board's HID device by the VID/PID its profile presents (CONFIG?), with input reports shown to flow; skips
     if not. Not conftest's `hidgamepad`, which looks for the default VID/PID: `sinput` presents its own, and macOS
-    doesn't show that one to hidapi at all (the desktop suite reaches it through SDL3, tests/test_sinput.py)."""
+    doesn't show that one to hidapi at all (the desktop suite reaches it through SDL3, tests/test_sinput.py). By name
+    only, as recovery opens it (open_mine): a Mac whose HID stack reports another product string isn't soaked."""
     if not dut.connected():
         pytest.skip(f"no BLE link to {name!r}")
     cfg = dut.config()
     ids = (int(cfg["vid"], 16), int(cfg["pid"], 16))
     try:
-        h = open_dut(hid, *ids, name)
+        h = open_mine(hid, ids, name)
     except OSError as e:
         pytest.skip(
             f"hidapi can't open {name!r} ({cfg.get('profile')}, {cfg['vid']}:{cfg['pid']}): {e}"
