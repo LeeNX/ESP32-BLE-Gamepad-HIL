@@ -446,14 +446,65 @@ jobs:
           } > dist/soak-notes.md
           echo "has_soak=true" >> "$GITHUB_OUTPUT"
 
-      # The soak step didn't run (no rig secrets, or the tailnet join failed): say so, as its own failures do.
+      # The desktop hosts' unattended suite runs (desktop/unattended.py), as they ship them to the tester
+      # (desktop/README.md "Unattended macOS runs"): host/hil/desktopruns.py counts a run only once its board answered
+      # and its BLE link came up. Best effort, like the soak section: the tester's user needs read access there.
+      - name: Assemble desktop notes
+        id: desktop
+        if: steps.ts.outcome == 'success'
+        continue-on-error: true   # notes only: never what stops a release
+        env:
+          KEY: ${{ secrets.HIL_TESTER_SSH_KEY }}
+          HOST: ${{ secrets.HIL_TESTER_HOST }}
+          USER_: ${{ secrets.HIL_TESTER_USER }}
+          ROOT: ${{ vars.HIL_DESKTOP_RESULTS || '/srv/hil-results' }}
+        run: |
+          if ! prev=$(git describe --tags --abbrev=0 --match 'v[0-9]*' "$TAG^" 2>/dev/null); then
+            echo "::warning::no release before $TAG -- release notes will skip the desktop section"
+            exit 0
+          fi
+          since=$(git for-each-ref --format='%(creatordate:iso-strict)' "refs/tags/$prev")
+          # The soak step writes this host entry; written here too when it stopped before that.
+          if ! grep -qx 'Host hil-tester' ~/.ssh/config 2>/dev/null; then
+            mkdir -p ~/.ssh && chmod 700 ~/.ssh
+            printf '%s\n' "$KEY" > ~/.ssh/hil_tester && chmod 600 ~/.ssh/hil_tester
+            printf 'Host hil-tester\n  HostName %s\n  User %s\n  IdentityFile ~/.ssh/hil_tester\n  StrictHostKeyChecking accept-new\n  ConnectTimeout 20\n' \
+              "$HOST" "$USER_" >> ~/.ssh/config
+          fi
+          # shellcheck disable=SC2029  # the root and date expand here, quoted for the tester's shell
+          if ! out=$(timeout 120 ssh -o ServerAliveInterval=30 hil-tester \
+                       "python3 - report $(printf %q "$ROOT") --since $(printf %q "$since")" < host/hil/desktopruns.py); then
+            echo "::warning::couldn't read the desktop runs from the rig ($ROOT) -- release notes will skip the desktop section"
+            exit 0
+          fi
+          if grep -qx 'No desktop runs.' <<< "$out"; then
+            echo "no desktop runs since $prev -- release notes skip the desktop section"
+            exit 0
+          fi
+          {
+            echo "## Desktop runs since $prev"
+            echo
+            echo "The desktop hosts' unattended runs of the desktop suite since $prev was tagged (${since%%T*}):" \
+                 "\`desktop/unattended.py\` under launchd on macOS, each a full suite run against one board over the" \
+                 "host's own Bluetooth, not a soak session. Best effort, for host variety: a run counts once its board" \
+                 "answered on its serial console and its BLE link came up. Runs that found no board, got no link or ran no" \
+                 "tests are left out, not counted as failures."
+            echo
+            # its own title is replaced by the one above
+            printf '%s\n' "$out" | sed -e '1d' -e '/./,$!d'
+            echo
+          } > dist/desktop-notes.md
+          echo "has_desktop=true" >> "$GITHUB_OUTPUT"
+
+      # The soak and desktop steps didn't run (no rig secrets, or the tailnet join failed): say so, as their own
+      # failures do.
       - name: Note a missing soak section
         if: steps.ts.outcome != 'success'
         run: |
           if [ "$HAS_RIG" = "true" ]; then
-            echo "::warning::couldn't join the tailnet to reach the rig -- release notes will skip the soak section"
+            echo "::warning::couldn't join the tailnet to reach the rig -- release notes will skip the soak and desktop sections"
           else
-            echo "::warning::no rig secrets (TS_OAUTH_CLIENT_ID, HIL_TESTER_*) -- release notes will skip the soak section"
+            echo "::warning::no rig secrets (TS_OAUTH_CLIENT_ID, HIL_TESTER_*) -- release notes will skip the soak and desktop sections"
           fi
 
       - name: Publish the release
@@ -466,6 +517,7 @@ jobs:
           [ "${{ steps.changelog.outputs.has_changelog }}" = "true" ] && notes+=(dist/changelog-notes.md)
           [ "${{ steps.tested.outputs.has_tested }}" = "true" ] && notes+=(dist/tested-notes.md)
           [ "${{ steps.soak.outputs.has_soak }}" = "true" ] && notes+=(dist/soak-notes.md)
+          [ "${{ steps.desktop.outputs.has_desktop }}" = "true" ] && notes+=(dist/desktop-notes.md)
           [ "${{ steps.bench.outputs.has_bench }}" = "true" ] && notes+=(dist/bench-notes.md)
           notes_flag=()
           if [ ${#notes[@]} -gt 0 ]; then

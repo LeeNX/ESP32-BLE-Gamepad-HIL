@@ -79,12 +79,19 @@ GitHub Release, and two attached tarballs:
    previous `v*` tag (per board: time soaked, sessions, dropped events, link
    drops, reconnects, heap), read from the rig over the same Tailscale + ssh as
    `hil.yml` (`host/hil/soak.py report --since`). The section names where the
-   soak ran: the timer's boards, profile and session length, and a host line
-   (hostname, arch and CPU, OS, kernel, BlueZ, Bluetooth adapter). Only the
-   tester soaks, so the arm64 Pi's checks and the Mac's desktop runs aren't in
-   it, and its Total line says "1 host". Then the bench snapshot. If the
-   rig can't be reached, the soak section is left out with a warning and the
-   release still publishes. A manual re-run for a tag that already has a release
+   soak ran: the timer's boards, profile, session length and the hosts it takes
+   turns with (`SOAK_HOSTS`), and the tester's host line (hostname, arch and
+   CPU, OS, kernel, BlueZ, Bluetooth adapter). Its Total line names the hosts
+   whose sessions ran a cycle: the tester, and the arm64 Pi when it took turns.
+   Then the desktop hosts' unattended suite runs since the previous tag, as
+   they ship them to the rig (`host/hil/desktopruns.py report --since`, reading
+   `/srv/hil-results` or repo variable `HIL_DESKTOP_RESULTS`): per host and
+   board, the runs that reached the tests, passed or failed. Runs that found no
+   board on the serial console, got no BLE link or ran no tests are listed as
+   left out, not as failures: desktop runs are best effort. The rig's CI user
+   needs read access to that folder. Then the bench snapshot. If the rig
+   can't be reached, the soak and desktop sections are left out with a warning
+   and the release still publishes. A manual re-run for a tag that already has a release
    only re-uploads the assets: the notes stay as they were.
 
    > `hil_runner` needs the library's HID report-descriptor getters, which are

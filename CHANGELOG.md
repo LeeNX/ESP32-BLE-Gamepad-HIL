@@ -32,6 +32,15 @@ What a bump means:
 
 ### Added
 
+- **"Desktop runs" in the release notes.** `host/hil/desktopruns.py report --since` reads what the desktop hosts'
+  `desktop/unattended.py` ships to the rig (`/srv/hil-results/<account>/<host id>/runs.jsonl`, and each run's
+  `observations.json` for the host line: machine, macOS, Bluetooth chipset, SDL). Per host and board it counts the
+  runs that reached the tests, passed or with a failed test. Runs that found no board on the serial console, got no
+  BLE link or ran no tests are listed as left out, not counted as failures: desktop runs are best effort, for host
+  variety. `release.yml` adds the section after the soak's, read over the same Tailscale + ssh, from repo variable
+  `HIL_DESKTOP_RESULTS` (default `/srv/hil-results`). The rig's CI user needs read access there; an unreadable
+  folder leaves the section out with a warning (the script exits 3 rather than report no runs).
+
 - **"Tested on" in the release notes: where the release's full validation ran.** `release.yml` finds the run
   `scripts/release.sh --tag` checks for and downloads its jobs' results artifacts. That's the newest successful manual
   `hil.yml` run on `main` behind the tag that differs from it only in docs, `*.md` and `VERSION`. A tag cut with

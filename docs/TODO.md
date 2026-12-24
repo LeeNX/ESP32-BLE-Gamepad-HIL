@@ -195,22 +195,27 @@ and the SInput lanes cover the SInput-only features. What's left:
   skipped each). Runs now record `observations.json` and ship to
   `$HIL_RESULTS_COPY_TO` (`desktop/README.md` "What a run records"). Left: a
   macOS soak cycle, and a report across hosts from the shipped results.
-- [ ] **The Mac's unattended runs in the release notes, next to the soak
-  totals.** Parked (2026-12-22) until we decide what counts. Since v0.15.0
-  the two LaunchAgents ran 65 times: 21 finished with no failures, 22 on
-  esp32dev stopped at "no BLE link to 'HILmac esp32dev'", and 22 couldn't
-  open the board's serial port (board unplugged). First decide whether
-  runs that never reached the tests count. The no-port ones mostly measure
-  when a board was plugged in, but the no-link ones may be a real pairing
-  problem (worth a look on their own). Then:
-  - ship to the CI user on mimir. `HIL_RESULTS_COPY_TO` in the plists points
-    at `mimir:hil-desktop-results`, under a personal home (mode 750) the CI
-    user can't read; the Mac's key needs authorising for the CI user;
-  - add a `report --since` over `runs.jsonl`, like `host/hil/soak.py`'s:
-    runs per board by outcome, since a desktop run passes or fails rather
-    than counting soak cycles;
-  - add a "Desktop runs (macOS)" section in `release.yml`, read over the
-    same Tailscale + ssh as the soak totals.
+- [~] **The Mac's unattended runs in the release notes, next to the soak
+  totals.** Decided 2026-12-24: a desktop run (or soak) counts only once its
+  board answered on its console (serial; NUS once the runner has one) and
+  its BLE link came up. Runs with no board, no link or no tests are listed
+  as left out, not failures: desktop runs are best effort, for host variety,
+  and a missing link has too many causes to call it the board's. Built:
+  `host/hil/desktopruns.py report --since` over what the Macs ship to
+  `/srv/hil-results` (#184), and a "Desktop runs" section in `release.yml`.
+  Left: read access to `/srv/hil-results` for the rig's CI user (Ansible).
+  The 29 no-link runs on esp32dev since v0.15.0 may still be worth a look on
+  their own.
+- [ ] **A macOS soak session, in line with the rig's and the Pi's.** The
+  desktop "Soak" (`desktop/hilgui.py`) is rounds of suite runs, not the idle
+  soak's cycles (`host/soak/test_idle_soak.py`: input events, latency, heap,
+  kept-bond reconnects, drops), which read input through BlueZ and evdev.
+  Give the cycle loop a macOS input path (the desktop's HID reader), write
+  the same session records under the Mac's host name, let the launchd agent
+  run a soak session when the Mac has been idle long enough (keeping the
+  targeted suite runs on their schedule), and file the shipped sessions into
+  the rig's soak root, so `soak.py report` and the release notes count three
+  hosts. One cycle loop for both: the "one codebase" goal above.
 - [ ] **Board stopped advertising while connected (library `ee5245f`,
   2026-12-15).** The C3 (`HILmac c3`, `default`) stayed connected to the Mac
   but no longer advertised, so every GATT test timed out ("no BLE advertisement
