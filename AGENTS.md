@@ -6,20 +6,22 @@ Every commit and pull request made with an AI agent records how many tokens the 
 how much AI work went into each change.
 
 - **Commits**: add an `AI-Usage:` trailer, one line per model, just above the `Co-Authored-By:` line. In Claude
-  Code, `scripts/ai-usage.py --since HEAD` prints the lines for the work since the last commit (run it before
-  committing, so HEAD is still the previous commit). For the change's first commit, count from when work on the
-  change began instead: no `--since` if the whole session was this change, else `--since <ISO time it began>`.
-  HEAD may be older than that (unrelated work in the session would be counted) or newer (someone else committed
-  while the change was under way, and work before it would be lost).
+  Code, `scripts/ai-usage.py --since <start>` prints the lines, run before committing. `<start>` is where this
+  commit's work began: your own previous commit on the change, by its hash (not HEAD, which someone else may have
+  moved past your work since); for the change's first commit, the ISO time you began it, or no `--since` if the
+  whole session was this change.
 - **Pull requests**: end the description, above the generated-with line, with a `### AI usage` section holding
-  `scripts/ai-usage.py --markdown`: the whole session's usage (pass `--since <ISO time>` if the session also did
-  unrelated work earlier).
-- The script names the session it counted on stderr; check it is this one. A failure (no transcript, or one it
-  cannot read) prints nothing on stdout, so an empty or partial count never lands in a commit.
+  `scripts/ai-usage.py --markdown`: the whole session's usage (pass `--since <ISO time>` if the session did
+  unrelated work before the change).
+- **Several sessions**: a commit or PR whose work spans sessions counts them all: repeat `--session ID` and the
+  script adds them up per model.
+- **One change per session**: `--since` can only cut off what came before. If unrelated work came in the middle of
+  the change, the count can't be split, so write `AI-Usage: unknown` (and `unknown` in the PR section).
+- The script names the sessions it counted on stderr; check they are the right ones. When it fails (no transcript,
+  one it cannot read, a line that is not JSON) it prints nothing on stdout: write `AI-Usage: unknown`, never a
+  guess or a partial count.
 - The numbers are the API's own usage counts from the session transcript (subagents included), not estimates.
-  Another agent tool reports its own tool's counts in the same form; if it has none, write
-  `AI-Usage: unknown` rather than guessing.
-- Work spread over several sessions: add each session's lines (`--session ID`) in the PR's section.
+  Another agent tool reports its own tool's counts in the same form; if it has none, `AI-Usage: unknown`.
 
 `total` is input + cache write + cache read + output. Cache reads are most of it in a long session and cost far
 less than the rest; read `output` for how much the agent wrote.

@@ -1,21 +1,24 @@
 #!/usr/bin/env python3
 """Tokens a Claude Code session used, for the AI-Usage trailer on commits and the PR body (see AGENTS.md).
 
-    scripts/ai-usage.py [--session ID] [--since REF|ISO-TIME] [--markdown]
+    scripts/ai-usage.py [--session ID ...] [--since REF|ISO-TIME] [--markdown]
 
 Reads the session's transcript, CLAUDE_CONFIG_DIR (default ~/.claude)/projects/*/<ID>.jsonl, and the transcripts
-of the subagents it started (<ID>/subagents/*.jsonl). The session is --session, else CLAUDE_CODE_SESSION_ID
-(which Claude Code sets in the shells it runs), else the newest transcript of this directory's project (the
-current directory or the repo's top level, never another project's). It names the session on stderr. Each API
-response is counted once: the transcript repeats a response's usage for every content block in it.
+of the subagents it started (<ID>/subagents/*.jsonl). The session is --session (repeat it to add sessions
+together), else CLAUDE_CODE_SESSION_ID (which Claude Code sets in the shells it runs), else the newest transcript
+of this directory's project: the current directory's project if it has one, else the repo top level's, never
+another project's. It names the session on stderr. Each API response is counted once: the transcript repeats a
+response's usage for every content block in it.
 
---since counts only responses after that time: an ISO-8601 time (local time if it has no offset), or a git ref,
+--since counts only responses after that time: an ISO-8601 time (local time if it has no offset; in the hour
+repeated when clocks go back, the first of the two, so give an offset there), or a git ref,
 whose whole committer second counts as before it (git keeps whole seconds, and the response that ran the commit
-is logged in that second or earlier). For a commit, --since HEAD counts the work after the last commit; for a
-PR, leave it out to count the whole session.
+is logged in that second or earlier). For a commit, --since <your previous commit> counts the work after it; for
+a PR, leave it out to count the whole session.
 
-Exits 1, printing nothing on stdout, if no usage was found or a transcript could not be read: a partial count is
-not printed as if it were whole.
+Exits 1, printing nothing on stdout, if no usage was found, or a transcript or subagent folder could not be read,
+or a transcript line is not JSON (except an unfinished last line, a write in progress): a partial count is not
+printed as if it were whole.
 
 Prints one trailer line per model, such as
     AI-Usage: claude-opus-5-5 total=1234567 input=12 cache_write=80000 cache_read=1150000 output=4555
@@ -82,37 +85,57 @@ def _project_dirs(projects):
     return [projects / re.sub(r"[^A-Za-z0-9]", "-", d) for d in dict.fromkeys(dirs)]
 
 
-def _transcripts(session):
+def _transcripts(sessions):
+    """(sessions, transcript files, problems): each session's transcript and its subagents'."""
     projects = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude") / "projects"
-    if not session:
-        found = [p for d in _project_dirs(projects) for p in d.glob("*.jsonl")]
+    if not sessions:
+        # The first project folder that has a transcript, in _project_dirs' order: not pooled.
+        found = next((f for d in _project_dirs(projects) if (f := list(d.glob("*.jsonl")))), [])
         if not found:
-            return session, []
-        session = max(found, key=lambda p: p.stat().st_mtime).stem
-    files = []
-    for main in projects.glob(f"*/{session}.jsonl"):
-        files.append(main)
-        files.extend(sorted((main.parent / session / "subagents").glob("*.jsonl")))
-    return session, files
+            return [], [], ["no transcript in this directory's project"]
+        sessions = [max(found, key=lambda p: p.stat().st_mtime).stem]
+    files, problems = [], []
+    for session in sessions:
+        mains = list(projects.glob(f"*/{session}.jsonl"))
+        if not mains:
+            problems.append(f"no transcript for session {session}")
+        for main in mains:
+            files.append(main)
+            sub = main.parent / session / "subagents"
+            try:
+                # Listed by hand: glob() hides a folder it cannot read, which would drop its usage.
+                files.extend(sorted(p for p in sub.iterdir() if p.suffix == ".jsonl"))
+            except FileNotFoundError:
+                pass
+            except OSError as e:
+                problems.append(f"cannot list {sub}: {e.strerror}")
+    return sessions, files, problems
 
 
 def usage(files, since=None):
-    """({model: {field: tokens}}, [unreadable paths]), each response counted once."""
+    """({model: {field: tokens}}, [problems]), each response counted once."""
     seen = set()
-    unreadable = []
+    problems = []
     totals = defaultdict(lambda: dict.fromkeys((name for name, _ in FIELDS), 0))
     for path in files:
         try:
             # Split on newlines only: splitlines() also breaks a line at U+2028 and the like,
             # which the transcript's raw JSON may hold, and the response's usage would be lost.
-            lines = path.read_text(errors="replace").split("\n")
-        except OSError:
-            unreadable.append(path)
+            lines = path.read_text(encoding="utf-8", errors="replace").split("\n")
+        except OSError as e:
+            problems.append(f"cannot read {path}: {e.strerror}")
             continue
-        for line in lines:
+        for n, line in enumerate(lines, 1):
+            if not line.strip():
+                continue
             try:
                 entry = json.loads(line)
             except ValueError:
+                # An unfinished last line is a write in progress; any other bad line may hold usage.
+                if n < len(lines):
+                    problems.append(f"{path}:{n} is not JSON")
+                continue
+            if not isinstance(entry, dict):
                 continue
             msg = entry.get("message")
             if not isinstance(msg, dict) or not isinstance(msg.get("usage"), dict):
@@ -133,7 +156,7 @@ def usage(files, since=None):
     totals = {
         model: row for model, row in totals.items() if any(row.values()) and model != "<synthetic>"
     }
-    return totals, unreadable
+    return totals, problems
 
 
 def _short(n):
@@ -146,7 +169,9 @@ def _short(n):
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument(
-        "--session", help="session id (default: CLAUDE_CODE_SESSION_ID, else the newest transcript)"
+        "--session",
+        action="append",
+        help="session id, repeatable to add sessions (default: CLAUDE_CODE_SESSION_ID, else the newest transcript)",
     )
     ap.add_argument(
         "--since", help="count only after this git ref's committer date, or ISO-8601 time"
@@ -155,18 +180,16 @@ def main():
     args = ap.parse_args()
 
     since = _since(args.since) if args.since else None
-    session, files = _transcripts(args.session or os.environ.get("CLAUDE_CODE_SESSION_ID"))
-    if not files:
-        print(
-            f"ai-usage: no transcript for session {session or '(none in this project)'}",
-            file=sys.stderr,
-        )
-        return 1
-    print(f"ai-usage: session {session} ({files[0].parent.name})", file=sys.stderr)
-    totals, unreadable = usage(files, since)
-    if unreadable:
-        for path in unreadable:
-            print(f"ai-usage: cannot read {path}", file=sys.stderr)
+    env = os.environ.get("CLAUDE_CODE_SESSION_ID")
+    sessions, files, problems = _transcripts(args.session or ([env] if env else []))
+    for session in sessions:
+        where = next((f.parent.name for f in files if f.stem == session), "?")
+        print(f"ai-usage: session {session} ({where})", file=sys.stderr)
+    totals, more = usage(files, since)
+    problems += more
+    if problems:
+        for problem in problems:
+            print(f"ai-usage: {problem}", file=sys.stderr)
         print("ai-usage: the count would be partial, so nothing is printed", file=sys.stderr)
         return 1
     if not totals:
