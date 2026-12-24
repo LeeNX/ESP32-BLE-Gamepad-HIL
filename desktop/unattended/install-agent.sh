@@ -74,6 +74,25 @@ done
 
 AGENTS="$HOME/Library/LaunchAgents"
 RELAY_PREFIX=local.esp32-ble-gamepad-hil.desktop.ship-relay
+# bootout can return before launchd has let go of the job, and a bootstrap then fails with "5: Input/output error"
+# (seen once installing a second board; not reproduced). unload waits for the job to go; load retries once.
+unload() {
+  local i
+  launchctl bootout "$DOMAIN/$1" 2>/dev/null || true
+  for ((i = 0; i < 50; i++)); do
+    launchctl print "$DOMAIN/$1" >/dev/null 2>&1 || return 0
+    sleep 0.2
+  done
+  echo "install-agent: $1 still loaded 10s after bootout" >&2
+}
+load() {
+  unload "$1"
+  launchctl bootstrap "$DOMAIN" "$2" 2>/dev/null && return 0
+  sleep 2
+  unload "$1"
+  launchctl bootstrap "$DOMAIN" "$2"
+}
+
 # A relay's socket is its ProgramArguments[3] (/bin/sh -c <script> <socket> ...): unload every relay no board
 # agent's HIL_RESULTS_SSH_RELAY names.
 gc_relays() {
@@ -86,7 +105,7 @@ gc_relays() {
     [[ -e $f ]] || continue
     r=$(/usr/libexec/PlistBuddy -c "Print :ProgramArguments:3" "$f" 2>/dev/null || true)
     [[ -n $r ]] && grep -qxF -- "$r" <<<"$used" && continue
-    launchctl bootout "$DOMAIN/$(basename "$f" .plist)" 2>/dev/null || true
+    unload "$(basename "$f" .plist)"
     rm -f "$f"
     [[ -z $r ]] || rm -f "$r"
     echo "install-agent: removed $(basename "$f" .plist) (no agent ships through it)"
@@ -116,7 +135,7 @@ case $action in
       echo "no runs yet${agent_port:+ on $agent_port}"
     exit 0 ;;
   uninstall)
-    launchctl bootout "$DOMAIN/$LABEL" 2>/dev/null || true
+    unload "$LABEL"
     rm -f "$PLIST"
     echo "install-agent: removed $LABEL"
     gc_relays
@@ -182,10 +201,15 @@ EOF
 </dict>
 </plist>
 EOF
-  } >"$RELAY_PLIST"
-  plutil -lint "$RELAY_PLIST" >/dev/null
-  launchctl bootout "$DOMAIN/$RELAY_LABEL" 2>/dev/null || true
-  launchctl bootstrap "$DOMAIN" "$RELAY_PLIST"
+  } >"$RELAY_PLIST.new"
+  plutil -lint "$RELAY_PLIST.new" >/dev/null
+  # Agents for other boards ship through this relay too: leave a running one alone when nothing changed.
+  if cmp -s "$RELAY_PLIST.new" "$RELAY_PLIST" && launchctl print "$DOMAIN/$RELAY_LABEL" >/dev/null 2>&1; then
+    rm -f "$RELAY_PLIST.new"
+  else
+    mv -f "$RELAY_PLIST.new" "$RELAY_PLIST"
+    load "$RELAY_LABEL" "$RELAY_PLIST"
+  fi
 fi
 
 cat >"$PLIST" <<EOF
@@ -225,8 +249,7 @@ $(env_entry HIL_RESULTS_SSH_RELAY "$sock")
 EOF
 plutil -lint "$PLIST" >/dev/null
 
-launchctl bootout "$DOMAIN/$LABEL" 2>/dev/null || true
-launchctl bootstrap "$DOMAIN" "$PLIST"
+load "$LABEL" "$PLIST"
 gc_relays
 echo "install-agent: loaded $LABEL: every $every min, runs after $idle min idle, at most every $cooldown h"
 echo "  port $port${unity:+, Unity probe $unity}${markers:+, -m \"$markers\"}"
