@@ -405,12 +405,21 @@ jobs:
           n_hosts=$(sed -n 's/.* board(s) and \([0-9]*\) host(s).*/\1/p' <<< "$total")
           names=$(sed -n 's/.* board(s) and [0-9]* host(s) (\([^)]*\)).*/\1/p' <<< "$total")
           names=${names//, /$'\n'}
+          # The desktop hosts among them (desktop/unattended.py's soak sessions, filed here by soak.py import): the
+          # report names them on a line of their own.
+          desk_names=$(sed -n 's/^\*\*Desktop hosts:\*\* \(.*\): best effort.*/\1/p' <<< "$out")
           # Short names on both sides: a lane has the host as socket.gethostname() gave it, maybe with its domain.
           me=${h_name%%.*}
-          mine=0 others=0
+          mine=0 others=0 desk=0
           while IFS= read -r n; do
             [ -n "$n" ] || continue
-            if [ "${n%%.*}" = "$me" ]; then mine=1; else others=$((others + 1)); fi
+            if [ "${n%%.*}" = "$me" ]; then
+              mine=1
+            elif [[ ", $desk_names, " == *", $n, "* ]]; then
+              desk=$((desk + 1))
+            else
+              others=$((others + 1))
+            fi
           done <<< "$names"
           tester="the tester's own Bluetooth adapter (the BLE host \`hil.yml\`'s x64 job uses)"
           remote="the arm64 Raspberry Pi, which reaches the rig's boards over RFC2217 as its CI checks do (that"
@@ -423,6 +432,30 @@ jobs:
             where="on the rig, but no session in this period ran a cycle (each ended before its first), so nothing"
             where="$where soaked. The arm64 Raspberry Pi's CI checks and the macOS desktop runs aren't in these numbers."
             host_line=""  # no host soaked
+          elif [ "$desk" -gt 0 ]; then
+            # A desktop host soaked too: its own boards, on its own Bluetooth, while it sat idle.
+            if [ "$desk" -gt 1 ]; then
+              dh="the macOS desktop hosts ($desk_names), which soaked their own boards on their own Bluetooth"
+            else
+              dh="the macOS desktop host ($desk_names), which soaked its own boards on its own Bluetooth"
+            fi
+            dh="$dh while idle (best effort)"
+            if [ "$mine" -eq 1 ] && [ "$others" -gt 0 ]; then
+              where="on $tester and, taking turns with it, from $remote; and on $dh."
+            elif [ "$mine" -eq 1 ]; then
+              where="on $tester and on $dh."
+            elif [ "$others" -gt 0 ]; then
+              where="from $remote, and on $dh. The tester's own adapter didn't soak in this period."
+            else
+              where="only on $dh. The tester's own adapter didn't soak in this period."
+            fi
+            if [ "$others" -gt 0 ]; then
+              where="$where The desktop hosts' suite runs aren't in these numbers: they have a section of their own."
+            else
+              where="$where The arm64 Raspberry Pi's CI checks and the desktop hosts' suite runs aren't in these"
+              where="$where numbers (the suite runs have a section of their own)."
+            fi
+            [ "$mine" -eq 1 ] || host_line=""  # the tester's line, and the tester didn't soak
           elif [ "$others" -eq 0 ]; then
             where="on $tester. Only that host soaked: the arm64 Raspberry Pi's CI checks and the macOS desktop runs"
             where="$where aren't in these numbers."

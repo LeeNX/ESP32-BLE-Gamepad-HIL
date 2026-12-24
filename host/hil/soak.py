@@ -15,6 +15,9 @@ yield-request file, the CSV, the host-side readings, and the summary.
                                                         # "<day> <id>"
     python3 host/hil/soak.py tidy [root] [--keep ID...] # file sessions left in root/running (killed: quiet for 2 h)
                                                         # or in the old root/sessions layout; "<day> <id>" a line
+    python3 host/hil/soak.py import <results root> [root]   # file the sessions desktop hosts shipped
+                                                        # (<results root>/*/<host>/<id>/, desktop/unattended.py) that
+                                                        # ended with a cycle and aren't filed yet; "<day> <id>" a line
     python3 host/hil/soak.py yield [--run-id ID] [--pending] [--force]   # ask a running soak to give the rig
                                                         # up (exit 1 if no soak holds it here); --pending
                                                         # also marks a waiter (what CI does: it removes both later)
@@ -661,6 +664,8 @@ def _facts_from(sid, rows, meta):
         "restart_at_end": _end_kind(meta.get("ended") or "") == "board restarted"
         and not (rs and rs[-1] is rows[-1]),
         "firmware": meta.get("firmware") or "",
+        # A desktop host's session (desktop/soak/test_mac_soak.py): its own Bluetooth and its own boards, best effort.
+        "desktop": bool(meta.get("desktop")),
     }
 
 
@@ -861,6 +866,42 @@ def tidy(root, keep=(), quiet_s=RUNNING_QUIET_S):
     return filed
 
 
+def import_desktop(results_root, root):
+    """File the soak sessions desktop hosts shipped (desktop/unattended.py sends each one, once it has ended, to
+    <results root>/<user>/<host>/<id>/) into `root`'s day records. A session counts once it has ended and run a cycle:
+    one that never got going (no link, a profile the host can't read) says nothing about the board. The results root
+    may be read-only here: each session is copied into `root`/running/ and filed from there; one already in its day's
+    records is skipped. Returns (day, id) for each session filed."""
+    import shutil
+
+    filed = []
+    for meta_p in sorted(pathlib.Path(results_root).glob("*/*/*/session.json")):
+        d = meta_p.parent
+        try:
+            meta = json.loads(meta_p.read_text())
+        except (OSError, ValueError):
+            continue
+        if not isinstance(meta, dict) or not meta.get("desktop") or not meta.get("ended"):
+            continue  # a suite run's directory, or a session still being shipped
+        rows = read_rows(d / "soak.csv")
+        if not rows:
+            continue
+        sid = d.name
+        day = _session_day(d, meta, rows)
+        if any(e.get("session") == sid for e in _read_jsonl(day_paths(root, day)[1])):
+            continue
+        dest = pathlib.Path(root) / RUNNING / sid
+        shutil.rmtree(dest, ignore_errors=True)  # a copy left by an import cut short
+        dest.mkdir(parents=True)
+        # The contents only, not the modes: a read-only source would make a copy file_session can't remove.
+        for f in d.iterdir():
+            if f.is_file() and not f.name.startswith("."):
+                shutil.copyfile(f, dest / f.name)
+        if file_session(dest, root):
+            filed.append((day, sid))
+    return filed
+
+
 def _filed_facts(csv_p, jsonl_p):
     """The report facts of every session filed in one day's records."""
     out, stale = [], []
@@ -947,6 +988,13 @@ def report(root=DEFAULT_ROOT, last=30, since=None):
             else f"{dropped} input events dropped (events sent not counted: sessions from before the `events` column)"
         )
     )
+    desktops = sorted({f["host"] for f in facts if f["cycles"] and f.get("desktop")} - {""})
+    if desktops:
+        lines += [
+            "",
+            f"**Desktop hosts:** {', '.join(desktops)}: best effort, soaked while the machine sat idle, on its own "
+            "Bluetooth and its own boards (desktop/unattended.py).",
+        ]
     lines.append("")
 
     # The BLE hosts side by side, when more than one soaked (the rig, a remote host over RFC2217).
@@ -1084,6 +1132,10 @@ def main(argv):
         keep = rest[rest.index("--keep") + 1 :] if "--keep" in rest else []
         pos = rest[: rest.index("--keep")] if "--keep" in rest else rest
         for day, sid in tidy(pos[0] if pos else DEFAULT_ROOT, keep):
+            print(day, sid)
+        return 0
+    if cmd == "import" and rest:
+        for day, sid in import_desktop(rest[0], rest[1] if len(rest) > 1 else DEFAULT_ROOT):
             print(day, sid)
         return 0
     if cmd == "should-start":

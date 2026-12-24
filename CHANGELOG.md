@@ -32,6 +32,17 @@ What a bump means:
 
 ### Added
 
+- **A macOS soak session, in line with the rig's and the Pi's.** The idle soak's session (its cycles, rows,
+  `session.json` and end rules) moves into `host/hil/soakcycle.py`, which each BLE host drives through a link of
+  its own: `host/soak/test_idle_soak.py` is the BlueZ one (evdev, hidraw, D-Bus GATT, the kept-bond reconnect),
+  unchanged in what it does, and `desktop/soak/test_mac_soak.py` the macOS one (hidapi, bleak; no kept-bond
+  reconnect, which macOS can't do for a BLE HID link). Between suite runs, `desktop/unattended.py` runs a soak
+  session on an idle Mac (`--soak-min`, default 30; `--soak-gap` per port, default 30; `install-agent.sh` passes
+  both), only with the board on serial and its link up, and stops when someone uses the Mac. Sessions ship with the
+  runs; on the tester, `tester/soak-scheduler.sh` files them into the soak records with the new
+  `host/hil/soak.py import` (from `SOAK_DESKTOP_RESULTS`, default `/srv/hil-results`), counting a session only once
+  it ran a cycle. `soak.py report` names desktop hosts on a line of their own, and the release notes' soak section
+  says when one soaked. A session with no cycle, or a profile hidapi can't open (`sinput`), leaves nothing behind.
 - **"Desktop runs" in the release notes.** `host/hil/desktopruns.py report --since` reads what the desktop hosts'
   `desktop/unattended.py` ships to the rig (`/srv/hil-results/<account>/<host id>/runs.jsonl`, and each run's
   `observations.json` for the host line: machine, macOS, Bluetooth chipset, SDL). Per host and board it counts the

@@ -1,0 +1,289 @@
+"""Idle soak on macOS: one board, short cycles, for as long as the Mac sits idle -- the rig's and the Pi's soak
+session (host/hil/soakcycle.py runs it, with the same rows, session.json and end rules), with the Mac's own Bluetooth
+as the BLE host.
+
+Not part of the desktop suite: pytest.ini's testpaths is tests/, so only a run that names this file collects it.
+desktop/unattended.py does, with the settings in the environment (soakcycle.py lists them), once the board answers
+on serial and its link is up. Run by hand:
+
+    cd desktop && HIL_SOAK_DIR=results/soak-try HIL_SOAK_RUN_S=300 .venv/bin/python -m pytest \\
+        soak/test_mac_soak.py --no-flash --port=/dev/cu.usbmodem11101 --profile=default -p no:cacheprovider
+
+The macOS half of a cycle:
+
+  - paced button / axis / hat events, each timed from the serial write to the first input report (hidapi) that
+    differs from the one before it with the same report ID: a userspace read, so a few ms higher than the rig's
+    evdev timestamps (latency.py has the caveat);
+  - a battery level set and read back over GATT (bleak, CoreBluetooth);
+  - an Output and Feature report round trip through hidapi, on a profile that has them (macOS round-trips the
+    Feature report's full length, unlike Linux hidraw: tests/test_feature_report.py);
+  - no kept-bond reconnect: macOS has no way to drop a BLE HID link short of forgetting the device (blueutil's
+    --disconnect doesn't see BLE links), and the firmware has no command to drop one from its side, so the reconnect
+    columns stay blank. A link that drops by itself is counted, and waited for: macOS brings a bonded one back.
+
+The session gives way when someone uses the Mac (keyboard, mouse or trackpad input within HIL_SOAK_USER_IDLE_S,
+default 30 s; a gamepad's input doesn't count) or a rig-style yield request appears, and ends "preempted".
+"""
+
+import os
+import pathlib
+import re
+import socket
+import subprocess
+import sys
+import time
+
+import pytest
+from hidgamepad import drain, open_dut, read_after
+
+from hil import soakcycle
+from hil.serialdev import SerialError
+
+USER_IDLE_S = soakcycle.env("HIL_SOAK_USER_IDLE_S", 30)
+RECOVER_S = 120  # how long a dropped link gets to come back before the session ends as an error
+
+
+def idle_seconds():
+    """Seconds since the last keyboard/mouse/trackpad input (IOHIDSystem HIDIdleTime, ns); None if unreadable."""
+    try:
+        out = subprocess.run(
+            ["ioreg", "-c", "IOHIDSystem", "-d", "4"], capture_output=True, text=True, timeout=10
+        ).stdout
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    m = re.search(r'"HIDIdleTime" = (\d+)', out)
+    return int(m.group(1)) / 1e9 if m else None
+
+
+def preempt():
+    """Stop for a yield request (as on the rig) or for someone back at the Mac."""
+    soakcycle.yield_check()
+    idle = idle_seconds()
+    if idle is not None and idle < USER_IDLE_S:
+        raise soakcycle.Preempted(f"the Mac is in use (input {idle:.0f} s ago)")
+
+
+def _stim(kind, cfg):
+    """The command for transition i of one input kind: as the rig's hil/latency.py sends them."""
+    if kind == "button":
+        return lambda i: "TPRESS 1" if i % 2 == 0 else "TRELEASE 1"
+    if kind == "axis":
+        lo, hi = cfg["axesMin"], cfg["axesMax"]
+        a, b = lo + (hi - lo) // 5, hi - (hi - lo) // 5
+        return lambda i: f"AXIS {cfg['axes'][0]} {b if i % 2 else a}"
+    return lambda i: f"HAT {cfg['hats']} {1 if i % 2 else 5}"
+
+
+class MacLink:
+    """hil/soakcycle.py's link on macOS: hidapi for input and reports, the board's CONN? for the link, bleak for GATT."""
+
+    can_reconnect = False
+
+    def __init__(self, dut, hid, h, name, ids):
+        self.dut, self.hid, self.h, self.name, self.ids = dut, hid, h, name, ids
+        self.last = {}  # report ID -> the last input report seen with it
+
+    def _read(self, timeout_ms):
+        r = self.h.read(64, timeout_ms)
+        if not r:
+            return None
+        r = bytes(r)
+        self.last[r[0]] = r
+        return r
+
+    def alive(self):
+        try:
+            return self.connected()
+        except SerialError:
+            return False
+
+    def connected(self):
+        return self.dut.connected()
+
+    def lost(self, exc):
+        try:
+            return not self.dut.connected()
+        except SerialError:
+            return False  # the serial side failed too: not a link drop, raise it
+
+    def drain(self):
+        self.h.set_nonblocking(True)
+        try:
+            while self._read(0):
+                pass
+        finally:
+            self.h.set_nonblocking(False)
+
+    def latency(self, dut, kind, cfg, n, settle=0.03, timeout_s=1.5):
+        line = _stim(kind, cfg)
+        e2e, dropped = [], 0
+        for i in range(n):
+            self.drain()
+            before = dict(self.last)
+            t0 = time.perf_counter()
+            dut.send(line(i), flush=False)  # no flush: it blocks on the bridge, past the event
+            deadline = time.perf_counter() + timeout_s
+            got = None
+            while got is None:
+                budget = int((deadline - time.perf_counter()) * 1000)
+                if budget <= 0:
+                    break
+                r = self._read(budget)
+                if r is not None and r != before.get(r[0]):
+                    got = time.perf_counter()
+            try:
+                dut.reply(line(i))  # after the timing: a bridge can hold the reply back
+            except SerialError:
+                dut.command("PING", prefixes=("PONG",), retries=0)  # resync past a late reply
+            if got is None:
+                dropped += 1
+                continue
+            e2e.append((got - t0) * 1000)
+            time.sleep(settle)
+        s = sorted(e2e)
+        pct = (lambda p: round(s[min(len(s) - 1, round(p / 100 * (len(s) - 1)))], 3)) if s else None
+        return {
+            "n": n,
+            "dropped": dropped,
+            "e2e": {"n": len(s), "p50": pct(50), "p99": pct(99)} if s else {"n": 0},
+        }
+
+    def recover(self, preempt):
+        """Wait for macOS to bring the bonded link back (it does that by itself), then reopen the HID device."""
+        end = time.monotonic() + RECOVER_S
+        while time.monotonic() < end:
+            preempt()
+            try:
+                if self.dut.connected():
+                    try:
+                        self.h.close()
+                    except Exception:  # noqa: BLE001 -- the old handle may be gone already
+                        pass
+                    self.h = open_dut(self.hid, *self.ids, self.name)
+                    self.last = {}
+                    return
+            except (OSError, SerialError):
+                pass
+            time.sleep(5)
+        raise RuntimeError(
+            f"lost the link to {self.name!r}; macOS didn't bring it back in {RECOVER_S} s"
+        )
+
+    def reconnect(self):
+        return None, "not supported on macOS"
+
+    def battery(self, dut, cycle):
+        """Set a level, read it back over GATT (bleak). None if bleak isn't installed."""
+        try:
+            import bleak  # noqa: F401
+            import gatt  # desktop/gatt.py
+        except ImportError:
+            return None
+        level = (cycle * 7) % 101
+        dut.battery(level)
+        time.sleep(1.0)
+        try:
+            return gatt.read_battery_level(self.name) == level
+        except Exception:  # noqa: BLE001 -- a failed read is a failed check, not a crashed soak
+            return False
+
+    def reports(self, dut, cfg, cycle):
+        """Output report host -> device and Feature report both ways, through hidapi. None if the profile has
+        neither."""
+        if not cfg.get("out") and not cfg.get("feat"):
+            return None
+        rid = int(cfg["_raw"].split("reportId=")[1].split(" ")[0])
+        ok = True
+        if cfg.get("out"):
+            payload = bytes((cycle + i) & 0xFF for i in range(cfg["out"]))
+            self.h.write(bytes([rid]) + payload)
+            time.sleep(0.3)
+            recv, data = dut.output_report()
+            ok &= bool(recv) and data[: cfg["out"]] == payload
+        if cfg.get("feat"):
+            n = cfg["feat"]
+            payload = bytes((cycle * 3 + i) & 0xFF for i in range(n))
+            self.h.send_feature_report(bytes([rid]) + payload)
+            recv, data = dut.feature_report()
+            ok &= bool(recv) and data[:n] == payload
+            back = bytes((cycle * 5 + 0x80 + i) & 0xFF for i in range(n))
+            dut.set_feature_report(back)
+            got = bytes(self.h.get_feature_report(rid, n + 1))  # report ID first, then the payload
+            ok &= got[:1] == bytes([rid]) and got[1:] == back
+        return ok
+
+    def host_rss_kb(self):
+        """macOS's bluetoothd resident memory in KiB (ps reads any process's RSS), or None."""
+        try:
+            pid = subprocess.run(
+                ["pgrep", "-x", "bluetoothd"], capture_output=True, text=True, timeout=5
+            ).stdout.split()
+            if not pid:
+                return None
+            rss = subprocess.run(
+                ["ps", "-o", "rss=", "-p", pid[0]], capture_output=True, text=True, timeout=5
+            ).stdout.strip()
+            return int(rss) if rss else None
+        except (OSError, ValueError, subprocess.TimeoutExpired):
+            return None
+
+
+def _open(hid, dut, name):
+    """The board's HID device by the VID/PID its profile presents (CONFIG?), with input reports shown to flow; skips
+    if not. Not conftest's `hidgamepad`, which looks for the default VID/PID: `sinput` presents its own, and macOS
+    doesn't show that one to hidapi at all (the desktop suite reaches it through SDL3, tests/test_sinput.py)."""
+    if not dut.connected():
+        pytest.skip(f"no BLE link to {name!r}")
+    cfg = dut.config()
+    ids = (int(cfg["vid"], 16), int(cfg["pid"], 16))
+    try:
+        h = open_dut(hid, *ids, name)
+    except OSError as e:
+        pytest.skip(
+            f"hidapi can't open {name!r} ({cfg.get('profile')}, {cfg['vid']}:{cfg['pid']}): {e}"
+        )
+    h.set_nonblocking(True)
+    dut.reset()
+    drain(h)
+    dut.press(1)
+    got = read_after(h)
+    dut.release(1)
+    drain(h)
+    h.set_nonblocking(False)
+    if not got:
+        h.close()
+        pytest.skip(f"no input reports from {name!r}: Input Monitoring granted to this Python?")
+    return h, ids
+
+
+def test_mac_soak(dut, device_name):
+    if sys.platform != "darwin":
+        pytest.skip("the macOS soak runs on macOS")
+    if not os.environ.get("HIL_SOAK_DIR"):
+        pytest.skip("HIL_SOAK_DIR not set: run this through desktop/unattended.py")
+    hid = pytest.importorskip("hid", reason="pip install hidapi")
+    h, ids = _open(hid, dut, device_name)
+    link = MacLink(dut, hid, h, device_name, ids)
+
+    session = pathlib.Path(os.environ["HIL_SOAK_DIR"])
+    host = socket.gethostname().split(".")[0]
+    # The board by its advertised name: the Mac's boards are its own, not the rig's esp32dev / esp32c3 / esp32s3, so
+    # the report mustn't fold their heap and uptime into the rig boards'.
+    failure = soakcycle.run_session(
+        session,
+        dut,
+        link,
+        lane=f"{host}/macos/{device_name}",
+        board=device_name,
+        profile=dut.config().get("profile"),
+        mac="",
+        name=device_name,
+        preempt=preempt,
+        meta_extra={"desktop": True},
+    )
+    try:
+        link.h.close()
+    except Exception:  # noqa: BLE001 -- closing is best effort
+        pass
+    if failure:
+        pytest.fail(failure)

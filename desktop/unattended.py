@@ -6,6 +6,8 @@ Each start decides whether to run, and exits quietly if not:
   - another run holds the lock                                -> skip
   - the last run on this port started under --cooldown ago   -> skip
   - someone used the keyboard/mouse in --idle                 -> skip (ioreg HIDIdleTime)
+  - the last run on this port started under --cooldown ago   -> a soak session instead, if this port's last one
+                                                                ended over --soak-gap ago (else skip)
 
 A run then:
   1. holds the Mac awake (`caffeinate -i` for this process's life) and turns Bluetooth on (blueutil);
@@ -18,6 +20,14 @@ A run then:
   4. writes results/unattended/<UTC time>/ (pytest.log, junit.xml, observations.json, summary.json), points
      results/unattended/latest at it and appends summary.json's line to results/unattended/runs.jsonl;
   5. ships results, if $HIL_RESULTS_COPY_TO is set (below).
+
+A soak session (the rig's and the Pi's idle soak, host/hil/soakcycle.py, with this Mac as the BLE host;
+desktop/soak/test_mac_soak.py has what a cycle does) needs the board on serial and its link already up: it doesn't
+pair or Forget, the suite runs do that. It runs --soak-min minutes, or until someone uses the Mac, in
+results/unattended/<host>-<board name>-<UTC time>/ (session.json, soak.csv, summary.md, pytest.log), and ships
+like a run. The tester files the sessions it gets into its soak records (`host/hil/soak.py import`), so the soak
+report counts this Mac as a host. A session that ran no cycle (no link, a profile hidapi can't open) is removed: it
+says nothing about the board. No line in runs.jsonl: that's the suite runs' record, and their --cooldown.
 
 Shipping. Every run directory not yet sent goes to $HIL_RESULTS_COPY_TO/<host id>/ with rsync over ssh, then
 runs.jsonl; a sent directory gets a .shipped marker, so one that couldn't go (host down, no network) goes with the
@@ -39,6 +49,7 @@ never fails the run.
                                                    # (install-agent.sh --kick --now writes it)
     .venv/bin/python unattended.py --dry-run       # say what it would do, run nothing
     .venv/bin/python unattended.py --ship-only     # send what hasn't gone yet, run nothing
+    .venv/bin/python unattended.py --soak          # a soak session now: no idle, cooldown or gap check
 
 Exit 0 for a run whose tests passed and for a skip; 1 for failed tests; 2 for a run that couldn't start (no port,
 no board, no BLE link). --ship-only: 0 once nothing is left unsent, 1 when a copy failed (a run's own shipping
@@ -154,12 +165,53 @@ def ship():
 
 
 def pending_dirs():
-    """Run directories not sent yet, oldest first."""
+    """Run and soak session directories not sent yet, oldest first. A session still running isn't one."""
     return sorted(
         d
         for d in RESULTS.iterdir()
-        if d.is_dir() and not d.is_symlink() and not (d / ".shipped").exists()
+        if d.is_dir()
+        and not d.is_symlink()
+        and not (d / ".shipped").exists()
+        and session_ended(d) is not False
     )
+
+
+def session_ended(d):
+    """None for a suite run's directory; for a soak session's, whether it has ended (session.json "ended")."""
+    try:
+        meta = json.loads((d / "session.json").read_text())
+    except FileNotFoundError:
+        return None
+    except (OSError, ValueError):
+        return False
+    return bool(isinstance(meta, dict) and meta.get("ended"))
+
+
+def tidy_sessions():
+    """Soak sessions a killed run left open (called holding the lock, so none is live): one with cycles is closed as
+    killed, to ship; one without is removed."""
+    for d in sorted(RESULTS.glob("*/session.json")):
+        d = d.parent
+        if session_ended(d) is not False:
+            continue
+        if not soak_cycles(d):
+            shutil.rmtree(d, ignore_errors=True)
+            continue
+        try:
+            meta = json.loads((d / "session.json").read_text())
+        except (OSError, ValueError):
+            meta = {}
+        meta["ended"] = "killed: never finished (closed by the next start)"
+        (d / "session.json").write_text(json.dumps(meta, indent=2) + "\n")
+        log(f"closed {d.name}: killed before it ended")
+
+
+def soak_cycles(d):
+    """Cycle rows in a session's soak.csv (the header doesn't count)."""
+    try:
+        return max(0, len((d / "soak.csv").read_text().strip().splitlines()) - 1)
+    except OSError:
+        return 0
 
 
 def runs_pending():
@@ -236,6 +288,114 @@ def blueutil(*args):
 PAIR_ASSIST_TIMEOUT_S = (
     300  # a whole pair-assist: Forget (System Settings), bleak connect, bond wait (90 s)
 )
+
+
+def soak_marker(port):
+    """results/unattended/.soak-<port's file name>: touched when a soak attempt on that port ends (--soak-gap)."""
+    return RESULTS / f".soak-{pathlib.Path(port or '').name}"
+
+
+def soak_due(port, gap_min):
+    m = soak_marker(port)
+    return not m.exists() or time.time() - m.stat().st_mtime >= gap_min * 60
+
+
+def soak(a):
+    """One soak session on a.port. Returns the exit code: 0 for a session that ran (or had nothing to soak), 1 if it
+    failed (the board restarted, an error), 2 if the board didn't answer."""
+    started = datetime.datetime.now(datetime.timezone.utc)
+    awake = subprocess.Popen(["caffeinate", "-i", "-w", str(os.getpid())])
+    out = None
+    try:
+        try:
+            d = SerialDev(a.port)
+            d.wait_ready()
+            name, cfg = d.device_name(), d.config()
+            # Up already, or back within half a minute (a link that just dropped): a soak doesn't mend links.
+            up = False
+            for _ in range(30):
+                if d.connected() and d.bonds():
+                    up = True
+                    break
+                time.sleep(1)
+            d.close()
+        except (SerialError, OSError) as e:
+            log(f"soak: board: {e}")
+            return 2
+        if not up:
+            log(f"soak: no BLE link to {name!r}: no session (the suite runs pair and mend links)")
+            return 0
+        host = socket.gethostname().split(".")[0]
+        slug = re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-") or "board"
+        out = RESULTS / f"{host}-{slug}-{started:%Y%m%dT%H%M%SZ}"
+        out.mkdir(parents=True)
+        commit = subprocess.run(
+            ["git", "rev-parse", "--short", "HEAD"], cwd=HERE, capture_output=True, text=True
+        ).stdout.strip()
+        meta = {
+            "started": started.replace(microsecond=0).isoformat(),
+            "commit": commit,
+            "board": name,
+            "port": a.port,
+            "desktop": True,
+        }
+        (out / "session.json").write_text(json.dumps(meta, indent=2) + "\n")
+        log(f"soak: {name} ({cfg.get('profile')}) on {a.port}, {a.soak_min:g} min: {out.name}")
+        cmd = [
+            sys.executable,
+            "-m",
+            "pytest",
+            "soak/test_mac_soak.py",
+            "--no-flash",
+            f"--port={a.port}",
+            f"--profile={cfg.get('profile')}",
+            "-p",
+            "no:cacheprovider",
+            "-q",
+            "-rs",
+        ]
+        env = dict(
+            os.environ,
+            HIL_SOAK_DIR=str(out),
+            HIL_SOAK_RUNS="1",
+            HIL_SOAK_RUN_S=str(round(a.soak_min * 60)),
+            PYTHONUNBUFFERED="1",
+        )
+        with open(out / "pytest.log", "w") as f:
+            try:
+                rc = subprocess.run(
+                    cmd,
+                    cwd=HERE,
+                    env=env,
+                    stdout=f,
+                    stderr=subprocess.STDOUT,
+                    timeout=a.soak_min * 60 + 900,
+                ).returncode
+            except subprocess.TimeoutExpired:
+                rc = "timeout"
+        lines = (out / "pytest.log").read_text().strip().splitlines()
+        # Why it didn't soak, if it said: a skip's reason (pytest -rs), else the result line.
+        said = [ln for ln in lines if ln.startswith("SKIPPED")][-1:] or lines[-1:]
+        cycles = soak_cycles(out)
+        if not cycles:
+            log(f"soak: no cycle ran (pytest {rc}: {said[0] if said else ''}); session removed")
+            shutil.rmtree(out, ignore_errors=True)
+            return 0
+        try:
+            meta = json.loads((out / "session.json").read_text())
+        except (OSError, ValueError):
+            pass
+        if not meta.get("ended"):
+            meta["ended"] = f"error: pytest exit {rc} before the session closed"
+        meta["pytest_rc"] = rc
+        (out / "session.json").write_text(json.dumps(meta, indent=2) + "\n")
+        log(f"soak: {cycles} cycle(s), ended {meta['ended']}")
+        return 0 if rc == 0 else 1
+    finally:
+        awake.terminate()
+        soak_marker(a.port).touch()
+        if out is not None:
+            ship_and_log()
 
 
 def last_run(port):
@@ -390,7 +550,24 @@ def main(argv=None):
     ap.add_argument(
         "--timeout", type=float, default=1800, help="pytest time limit, seconds (default 1800)"
     )
+    ap.add_argument(
+        "--soak-min",
+        type=float,
+        default=float(os.environ.get("HIL_UNATTENDED_SOAK_MIN", 30)),
+        help="a soak session's length, minutes, when no suite run is due (default 30, "
+        "$HIL_UNATTENDED_SOAK_MIN; 0: no soak sessions)",
+    )
+    ap.add_argument(
+        "--soak-gap",
+        type=float,
+        default=float(os.environ.get("HIL_UNATTENDED_SOAK_GAP_MIN", 30)),
+        help="minutes from the end of this port's last soak to its next, so the other boards' agents get a turn "
+        "(default 30, $HIL_UNATTENDED_SOAK_GAP_MIN)",
+    )
     ap.add_argument("--force", action="store_true", help="skip the idle and cooldown checks")
+    ap.add_argument(
+        "--soak", action="store_true", help="a soak session now: no idle, cooldown or gap check"
+    )
     ap.add_argument("--dry-run", action="store_true", help="check whether it would run, then stop")
     ap.add_argument(
         "--ship-only",
@@ -412,6 +589,19 @@ def main(argv=None):
             return 2
         # A run's own shipping stays best effort (one batch); this one sends everything and reports.
         return 0 if ship_and_log(drain=True) else 1
+    if not a.dry_run:
+        tidy_sessions()
+    if a.soak:
+        if not a.port:
+            log("no port: set HIL_PORT (install-agent.sh --port)")
+            return 2
+        if a.soak_min <= 0:
+            log("--soak-min is 0: soak sessions are off")
+            return 2
+        if a.dry_run:
+            log(f"would soak now on {a.port}")
+            return 0
+        return soak(a)
 
     marker = force_marker(a.port)
     if (
@@ -420,26 +610,36 @@ def main(argv=None):
         marker.unlink(missing_ok=True)
         log("forced once (install-agent.sh --kick --now): no idle or cooldown check")
         a.force = True
+
+    def skip(msg):
+        log(f"{msg}: skip")
+        if not a.dry_run:
+            ship_and_log(only_if_pending=True)
+        return 0
+
+    soak_now = False
     if not a.force:
         last = last_start(a.port)
         now = datetime.datetime.now(datetime.timezone.utc)
-        if last and now - last < datetime.timedelta(hours=a.cooldown):
-            log(f"last run started {last:%Y-%m-%d %H:%M}Z, under {a.cooldown:g} h ago: skip")
-            if not a.dry_run:
-                ship_and_log(only_if_pending=True)
-            return 0
+        # No suite run due: a soak session instead, if soak sessions are on and this port has had its gap.
+        soak_now = bool(last and now - last < datetime.timedelta(hours=a.cooldown))
+        if soak_now:
+            why = f"last run started {last:%Y-%m-%d %H:%M}Z, under {a.cooldown:g} h ago"
+            if a.soak_min <= 0:
+                return skip(why)
+            if not soak_due(a.port, a.soak_gap):
+                return skip(f"{why}, and this port's last soak ended under {a.soak_gap:g} min ago")
         idle = idle_seconds()
         if idle is None or idle < a.idle * 60:
-            log(f"Mac in use (idle {idle or 0:.0f} s, need {a.idle:g} min): skip")
-            if not a.dry_run:
-                ship_and_log(only_if_pending=True)
-            return 0
+            return skip(f"Mac in use (idle {idle or 0:.0f} s, need {a.idle:g} min)")
     if not a.port:
         log("no port: set HIL_PORT (install-agent.sh --port)")
         return 2
     if a.dry_run:
-        log(f"would run now on {a.port}")
+        log(f"would {'soak' if soak_now else 'run the suite'} now on {a.port}")
         return 0
+    if soak_now:
+        return soak(a)
 
     started = datetime.datetime.now(datetime.timezone.utc)
     out = RESULTS / started.strftime("%Y%m%dT%H%M%SZ")

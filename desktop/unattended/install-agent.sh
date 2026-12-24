@@ -2,6 +2,7 @@
 # Install, kick or remove the launchd agent that runs desktop/unattended.py on macOS.
 #
 #   unattended/install-agent.sh --port /dev/cu.usbmodem11101 [--every 15] [--idle 15] [--cooldown 4]
+#                               [--soak-min 30] [--soak-gap 30]
 #                               [--unity-probe <UnityProbe.app>] [--markers "<pytest -m>"]
 #                               [--copy-to <host:dir>] [--copy-key <ssh key>] [--host-id <name>] [--board <id>]
 #                               [--no-relay]
@@ -21,6 +22,8 @@
 # host and key, KeepAlive) runs only /usr/bin/ssh as a master connection there, and the agent's rsync goes through
 # its socket (HIL_RESULTS_SSH_RELAY). --no-relay leaves it out (a destination off the LAN). A relay no agent ships
 # through any more is removed.
+# --soak-min / --soak-gap: between suite runs (--cooldown), an idle Mac runs soak sessions of --soak-min minutes
+# (0: none), each port at most once every --soak-gap minutes after its last (unattended.py "A soak session").
 # --board <id> gives a board its own agent (label and log suffixed with it), one per board and port; pass the same
 # --board to --kick / --status / --uninstall. The agents share unattended.py's lock, so runs never overlap.
 # --now leaves a one-shot marker for this agent's port that unattended.py consumes: the run happens even while the
@@ -32,7 +35,7 @@ PY="$DESKTOP/.venv/bin/python"
 LOGDIR="$HOME/Library/Logs/esp32-ble-gamepad-hil"
 DOMAIN="gui/$(id -u)"
 
-port=${HIL_PORT:-} every=15 idle=15 cooldown=4 unity=${HIL_UNITY_PROBE:-} markers="" action=install
+port=${HIL_PORT:-} every=15 idle=15 cooldown=4 soak_min=30 soak_gap=30 unity=${HIL_UNITY_PROBE:-} markers="" action=install
 copy_to=${HIL_RESULTS_COPY_TO:-} copy_key=${HIL_RESULTS_COPY_KEY:-} host_id=${HIL_RESULTS_HOST_ID:-} board="" now=0
 relay=1
 while (($#)); do
@@ -41,6 +44,8 @@ while (($#)); do
     --every) every=$2; shift 2 ;;
     --idle) idle=$2; shift 2 ;;
     --cooldown) cooldown=$2; shift 2 ;;
+    --soak-min) soak_min=$2; shift 2 ;;
+    --soak-gap) soak_gap=$2; shift 2 ;;
     --unity-probe) unity=$2; shift 2 ;;
     --markers) markers=$2; shift 2 ;;
     --copy-to) copy_to=$2; shift 2 ;;
@@ -52,7 +57,7 @@ while (($#)); do
     --now) now=1; shift ;;
     --status) action=status; shift ;;
     --uninstall) action=uninstall; shift ;;
-    -h | --help) sed -n '2,27p' "$0"; exit 0 ;;
+    -h | --help) sed -n '2,30p' "$0"; exit 0 ;;
     *) echo "install-agent: unknown arg $1" >&2; exit 2 ;;
   esac
 done
@@ -63,6 +68,9 @@ PLIST="$HOME/Library/LaunchAgents/$LABEL.plist"
 LOG="$LOGDIR/agent${board:+-$board}.log"
 # Checked before the plist is rewritten: a bad value must not leave it half-written.
 [[ $every =~ ^[1-9][0-9]*$ ]] || { echo "install-agent: --every wants whole minutes, got '$every'" >&2; exit 2; }
+for v in "$soak_min" "$soak_gap"; do
+  [[ $v =~ ^[0-9]+$ ]] || { echo "install-agent: --soak-min / --soak-gap want whole minutes, got '$v'" >&2; exit 2; }
+done
 
 AGENTS="$HOME/Library/LaunchAgents"
 RELAY_PREFIX=local.esp32-ble-gamepad-hil.desktop.ship-relay
@@ -203,6 +211,8 @@ cat >"$PLIST" <<EOF
 $(env_entry HIL_PORT "$port")
 $(env_entry HIL_UNATTENDED_IDLE_MIN "$idle")
 $(env_entry HIL_UNATTENDED_COOLDOWN_H "$cooldown")
+$(env_entry HIL_UNATTENDED_SOAK_MIN "$soak_min")
+$(env_entry HIL_UNATTENDED_SOAK_GAP_MIN "$soak_gap")
 $(env_entry HIL_UNITY_PROBE "$unity")
 $(env_entry HIL_UNATTENDED_MARKERS "$markers")
 $(env_entry HIL_RESULTS_COPY_TO "$copy_to")
