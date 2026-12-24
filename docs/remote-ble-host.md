@@ -303,7 +303,7 @@ so the two never run at once (a lock per board is a `docs/TODO.md` follow-up).
   is still being written.
 - **One report**: each session's lane is `<host>/<adapter>/<board>`, so
   `soak.py report` on the rig counts both hosts. The Total line reads "on 3
-  board(s) and 2 host(s)", and a "By host" section puts them side by side.
+  board(s) and 2 host(s) (mimir-u26, rp3b-ble-hil)", and a "By host" section puts them side by side.
   A session that couldn't be collected (the copy failed) stays in the Pi's
   `/tmp/esp32-hil-soak-remote/running/` and is collected by the next one.
 - **Pairing**: the rig's BlueZ forgets the board for the session
