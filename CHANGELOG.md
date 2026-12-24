@@ -42,8 +42,8 @@ What a bump means:
 - **A macOS soak session, in line with the rig's and the Pi's.** The idle soak's session (its cycles, rows,
   `session.json` and end rules) moves into `host/hil/soakcycle.py`, which each BLE host drives through a link of
   its own: `host/soak/test_idle_soak.py` is the BlueZ one (evdev, hidraw, D-Bus GATT, the kept-bond reconnect),
-  unchanged in what it does, and `desktop/soak/test_mac_soak.py` the macOS one (hidapi, bleak; no kept-bond
-  reconnect, which macOS can't do for a BLE HID link). Between suite runs, `desktop/unattended.py` runs a soak
+  unchanged in what it does, and `desktop/soak/test_mac_soak.py` the macOS one (hidapi, bleak; its kept-bond
+  reconnect is dropped from the board's side, above, since macOS can't drop a BLE HID link). Between suite runs, `desktop/unattended.py` runs a soak
   session on an idle Mac (`--soak-min`, default 30; `--soak-gap` per port, default 30; `install-agent.sh` passes
   both), only with the board on serial and its link up, and stops when someone uses the Mac. Sessions ship with the
   runs; on the tester, `tester/soak-scheduler.sh` files them into the soak records with the new

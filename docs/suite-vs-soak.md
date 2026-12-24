@@ -6,13 +6,13 @@ that takes turns with it ([remote-ble-host.md](remote-ble-host.md)), and a Mac (
 
 | | Suite run | Soak session |
 |---|---|---|
-| What it runs | the whole pytest suite once: HID layout, SDL, GATT, battery, reports, the profile's own checks | one short cycle, repeated about once a minute for the session (default 30 min) |
+| What it runs | the whole pytest suite once: HID layout, SDL, GATT, battery, reports, the profile's own checks | one short cycle, repeated about once a minute for the session: 60 min by default from `tester/soak-scheduler.sh` (`SOAK_RUN_MIN`), 15 from `tester/idle-soak.sh` run by hand (`--run-min`), 30 on a Mac (`--soak-min`) |
 | Each test or cycle | pass, fail or skip, with the reason | paced button / axis / hat input timed to the host, a `STATS?` sample (heap, uptime, links), a battery level read back, the Output / Feature round trip on a profile that has them, an idle wait on the open link, and a kept-bond reconnect every few cycles where the host can do one |
 | Result | JUnit XML, `observations.json`; on a Mac one line in `runs.jsonl` | `session.json` and `soak.csv` (a row per cycle), `summary.md`; filed into day records by `host/hil/soak.py` |
 | Read as | pass / fail per test | trends: heap and lowest heap, latency p50 / p99, dropped events, link drops, reconnects, board temperature, the host's `bluetoothd` memory, card writes |
 | Catches | a broken feature, a wrong layout, a failure that shows once in many runs | slow leaks, heap fragmentation, drift, reconnects that fail on the hundredth try, a board that restarts |
 | Firmware | the rig flashes every profile × board in the run; a Mac uses what's on the board | one profile per session (the tester's `SOAK_PROFILE`; a Mac: what's on the board) |
-| Pairing | pairs or mends the link as it starts | needs the link already up, and never pairs |
+| Pairing | pairs or mends the link as it starts | Linux: pairs as it starts if it must (a new or changed layout), then keeps the bond through the session's reconnects. Mac: needs the link already up, and never pairs |
 | Gives way | holds the rig lock for the run | stops between cycles when a run asks for the rig (or, on a Mac, when someone uses it), and ends "preempted" |
 
 ## When each runs
@@ -28,7 +28,9 @@ that takes turns with it ([remote-ble-host.md](remote-ble-host.md)), and a Mac (
 - **No host-side disconnect.** macOS can't drop one BLE HID link short of Forget, so the Mac's kept-bond reconnect
   is dropped from the board's side (an `ALLOW` list that leaves the Mac out, then the board's own list back) and
   macOS brings the link back by itself. Linux hosts drop it themselves (BlueZ's `Disconnect`). Both keep the
-  bond and time the reconnect from the drop's end to input flowing again.
+  bond, but time different spans: the Mac from the accept list put back to the HID device open again, Linux from
+  its connect (a few seconds after the drop) to the evdev node attached and the bond checked. Neither waits for
+  input, so compare `reconnect_s` within one kind of host, not across them.
 - **Best effort.** Sessions run only while the Mac sits idle, and stop when someone uses it, so a Mac's hours are
   fewer and more broken up than the tester's. `soak.py report` lists such hosts on a "Desktop hosts" line.
 
