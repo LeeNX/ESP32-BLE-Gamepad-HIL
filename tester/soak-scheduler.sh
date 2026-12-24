@@ -19,10 +19,15 @@
 #                                           CI checkout's: ~/ESP32-BLE-Gamepad-HIL/hil_config.local.toml)
 #   SOAK_ROOT=                              where sessions go (idle-soak.sh --root; blank: its default, /tmp, which a
 #                                           reboot empties). A host with an SSD can keep them, e.g. ~/soak-sessions
-#   SOAK_RUNNER=tester/idle-soak.sh         what runs the session (a test stand-in)
+#   SOAK_HOSTS=local                        the BLE hosts that take turns: "local" is this rig's own adapter; any
+#                                           other is a remote host's ssh destination (e.g. hil-arm64, CI's Pi), whose
+#                                           sessions tester/remote-soak.sh runs over RFC2217. Each board is soaked by
+#                                           each host in turn: (esp32dev, local), (esp32dev, hil-arm64), (esp32c3,...)
+#   SOAK_RUNNER=tester/idle-soak.sh         what runs a local session (a test stand-in)
+#   SOAK_REMOTE_RUNNER=tester/remote-soak.sh   what runs a remote host's session (a test stand-in)
 #
 # Exits 0 when it starts nothing (disabled, busy, someone waiting, cooling down): the usual case. Otherwise it
-# becomes tester/idle-soak.sh, and exits with its code (75: the rig was taken first).
+# becomes tester/idle-soak.sh (or tester/remote-soak.sh), and exits with its code (75: the rig was taken first).
 set -uo pipefail
 cd "$(dirname "$0")/.." || exit 2
 REPO=$(pwd)
@@ -33,7 +38,7 @@ dry=0
 : "${SOAK_ENABLED:=1}" "${SOAK_BOARDS:=esp32dev esp32c3 esp32s3}" "${SOAK_PROFILE:=maxfeat}"
 : "${SOAK_BUNDLES:=$HOME/hil-bundles}" "${SOAK_RUN_MIN:=60}" "${SOAK_RUNS:=1}" "${SOAK_COOLDOWN_MIN:=5}"
 : "${SOAK_UPDATE:=1}" "${SOAK_BRANCH:=main}" "${SOAK_CONFIG:=}" "${SOAK_RUNNER:=$REPO/tester/idle-soak.sh}"
-: "${SOAK_ROOT:=}"
+: "${SOAK_ROOT:=}" "${SOAK_HOSTS:=local}" "${SOAK_REMOTE_RUNNER:=$REPO/tester/remote-soak.sh}"
 SOAK_ROOT=${SOAK_ROOT/#\~/$HOME}
 root_args=()
 [ -n "$SOAK_ROOT" ] && root_args=(--root "$SOAK_ROOT")
@@ -48,17 +53,25 @@ say() { echo "soak-scheduler: $*"; }
 # Busy, someone waiting, or cooling down after CI: nothing to do this time.
 why=$(python3 host/hil/soak.py should-start --cooldown-min "$SOAK_COOLDOWN_MIN") || { say "not starting: $why"; exit 0; }
 
-# The next board in the rotation that has a bundle to soak.
+# The next lane (board, host) in the rotation whose board has a bundle to soak. The rotation file holds the last
+# one: "<board>" for this rig's own adapter (as it always has), "<board> <host>" for a remote host.
 read -r -a boards <<<"$SOAK_BOARDS"
 [ ${#boards[@]} -gt 0 ] || { say "SOAK_BOARDS is empty"; exit 2; }
-last=$(cat "$ROTATION" 2>/dev/null || true)
-start=0
-for i in "${!boards[@]}"; do
-  [ "${boards[$i]}" = "$last" ] && start=$(((i + 1) % ${#boards[@]}))
+read -r -a hosts <<<"$SOAK_HOSTS"
+[ ${#hosts[@]} -gt 0 ] || hosts=(local)
+lanes=()
+for b in "${boards[@]}"; do
+  for h in "${hosts[@]}"; do lanes+=("$b $h"); done
 done
-board='' bundle=''
-for ((k = 0; k < ${#boards[@]}; k++)); do
-  b=${boards[$(((start + k) % ${#boards[@]}))]}
+read -r last_b last_h < "$ROTATION" 2>/dev/null || true
+last="${last_b:-} ${last_h:-local}"
+start=0
+for i in "${!lanes[@]}"; do
+  [ "${lanes[$i]}" = "$last" ] && start=$(((i + 1) % ${#lanes[@]}))
+done
+board='' bundle='' host=''
+for ((k = 0; k < ${#lanes[@]}; k++)); do
+  read -r b h <<<"${lanes[$(((start + k) % ${#lanes[@]}))]}"
   # Newest complete one: CI leaves one per board and profile, but a hand-copied or half-written one may sit beside it.
   # shellcheck disable=SC2012  # bundle dir names are <board>-<profile>-<hash>: plain words
   while read -r cand; do
@@ -68,14 +81,16 @@ for ((k = 0; k < ${#boards[@]}; k++)); do
     fi
   done < <(ls -1dt "$SOAK_BUNDLES/$b-$SOAK_PROFILE-"*/ 2>/dev/null)
   if [ -n "$bundle" ]; then
-    board=$b
+    board=$b host=$h
     break
   fi
   say "no $SOAK_PROFILE bundle for $b in $SOAK_BUNDLES; skipping it"
 done
 [ -n "$board" ] || { say "no board has a $SOAK_PROFILE bundle in $SOAK_BUNDLES"; exit 0; }
 
-say "starting: $board, $SOAK_RUNS x $SOAK_RUN_MIN min, bundle $(basename "$bundle") ($why)"
+from=''
+[ "$host" = local ] || from=" from $host"
+say "starting: $board$from, $SOAK_RUNS x $SOAK_RUN_MIN min, bundle $(basename "$bundle") ($why)"
 if [ "$dry" = 1 ]; then
   say "dry run: not starting"
   exit 0
@@ -95,7 +110,13 @@ if [ -n "$SOAK_CONFIG" ] && [ ! -e hil_config.local.toml ]; then
   ln -s "$SOAK_CONFIG" hil_config.local.toml || { say "can't link $SOAK_CONFIG"; exit 2; }
 fi
 
-mkdir -p "$CACHE" && echo "$board" >"$ROTATION"
+if [ "$host" = local ]; then
+  runner=("$SOAK_RUNNER")
+  mkdir -p "$CACHE" && echo "$board" >"$ROTATION"
+else
+  runner=("$SOAK_REMOTE_RUNNER" --host "$host")
+  mkdir -p "$CACHE" && echo "$board $host" >"$ROTATION"
+fi
 HIL_RUN_WHO="idle-soak timer@$(hostname -s)"
 # Under systemd stdout is the journal, not a terminal: unbuffered, each cycle's line lands when it happens, not all
 # at the end of the session.
@@ -103,5 +124,5 @@ export HIL_RUN_WHO PYTHONUNBUFFERED=1
 # The unit has no start timeout (sessions are as long as the settings say): a session that hangs is stopped here, 30 min
 # past its planned length.
 limit_min=$((SOAK_RUNS * SOAK_RUN_MIN + 30))
-exec timeout --kill-after=2m "${limit_min}m" "$SOAK_RUNNER" --board "$board" --bundle "$bundle" --profile "$SOAK_PROFILE" \
+exec timeout --kill-after=2m "${limit_min}m" "${runner[@]}" --board "$board" --bundle "$bundle" --profile "$SOAK_PROFILE" \
   --runs "$SOAK_RUNS" --run-min "$SOAK_RUN_MIN" "${root_args[@]}"
