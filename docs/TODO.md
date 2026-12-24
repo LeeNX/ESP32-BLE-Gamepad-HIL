@@ -35,14 +35,17 @@ and the SInput lanes cover the SInput-only features. What's left:
     <host>` dropped the other host in 0.02–0.22 s, keeping its bond, and the
     chosen host reconnected by itself. 5 of 6 switches took 0.46–2.33 s in
     all, one 6.27 s. Both bonds stayed on the board.
-  - **But not exclusive.** In one of five checks the shut-out host also
-    reported itself connected. The library keeps advertising while a host is
-    connected (up to `CONFIG_BT_NIMBLE_MAX_CONNECTIONS`, 3), and the accept
-    list only goes into the controller once nothing is connected, so a
-    shut-out host can connect and is dropped by `hil_runner` within about
-    50 ms, again and again while it retries. Fix: one connection at a time
-    (`MAX_CONNECTIONS=1`), or the accept list as an advertising filter while
-    connected.
+  - **Exclusive on the board; the hosts' view lags.** In a second trial
+    (6 switches, each held 8 s) the board counted exactly one new connection
+    per switch (`STATS?` `links`), yet the host just shut out still read
+    itself connected for up to about 1 s of the hold in 5 of the 6. So the
+    overlap is the host's own state catching up, not a second link. Still
+    worth closing for a real feature: the library keeps advertising while a
+    host is connected (up to `CONFIG_BT_NIMBLE_MAX_CONNECTIONS`, 3) and the
+    accept list only goes into the controller once nothing is connected, so a
+    shut-out host could connect and be dropped by `hil_runner` within about
+    50 ms. One connection at a time (`MAX_CONNECTIONS=1`), or the accept list
+    as an advertising filter while connected, rules that out.
 
   What a real feature needs, in the library, with a HIL lane on the tester
   plus the Pi 3B+ (both reach the rig's boards):
