@@ -213,8 +213,13 @@ jobs:
           args=()
           for pair in x64:hil-results arm64:hil-results-arm64 bp32:hil-results-bp32; do
             job=${pair%%:*} name=${pair#*:}
-            aid=$(gh api "repos/${{ github.repository }}/actions/runs/$id/artifacts" --paginate \
-                    --jq ".artifacts[] | select(.name == \"$name\" and (.expired | not)) | .id" | sort -n | tail -n 1)
+            # A failed listing loses only this artifact, not the ones already downloaded (set -e would end the step).
+            if ! aids=$(gh api "repos/${{ github.repository }}/actions/runs/$id/artifacts" --paginate \
+                          --jq ".artifacts[] | select(.name == \"$name\" and (.expired | not)) | .id"); then
+              echo "::warning::couldn't list validation run $id's artifacts -- 'Tested on' leaves out $job"
+              continue
+            fi
+            aid=$(printf '%s\n' "$aids" | sort -n | tail -n 1)
             if [ -z "$aid" ] || ! gh api "repos/${{ github.repository }}/actions/artifacts/$aid/zip" \
                                      > "dist/validation/$name.zip"; then
               echo "::warning::validation run $id has no $name artifact -- 'Tested on' leaves out $job"
@@ -321,13 +326,34 @@ jobs:
           cpu=$(sed -n "s/^model name[[:space:]]*: //p" /proc/cpuinfo | head -n 1 | sed -E "s/\((R|TM)\)//g; s/ CPU @.*//")
           [ -n "$cpu" ] || cpu=$(tr -d "\0" < /proc/device-tree/model 2>/dev/null)
           bz=$(bluetoothctl --version 2>/dev/null); bz=${bz#bluetoothctl: }
-          # The adapter the soak used, from the lane in its newest session record, a running one or a filed day
-          # .jsonl (<host>/<hciN>/<board>, as
-          # bluetooth.adapter() picked it: HIL_BT_ADAPTER or the sole one), not a guess at hci0. None found leaves the
-          # adapter out. (No apostrophes in here: this script is single-quoted.)
-          f=$(find "$root" \( -name session.json -o -name "*.jsonl" \) -printf "%T@ %p\n" 2>/dev/null | sort -n \
-                | tail -n 1 | cut -d" " -f2-)
-          hci=$( [ -n "$f" ] && grep -oE "/hci[0-9]+/" "$f" | tail -n 1 | tr -d /)
+          # The adapter the tester soaked on, from the lane (<host>/<hciN>/<board>, as bluetooth.adapter() picked it:
+          # HIL_BT_ADAPTER or the sole one) of the latest-started session record whose host is this one: a running
+          # session.json or a record in the last few day .jsonl files. Not a remote host turn (its hciN is its own),
+          # not a guess at hci0; none found leaves the adapter out. (No apostrophes in here: this script is
+          # single-quoted.)
+          hci=$(python3 - "$root" "$(hostname -s)" 2>/dev/null <<"PY"
+          import glob, json, os, re, sys
+          root, me = sys.argv[1], sys.argv[2]
+          metas = []
+          for f in glob.glob(os.path.join(root, "running", "*", "session.json")):
+              try:
+                  metas.append(json.load(open(f)))
+              except (OSError, ValueError):
+                  pass
+          for f in sorted(glob.glob(os.path.join(root, "[0-9]*", "[0-9]*", "*.jsonl")))[-3:]:
+              for ln in open(f, errors="replace"):
+                  try:
+                      metas.append(json.loads(ln).get("meta") or {})
+                  except ValueError:
+                      pass
+          best = ("", "")
+          for m in metas:
+              parts = str(m.get("lane") or "").split("/")
+              if len(parts) == 3 and parts[0].split(".")[0] == me and re.fullmatch(r"hci[0-9]+", parts[1]):
+                  best = max(best, (str(m.get("started") or ""), parts[1]))
+          print(best[1])
+          PY
+          )
           ad=""
           if [ -n "$hci" ] && [ -e "/sys/class/bluetooth/$hci/device" ]; then
             usb=$(readlink -f "/sys/class/bluetooth/$hci/device")/..
@@ -371,16 +397,29 @@ jobs:
             [ -n "$others" ] && timer="$timer, taking turns with $others"
             timer=" Its timer, as set at this release, soaks $timer."
           fi
-          # Which hosts the sessions came from: the report counts and names them on its Total line (soak.py,
-          # from each session lane, <host>/<adapter>/<board>), so the notes follow the sessions, not the settings.
-          n_hosts=$(printf '%s\n' "$out" | sed -n 's/^\*\*Total:\*\* .* board(s) and \([0-9]*\) host(s).*/\1/p' | head -n 1)
-          if [ "${n_hosts:-1}" -gt 1 ]; then
-            where="on the tester's own Bluetooth adapter (the BLE host \`hil.yml\`'s x64 job uses) and, taking turns"
-            where="$where with it, from the arm64 Raspberry Pi, which reaches the rig's boards over RFC2217 as its CI"
-            where="$where checks do (that machine is under Tested on). The macOS desktop runs aren't in these numbers."
+          # Which hosts the sessions came from: the report names them on its Total line (soak.py, from each session
+          # lane, <host>/<adapter>/<board>, counting a host only once it has a cycle), so the notes follow the
+          # sessions, not the settings. A report from before soak.py named hosts names none: the tester only.
+          names=$(printf '%s\n' "$out" | sed -n 's/^\*\*Total:\*\* .* board(s) and [0-9]* host(s) (\([^)]*\)).*/\1/p' \
+                    | head -n 1)
+          names=${names//, /$'\n'}
+          mine=0 others=0
+          while IFS= read -r n; do
+            [ -n "$n" ] || continue
+            if [ "$n" = "$h_name" ]; then mine=1; else others=$((others + 1)); fi
+          done <<< "$names"
+          tester="the tester's own Bluetooth adapter (the BLE host \`hil.yml\`'s x64 job uses)"
+          remote="the arm64 Raspberry Pi, which reaches the rig's boards over RFC2217 as its CI checks do (that"
+          remote="$remote machine is under Tested on)"
+          if [ "$others" -eq 0 ]; then
+            where="on $tester. Only that host soaked: the arm64 Raspberry Pi's CI checks and the macOS desktop runs"
+            where="$where aren't in these numbers."
+          elif [ "$mine" -eq 1 ]; then
+            where="on $tester and, taking turns with it, from $remote. The macOS desktop runs aren't in these numbers."
           else
-            where="on the tester's own Bluetooth adapter, the BLE host \`hil.yml\`'s x64 job uses. Only that host"
-            where="$where soaked: the arm64 Raspberry Pi's CI checks and the macOS desktop runs aren't in these numbers."
+            where="only from $remote: the tester's own adapter didn't soak in this period. The macOS desktop runs"
+            where="$where aren't in these numbers."
+            host_line=""  # the tester's line, and the tester didn't soak
           fi
           {
             echo "## Idle soak since $prev"

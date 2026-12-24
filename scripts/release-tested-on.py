@@ -112,9 +112,10 @@ def arm64(d):
     return f"BlueZ on {arch} Linux", detail, host, 1
 
 
-def bp32(d):
-    """(platform, detail, host line, machines) for the observer matrix's Bluepad32 lanes, or None. Its BlueZ lanes run on
-    the rig, which the x64 entry already names."""
+def bp32(d, rig_listed=True):
+    """[entries] for the observer matrix: (platform, detail, host line, machines) for its Bluepad32 lanes. Its BlueZ
+    lanes run on the rig: a note on that entry when the x64 entry names the rig (rig_listed), else an entry of their
+    own, so the rig is still counted as a host and a machine."""
     cells, skipped = [], []
     for ln in _lines(d / "matrix-verdicts.md"):
         if m := re.match(r"(PASS|FAIL|INFO) observer=(\S+) profile=(\S+) lane=(\S+)", ln):
@@ -123,13 +124,25 @@ def bp32(d):
         elif m := re.match(r"SKIP ([\w-]+)/([\w-]+):", ln):
             skipped.append(m.groups())
     lanes = [c for c in cells if c[3] == "bp32"]
+    # the rig's own lanes: BlueZ pass/fail cells, and SDL3 comparisons, which are INFO lines (gaps, not verdicts)
+    bluez = [c for c in cells if c[3] == "bluez" and c[0] != "INFO"]
+    rig_bluez = None
+    if not rig_listed and bluez:
+        n_ok = sum(c[0] == "PASS" for c in bluez)
+        # the matrix job runs on the rig, and its artifact carries the rig's host-env.json too
+        env = _env(d / "host-env.json")
+        arch = ((env or {}).get("static") or {}).get("arch") or "x86_64"
+        rig_bluez = (
+            f"BlueZ on {arch} Linux",
+            f"the observer matrix's {_n(len(bluez), 'BlueZ lane')} on the rig, {_count(n_ok, len(bluez))}",
+            _host(env),
+            1,
+        )
     if not lanes and not skipped:
-        return None
+        return [rig_bluez] if rig_bluez else []
     observers = sorted({c[1] for c in lanes} | {o for o, _ in skipped})
     profiles = sorted({c[2] for c in lanes} | {p for _, p in skipped})
     oks = sum(c[0] == "PASS" for c in lanes)
-    # the rig's own lanes: BlueZ pass/fail cells, and SDL3 comparisons, which are INFO lines (gaps, not verdicts)
-    bluez = [c for c in cells if c[3] == "bluez" and c[0] != "INFO"]
     # an SDL3 INFO line is a comparison only when it says SDL3 COMPARE; SKIP, ERROR or "no result" is an attempt
     sdl3 = [c for c in cells if c[3] == "sdl3" and "SDL3 COMPARE" in c[5]]
     sdl3_not = sum(c[3] == "sdl3" and "SDL3 COMPARE" not in c[5] for c in cells)
@@ -143,7 +156,7 @@ def bp32(d):
         names = ", ".join(f"{o}/{p}" for o, p in sorted(set(skipped)))
         detail += f"; {_n(len(set(skipped)), 'cell')} skipped ({names})"
     rig = []
-    if bluez:
+    if bluez and rig_listed:
         rig.append(
             f"{_n(len(bluez), 'BlueZ lane')}, {_count(sum(c[0] == 'PASS' for c in bluez), len(bluez))}"
         )
@@ -158,7 +171,7 @@ def bp32(d):
         if version
         else "Bluepad32 on the ESP32 observers"
     )
-    return "Bluepad32 on ESP32", detail, host, len(observers)
+    return [("Bluepad32 on ESP32", detail, host, len(observers)), rig_bluez]
 
 
 def render(run_url, sha, entries):
@@ -188,11 +201,12 @@ def main(argv=None):
     ap.add_argument("--arm64", type=Path)
     ap.add_argument("--bp32", type=Path)
     a = ap.parse_args(argv)
-    entries = [
-        x64(a.x64) if a.x64 else None,
-        arm64(a.arm64) if a.arm64 else None,
-        bp32(a.bp32) if a.bp32 else None,
-    ]
+    rig = x64(a.x64) if a.x64 else None
+    entries = [rig, arm64(a.arm64) if a.arm64 else None]
+    if a.bp32:
+        obs, *rig_bluez = bp32(a.bp32, rig_listed=rig is not None) or [None]
+        # the rig first, as the x64 entry would be
+        entries = [*rig_bluez, *entries, obs]
     sys.stdout.write(render(a.run_url, a.sha, entries))
 
 
