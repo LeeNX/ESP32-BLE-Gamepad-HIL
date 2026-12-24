@@ -30,12 +30,18 @@ ROOT = "/srv/hil-results"
 _COUNTS = re.compile(r"(\d+) (passed|failed|errors?|skipped|xfailed|xpassed)")
 
 
+class Unreadable(Exception):
+    pass
+
+
 def _runs(path):
+    """The file's runs; a line that doesn't parse is skipped. A file there but unreadable raises Unreadable: a
+    permissions gap must not read as a host with no runs."""
     out = []
     try:
         lines = path.read_text(errors="replace").splitlines()
-    except OSError:
-        return out
+    except OSError as e:
+        raise Unreadable(f"can't read {path} ({e.strerror or e})") from e
     for ln in lines:
         try:
             r = json.loads(ln)
@@ -47,13 +53,15 @@ def _runs(path):
 
 
 def classify(r):
-    """'passed' | 'failed' | 'errored' (counted), or 'no board' | 'no link' | 'no tests' (left out)."""
+    """'passed' | 'failed' | 'errored' (counted), or 'no board' | 'no link' | 'no tests' (left out). No pytest exit
+    code at all is 'no tests': the run stopped after its link came up but before pytest (a pytest timeout has rc 2,
+    which counts as errored)."""
     if not r.get("board"):
         return "no board"
     if r.get("link") in (None, "", "down"):
         return "no link"
     rc = r.get("pytest_rc")
-    if rc == 5:
+    if rc is None or rc == 5:
         return "no tests"
     if rc == 0:
         return "passed"
@@ -113,10 +121,6 @@ def _n(n, word):
     return f"{n} {word}" + ("" if n == 1 else "s")
 
 
-class Unreadable(Exception):
-    pass
-
-
 def _readable(d):
     return os.access(d, os.R_OK | os.X_OK)
 
@@ -129,6 +133,8 @@ def report(root, since=None):
     if shut:
         raise Unreadable("can't read " + ", ".join(str(d) for d in sorted(shut)))
     after = _when(since) if since else None
+    if since and not after:
+        raise ValueError(f"--since {since!r} isn't an ISO time")
     hosts = []
     for f in sorted(root.glob("*/*/runs.jsonl")):
         # times compared as times: a tag's date carries its own zone, a run's is UTC
@@ -147,6 +153,9 @@ def report(root, since=None):
             k = classify(r)
             total[k] = total.get(k, 0) + 1
     counted = sum(total.get(k, 0) for k in ("passed", "failed", "errored"))
+    # hosts and boards alike count once they have a counted run; a left-out-only host keeps its own section below
+    counts = ("passed", "failed", "errored")
+    live = [h for h, _, runs in hosts if any(classify(r) in counts for r in runs)]
     boards = {
         _board(r)[0]
         for _, _, runs in hosts
@@ -165,7 +174,7 @@ def report(root, since=None):
         if total.get(k)
     ]
     line = (
-        f"**Total:** {_n(counted, 'run')} counted on {_n(len(boards), 'board')} and {_n(len(hosts), 'host')}: "
+        f"**Total:** {_n(counted, 'run')} counted on {_n(len(boards), 'board')} and {_n(len(live), 'host')}: "
         f"{total.get('passed', 0)} passed, {total.get('failed', 0)} with a failed test"
     )
     if total.get("errored"):
@@ -204,9 +213,7 @@ def report(root, since=None):
                 k = classify(r)
                 c[k] = c.get(k, 0) + 1
             n = sum(c.get(k, 0) for k in ("passed", "failed", "errored"))
-            profiles = sorted(
-                {_board(r)[2] for r in rs if classify(r) in ("passed", "failed", "errored")}
-            )
+            profiles = sorted({_board(r)[2] for r in rs if classify(r) in counts} - {"?"})
             inner = ([btype] if btype != "?" else []) + (
                 [f"`{'`, `'.join(profiles)}`"] if profiles else []
             )
@@ -233,6 +240,8 @@ def main(argv=None):
     rp.add_argument("root", nargs="?", default=ROOT)
     rp.add_argument("--since", help="only runs started at or after this ISO time (a tag's date)")
     a = ap.parse_args(argv)
+    if a.since and not _when(a.since):
+        ap.error(f"--since {a.since!r} isn't an ISO time (for example 2026-12-23T13:23:01+02:00)")
     try:
         sys.stdout.write(report(a.root, a.since))
     except Unreadable as e:
