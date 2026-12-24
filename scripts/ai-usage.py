@@ -57,7 +57,7 @@ def _since(value):
     except ValueError:
         pass
     try:
-        if value.startswith("-"):
+        if not value.strip() or value.startswith("-"):
             raise ValueError(value)
         out = subprocess.run(
             ["git", "log", "-1", "--format=%cI", "--end-of-options", value],
@@ -178,7 +178,7 @@ def main():
     ap.add_argument("--markdown", action="store_true", help="a table for a PR description")
     args = ap.parse_args()
 
-    since = _since(args.since) if args.since else None
+    since = _since(args.since) if args.since is not None else None  # "" is refused, not "no cutoff"
     env = os.environ.get("CLAUDE_CODE_SESSION_ID")
     sessions, files, problems = _transcripts(args.session or ([env] if env else []))
     for session in sessions:
