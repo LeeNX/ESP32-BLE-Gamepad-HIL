@@ -190,6 +190,9 @@ def render(run_url, sha, entries):
     # is still listed, for what it says, but not counted
     platforms = list(dict.fromkeys(p for p, _, _, n in entries if n))
     machines = sum(n for _, _, _, n in entries)
+    # nothing ran anywhere (each job stopped after recording its host): no section, rather than "0 machines"
+    if not machines:
+        return ""
     run_id = run_url.rstrip("/").rsplit("/", 1)[-1]
     out = [
         "## Tested on",
@@ -214,7 +217,14 @@ def main(argv=None):
     rig = x64(a.x64) if a.x64 else None
     entries = [rig, arm64(a.arm64) if a.arm64 else None]
     if a.bp32:
-        obs, *rig_bluez = bp32(a.bp32, rig_listed=rig is not None) or [None]
+        # the rig is listed only if its entry ran something; an x64 entry with no result leaves it to the matrix
+        obs, *rig_bluez = bp32(a.bp32, rig_listed=bool(rig and rig[3])) or [None]
+        rig_bluez = [e for e in rig_bluez if e]
+        if rig_bluez and rig:
+            # one entry for the rig: its suite's missing result, then what the matrix ran on it
+            p, matrix, host, n = rig_bluez[0]
+            rig_bluez = [(p, f"{rig[1]}; {matrix}", rig[2] or host, n)]
+            entries.remove(rig)
         # the rig first, as the x64 entry would be
         entries = [*rig_bluez, *entries, obs]
     sys.stdout.write(render(a.run_url, a.sha, entries))
