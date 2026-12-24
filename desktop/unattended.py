@@ -28,6 +28,10 @@ never fails the run.
                           A remote dir must exist; user@host: (empty dir) suits a key pinned to rrsync there
     HIL_RESULTS_COPY_KEY  ssh key for that copy (default: ssh's own config)
     HIL_RESULTS_HOST_ID   this host's folder there (default: the short host name)
+    HIL_RESULTS_SSH_RELAY an ssh master's control socket to send through (install-agent.sh sets it): macOS's Local
+                          Network privacy refuses a LaunchAgent's Python, and every process it starts, any LAN
+                          connection ("No route to host"); a master that launchd starts on its own makes the
+                          connection instead, and rsync's ssh only talks to its socket
 
     .venv/bin/python unattended.py                 # what the agent runs
     .venv/bin/python unattended.py --force         # now: no idle or cooldown check (the lock still holds)
@@ -81,6 +85,9 @@ def ship():
     )
     key = os.environ.get("HIL_RESULTS_COPY_KEY", "").strip()
     ssh = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10"] + (["-i", key] if key else [])
+    relay = os.environ.get("HIL_RESULTS_SSH_RELAY", "").strip()
+    if relay:  # no socket (relay down): ssh connects by itself, which works from a shell but not from the agent
+        ssh += ["-o", f"ControlPath={relay}", "-o", "ControlMaster=no"]
     # As rsync reads it: remote only when the first colon comes before any "/" (host:dir, user@host:dir), so a local
     # path with a colon in it (/Volumes/HIL:results) stays local. launchd doesn't expand ~ in a plist's
     # EnvironmentVariables: a local destination needs it done here.

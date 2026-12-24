@@ -68,6 +68,14 @@ What a bump means:
   the results folder with every entry excluded, so it needs no particular file. A remote destination folder must
   exist already. `desktop/README.md` shows the restricted-key setup.
 
+- **Desktop agents ship their results again.** macOS's Local Network privacy refuses a LaunchAgent's Python, and
+  everything it starts, any connection to the LAN, so every ship from an agent failed with `No route to host`, while
+  the same copy worked from a shell. For a remote `--copy-to`, `install-agent.sh` now also installs a ship relay: a
+  LaunchAgent that runs only Apple's `/usr/bin/ssh` as a master connection to the destination, kept up by launchd.
+  The board agent's rsync goes through its socket (`HIL_RESULTS_SSH_RELAY`, read by `unattended.py`). One relay per
+  destination host and key; `--status` shows it; it's removed with the last agent that uses it; `--no-relay` leaves
+  it out.
+
 ## [0.16.0] — 2026-12-23
 
 Validated by the full HIL run [51148253646](https://github.com/LeeNX/ESP32-BLE-Gamepad-HIL/actions/runs/51148253646)

@@ -575,6 +575,20 @@ key>`. The key can't open a shell, read anything back, or delete. `-wo` without 
 is sent again as it grows. A remote destination folder must already exist: rsync makes only the `<host id>` folder
 inside it.
 
+**From the agent, shipping goes through a relay.** macOS's Local Network privacy refuses a LaunchAgent's Python any
+connection to the LAN, and every process it starts (rsync, ssh), with `No route to host`. It never asks, and a
+Homebrew Python's ad-hoc signature changes with each upgrade, so there's nothing to grant it. The same copy works
+from a Terminal or VS Code shell, because there the terminal app holds the permission. Apple's own programs aren't
+held back, so for a remote `--copy-to`, `install-agent.sh` also installs a ship relay: a second LaunchAgent
+(`local.esp32-ble-gamepad-hil.desktop.ship-relay.<id>`, one per destination host and key) that runs only
+`/bin/sh` and `/usr/bin/ssh -N -M`, a master connection to that host, kept up by launchd (restarted a minute after
+it drops). The
+board agent gets `HIL_RESULTS_SSH_RELAY` (the master's socket), and its rsync's ssh talks to that socket, not the
+network. `install-agent.sh --status` says whether the relay is up; its log is
+`~/Library/Logs/esp32-ble-gamepad-hil/ship-relay-<id>.log`. While it's down, the agent's copies fail and wait for a
+later one, as with the host down. `--no-relay` leaves it out, for a destination that isn't on the local network. The
+relay goes when the last agent that ships through it is uninstalled.
+
 ## Remote runs
 
 Deferred. For now a desktop tester is driven **by hand** on the box itself (or
