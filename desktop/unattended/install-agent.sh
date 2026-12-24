@@ -84,12 +84,13 @@ unload() {
     sleep 0.2
   done
   echo "install-agent: $1 still loaded 10s after bootout" >&2
+  return 1
 }
 load() {
-  unload "$1"
+  unload "$1" || return 1
   launchctl bootstrap "$DOMAIN" "$2" 2>/dev/null && return 0
   sleep 2
-  unload "$1"
+  unload "$1" || return 1
   launchctl bootstrap "$DOMAIN" "$2"
 }
 
@@ -105,7 +106,8 @@ gc_relays() {
     [[ -e $f ]] || continue
     r=$(/usr/libexec/PlistBuddy -c "Print :ProgramArguments:3" "$f" 2>/dev/null || true)
     [[ -n $r ]] && grep -qxF -- "$r" <<<"$used" && continue
-    unload "$(basename "$f" .plist)"
+    # A job launchd still runs keeps its plist and socket, so the next install's gc can try again.
+    unload "$(basename "$f" .plist)" || continue
     rm -f "$f"
     [[ -z $r ]] || rm -f "$r"
     echo "install-agent: removed $(basename "$f" .plist) (no agent ships through it)"
@@ -135,7 +137,7 @@ case $action in
       echo "no runs yet${agent_port:+ on $agent_port}"
     exit 0 ;;
   uninstall)
-    unload "$LABEL"
+    unload "$LABEL" || exit 1
     rm -f "$PLIST"
     echo "install-agent: removed $LABEL"
     gc_relays
