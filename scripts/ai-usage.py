@@ -5,15 +5,21 @@
 
 Reads the session's transcript, CLAUDE_CONFIG_DIR (default ~/.claude)/projects/*/<ID>.jsonl, and the transcripts
 of the subagents it started (<ID>/subagents/*.jsonl). The session is --session, else CLAUDE_CODE_SESSION_ID
-(which Claude Code sets in the shells it runs), else the transcript changed most recently. Each API response is
-counted once: the transcript repeats a response's usage for every content block in it.
+(which Claude Code sets in the shells it runs), else the newest transcript of this directory's project (the
+current directory or the repo's top level, never another project's). It names the session on stderr. Each API
+response is counted once: the transcript repeats a response's usage for every content block in it.
 
---since counts only responses after that time: a git ref (its committer date) or an ISO-8601 time (local time if it has no offset). For a commit,
---since HEAD counts the work after the last commit; for a PR, leave it out to count the whole session.
+--since counts only responses after that time: an ISO-8601 time (local time if it has no offset), or a git ref,
+whose whole committer second counts as before it (git keeps whole seconds, and the response that ran the commit
+is logged in that second or earlier). For a commit, --since HEAD counts the work after the last commit; for a
+PR, leave it out to count the whole session.
+
+Exits 1, printing nothing on stdout, if no usage was found or a transcript could not be read: a partial count is
+not printed as if it were whole.
 
 Prints one trailer line per model, such as
     AI-Usage: claude-opus-5-5 total=1234567 input=12 cache_write=80000 cache_read=1150000 output=4555
-or with --markdown a table for a PR description. Prints nothing (exit 1) if no usage was found.
+or with --markdown a table for a PR description.
 
 Stdlib only.
 """
@@ -21,10 +27,11 @@ Stdlib only.
 import argparse
 import json
 import os
+import re
 import subprocess
 import sys
 from collections import defaultdict
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 
 FIELDS = (
@@ -47,36 +54,58 @@ def _since(value):
     except ValueError:
         pass
     try:
+        if value.startswith("-"):
+            raise ValueError(value)
         out = subprocess.run(
-            ["git", "log", "-1", "--format=%cI", value], capture_output=True, text=True, check=True
+            ["git", "log", "-1", "--format=%cI", "--end-of-options", value],
+            capture_output=True,
+            text=True,
+            check=True,
         ).stdout.strip()
-        return _time(out)
+        # %cI is whole seconds: count the rest of that second as before the commit.
+        return _time(out) + timedelta(seconds=1) - timedelta(microseconds=1)
     except (subprocess.CalledProcessError, ValueError, OSError):
         sys.exit(f"ai-usage: --since {value!r} is neither a git ref nor an ISO-8601 time")
+
+
+def _project_dirs(projects):
+    """This directory's Claude Code project folders: the current directory's, then the repo top level's."""
+    dirs = [os.getcwd()]
+    try:
+        top = subprocess.run(
+            ["git", "rev-parse", "--show-toplevel"], capture_output=True, text=True, check=True
+        ).stdout.strip()
+        if top:
+            dirs.append(top)
+    except (subprocess.CalledProcessError, OSError):
+        pass
+    return [projects / re.sub(r"[^A-Za-z0-9]", "-", d) for d in dict.fromkeys(dirs)]
 
 
 def _transcripts(session):
     projects = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude") / "projects"
     if not session:
-        found = sorted(projects.glob("*/*.jsonl"), key=lambda p: p.stat().st_mtime)
+        found = [p for d in _project_dirs(projects) for p in d.glob("*.jsonl")]
         if not found:
-            return []
-        session = found[-1].stem
+            return session, []
+        session = max(found, key=lambda p: p.stat().st_mtime).stem
     files = []
     for main in projects.glob(f"*/{session}.jsonl"):
         files.append(main)
         files.extend(sorted((main.parent / session / "subagents").glob("*.jsonl")))
-    return files
+    return session, files
 
 
 def usage(files, since=None):
-    """{model: {field: tokens}}, each response counted once."""
+    """({model: {field: tokens}}, [unreadable paths]), each response counted once."""
     seen = set()
+    unreadable = []
     totals = defaultdict(lambda: dict.fromkeys((name for name, _ in FIELDS), 0))
     for path in files:
         try:
             lines = path.read_text(errors="replace").splitlines()
         except OSError:
+            unreadable.append(path)
             continue
         for line in lines:
             try:
@@ -99,9 +128,10 @@ def usage(files, since=None):
             row = totals[msg.get("model") or "unknown"]
             for name, field in FIELDS:
                 row[name] += int(msg["usage"].get(field) or 0)
-    return {
+    totals = {
         model: row for model, row in totals.items() if any(row.values()) and model != "<synthetic>"
     }
+    return totals, unreadable
 
 
 def _short(n):
@@ -122,8 +152,21 @@ def main():
     ap.add_argument("--markdown", action="store_true", help="a table for a PR description")
     args = ap.parse_args()
 
-    files = _transcripts(args.session or os.environ.get("CLAUDE_CODE_SESSION_ID"))
-    totals = usage(files, _since(args.since) if args.since else None)
+    since = _since(args.since) if args.since else None
+    session, files = _transcripts(args.session or os.environ.get("CLAUDE_CODE_SESSION_ID"))
+    if not files:
+        print(
+            f"ai-usage: no transcript for session {session or '(none in this project)'}",
+            file=sys.stderr,
+        )
+        return 1
+    print(f"ai-usage: session {session} ({files[0].parent.name})", file=sys.stderr)
+    totals, unreadable = usage(files, since)
+    if unreadable:
+        for path in unreadable:
+            print(f"ai-usage: cannot read {path}", file=sys.stderr)
+        print("ai-usage: the count would be partial, so nothing is printed", file=sys.stderr)
+        return 1
     if not totals:
         print("ai-usage: no usage found", file=sys.stderr)
         return 1
