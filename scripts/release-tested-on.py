@@ -118,9 +118,10 @@ def arm64(d):
 
 
 def bp32(d, rig_listed=True):
-    """[entries] for the observer matrix: (platform, detail, host line, machines) for its Bluepad32 lanes. Its BlueZ
-    lanes run on the rig: a note on that entry when the x64 entry names the rig (rig_listed), else an entry of their
-    own, so the rig is still counted as a host and a machine."""
+    """(Bluepad32 entry, rig entry) for the observer matrix, either one None: (platform, detail, host line, machines)
+    for its Bluepad32 lanes, and for its BlueZ lanes, which run on the rig: a note on the Bluepad32 entry when the x64
+    entry names the rig (rig_listed), else an entry of their own, so the rig is still counted as a host and a
+    machine."""
     cells, skipped = [], []
     for ln in _lines(d / "matrix-verdicts.md"):
         if m := re.match(r"(PASS|FAIL|INFO) observer=(\S+) profile=(\S+) lane=(\S+)", ln):
@@ -144,7 +145,7 @@ def bp32(d, rig_listed=True):
             1,
         )
     if not lanes and not skipped:
-        return [rig_bluez] if rig_bluez else []
+        return None, rig_bluez
     # the hosts: observers that ran a lane; one whose every cell was skipped is only in the skipped detail
     observers = sorted({c[1] for c in lanes})
     profiles = sorted({c[2] for c in lanes})
@@ -179,7 +180,7 @@ def bp32(d, rig_listed=True):
         if version
         else "Bluepad32 on the ESP32 observers"
     )
-    return [("Bluepad32 on ESP32", detail, host, len(observers)), rig_bluez]
+    return ("Bluepad32 on ESP32", detail, host, len(observers)), rig_bluez
 
 
 def render(run_url, sha, entries):
@@ -218,15 +219,14 @@ def main(argv=None):
     entries = [rig, arm64(a.arm64) if a.arm64 else None]
     if a.bp32:
         # the rig is listed only if its entry ran something; an x64 entry with no result leaves it to the matrix
-        obs, *rig_bluez = bp32(a.bp32, rig_listed=bool(rig and rig[3])) or [None]
-        rig_bluez = [e for e in rig_bluez if e]
+        obs, rig_bluez = bp32(a.bp32, rig_listed=bool(rig and rig[3]))
         if rig_bluez and rig:
             # one entry for the rig: its suite's missing result, then what the matrix ran on it
-            p, matrix, host, n = rig_bluez[0]
-            rig_bluez = [(p, f"{rig[1]}; {matrix}", rig[2] or host, n)]
+            p, matrix, host, n = rig_bluez
+            rig_bluez = (p, f"{rig[1]}; {matrix}", rig[2] or host, n)
             entries.remove(rig)
         # the rig first, as the x64 entry would be
-        entries = [*rig_bluez, *entries, obs]
+        entries = [rig_bluez, *entries, obs]
     sys.stdout.write(render(a.run_url, a.sha, entries))
 
 
