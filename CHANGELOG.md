@@ -35,6 +35,15 @@ What a bump means:
   time soaked, drops and reconnects, and the session table shows `board @ host`. Facts filed by an older version are
   worked out again from the day CSVs (`FACTS_V` 2).
 
+### Fixed
+
+- **Desktop result shipping works with a key pinned to rsync.** `unattended.py` created the remote folder with `ssh
+  <host> mkdir -p` and used that again to tell an unreachable host from one bad copy, so a key the receiving host
+  restricts to write-only rsync (`restrict,command="rrsync -wo …"` in `authorized_keys`) failed every ship. It now
+  runs only rsync on the far end: rsync makes the `<host id>` folder, and the reachability check is a `--dry-run` of
+  the results folder with every entry excluded, so it needs no particular file. A remote destination folder must
+  exist already. `desktop/README.md` shows the restricted-key setup.
+
 ## [0.16.0] — 2026-12-23
 
 Validated by the full HIL run [51148253646](https://github.com/LeeNX/ESP32-BLE-Gamepad-HIL/actions/runs/51148253646)

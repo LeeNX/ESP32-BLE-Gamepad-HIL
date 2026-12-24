@@ -24,7 +24,8 @@ runs.jsonl; a sent directory gets a .shipped marker, so one that couldn't go (ho
 next run, or at the next agent check (runs.jsonl too: .runs.shipped marks the last copy). Best effort: a failed copy
 never fails the run.
 
-    HIL_RESULTS_COPY_TO   where to: user@host:dir or host:dir (an ssh alias), or a local dir. Unset: keep it here
+    HIL_RESULTS_COPY_TO   where to: user@host:dir or host:dir (an ssh alias), or a local dir. Unset: keep it here.
+                          A remote dir must exist; user@host: (empty dir) suits a key pinned to rrsync there
     HIL_RESULTS_COPY_KEY  ssh key for that copy (default: ssh's own config)
     HIL_RESULTS_HOST_ID   this host's folder there (default: the short host name)
 
@@ -106,14 +107,22 @@ def ship():
             return str(e)
         return None if r.returncode == 0 else (r.stderr.strip() or f"exit {r.returncode}")[-300:]
 
-    mkdir = ssh + [remote, "mkdir", "-p", remote_target] if remote else ["mkdir", "-p", target]
-    err = run(mkdir, 30)
-    if err:
-        return 0, f"mkdir {target}: {err}"
     rsync = ["rsync", "-a", "--exclude=.shipped"]
     if remote:
         rsync += ["-e", shlex.join(ssh)]
     to = f"{remote}:{remote_target}/" if remote else f"{target}/"
+    # Remote: no ssh command of our own, only rsync, so a key the far end pins to rsync (rrsync -wo, write-only into
+    # one directory) works too. rsync makes the <host id> folder itself; the folder above it must exist. Local: mkdir.
+    if not remote:
+        err = run(["mkdir", "-p", target], 30)
+        if err:
+            return 0, f"mkdir {target}: {err}"
+
+    def reachable():
+        """None if the destination takes a write, else why not. A dry run of results/ with every entry excluded:
+        nothing is sent, and no particular file has to exist for it."""
+        return run(rsync + ["--dry-run", "--exclude=*", f"{RESULTS}/", to], 30)
+
     pending = pending_dirs()
     sent, errors = 0, []
     for d in pending[:SHIP_MAX]:
@@ -122,7 +131,7 @@ def ship():
             errors.append(f"{d.name}: {err}")
             # The destination itself, or just this directory? Ask the destination again: if it's gone (down,
             # unreachable), stop and try next time; if it answers, skip this directory so it can't hold back the rest.
-            gone = run(mkdir, 30)
+            gone = reachable()
             if gone:
                 return sent, "; ".join(errors + [f"destination: {gone}"])
             continue
