@@ -59,17 +59,22 @@ say() { echo "soak-scheduler: $*"; }
 # after a session of its own). Needs no rig, so it runs whether a session starts or not. Best effort.
 if [ -n "$SOAK_DESKTOP_RESULTS" ] && [ -d "$SOAK_DESKTOP_RESULTS" ] && [ "$dry" = 0 ]; then
   sroot=${SOAK_ROOT:-${HIL_SOAK_ROOT:-/tmp/esp32-hil-soak}}
-  if mkdir -p "$sroot" && got=$(python3 host/hil/soak.py import "$SOAK_DESKTOP_RESULTS" "$sroot"); then
-    if [ -n "$got" ]; then
-      say "filed desktop soak sessions: ${got//$'\n'/, }"
-      if tmp=$(mktemp "$sroot/report.md.XXXXXX") && python3 host/hil/soak.py report "$sroot" >"$tmp"; then
-        chmod a+r "$tmp" && mv -f "$tmp" "$sroot/report.md"
-      else
-        [ -n "${tmp:-}" ] && rm -f "$tmp"
-      fi
-    fi
+  # A session that can't be filed fails the import (exit 1, its error on stderr) but not the others: what was filed
+  # is still printed, and the report still written for it.
+  got='' rc=0
+  if mkdir -p "$sroot"; then
+    got=$(python3 host/hil/soak.py import "$SOAK_DESKTOP_RESULTS" "$sroot") || rc=$?
   else
-    say "filing the desktop soak sessions from $SOAK_DESKTOP_RESULTS failed"
+    rc=1
+  fi
+  [ "$rc" = 0 ] || say "filing desktop soak sessions from $SOAK_DESKTOP_RESULTS: not all filed (exit $rc)"
+  if [ -n "$got" ]; then
+    say "filed desktop soak sessions: ${got//$'\n'/, }"
+    if tmp=$(mktemp "$sroot/report.md.XXXXXX") && python3 host/hil/soak.py report "$sroot" >"$tmp"; then
+      chmod a+r "$tmp" && mv -f "$tmp" "$sroot/report.md"
+    else
+      [ -n "${tmp:-}" ] && rm -f "$tmp"
+    fi
   fi
 fi
 

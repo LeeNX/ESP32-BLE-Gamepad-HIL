@@ -871,10 +871,11 @@ def import_desktop(results_root, root):
     <results root>/<user>/<host>/<id>/) into `root`'s day records. A session counts once it has ended and run a cycle:
     one that never got going (no link, a profile the host can't read) says nothing about the board. The results root
     may be read-only here: each session is copied into `root`/running/ and filed from there; one already in its day's
-    records is skipped. Returns (day, id) for each session filed."""
+    records is skipped. A session that can't be read or filed is left for the next import, with its error, and the
+    rest go on. Returns ((day, id) for each session filed, [error, ...])."""
     import shutil
 
-    filed = []
+    filed, errors = [], []
     for meta_p in sorted(pathlib.Path(results_root).glob("*/*/*/session.json")):
         d = meta_p.parent
         try:
@@ -891,15 +892,19 @@ def import_desktop(results_root, root):
         if any(e.get("session") == sid for e in _read_jsonl(day_paths(root, day)[1])):
             continue
         dest = pathlib.Path(root) / RUNNING / sid
-        shutil.rmtree(dest, ignore_errors=True)  # a copy left by an import cut short
-        dest.mkdir(parents=True)
-        # The contents only, not the modes: a read-only source would make a copy file_session can't remove.
-        for f in d.iterdir():
-            if f.is_file() and not f.name.startswith("."):
-                shutil.copyfile(f, dest / f.name)
-        if file_session(dest, root):
-            filed.append((day, sid))
-    return filed
+        try:
+            shutil.rmtree(dest, ignore_errors=True)  # a copy left by an import cut short
+            dest.mkdir(parents=True)
+            # The contents only, not the modes: a read-only source would make a copy file_session can't remove.
+            for f in d.iterdir():
+                if f.is_file() and not f.name.startswith("."):
+                    shutil.copyfile(f, dest / f.name)
+            if file_session(dest, root):
+                filed.append((day, sid))
+        except OSError as e:
+            errors.append(f"{sid}: {e}")
+            shutil.rmtree(dest, ignore_errors=True)  # not filed: tidy mustn't file a partial copy
+    return filed, errors
 
 
 def _filed_facts(csv_p, jsonl_p):
@@ -1135,9 +1140,12 @@ def main(argv):
             print(day, sid)
         return 0
     if cmd == "import" and rest:
-        for day, sid in import_desktop(rest[0], rest[1] if len(rest) > 1 else DEFAULT_ROOT):
+        filed, errors = import_desktop(rest[0], rest[1] if len(rest) > 1 else DEFAULT_ROOT)
+        for day, sid in filed:
             print(day, sid)
-        return 0
+        for e in errors:
+            print(f"import: not filed: {e}", file=sys.stderr)
+        return 1 if errors else 0
     if cmd == "should-start":
         mins = float(rest[rest.index("--cooldown-min") + 1]) if "--cooldown-min" in rest else 5
         why = why_not_start(mins * 60)
