@@ -69,10 +69,20 @@ GitHub Release, and two attached tarballs:
    and publishes the release with `--generate-notes`. A `-rcN` / `-beta` suffix
    marks it a prerelease. The notes open with the tag's `## [X.Y.Z]` CHANGELOG
    section (relative links pointed at the tag; a missing section is a warning),
-   then the idle soak's totals since the
+   then "Tested on": where the full validation ran, from the run the tag step
+   checks for (`--skip-hil-check`: the newest run behind the tag, and the notes
+   list the files changed since). Each of its jobs' results
+   artifacts names the BLE host it used and what passed there
+   (`scripts/release-tested-on.py`): BlueZ on the rig, BlueZ on the remote
+   arm64 host, Bluepad32 on the ESP32 observers. An expired or unreadable
+   artifact drops its entry. Then the idle soak's totals since the
    previous `v*` tag (per board: time soaked, sessions, dropped events, link
    drops, reconnects, heap), read from the rig over the same Tailscale + ssh as
-   `hil.yml` (`host/hil/soak.py report --since`), then the bench snapshot. If the
+   `hil.yml` (`host/hil/soak.py report --since`). The section names where the
+   soak ran: the timer's boards, profile and session length, and a host line
+   (hostname, arch and CPU, OS, kernel, BlueZ, Bluetooth adapter). Only the
+   tester soaks, so the arm64 Pi's checks and the Mac's desktop runs aren't in
+   it, and its Total line says "1 host". Then the bench snapshot. If the
    rig can't be reached, the soak section is left out with a warning and the
    release still publishes. A manual re-run for a tag that already has a release
    only re-uploads the assets: the notes stay as they were.

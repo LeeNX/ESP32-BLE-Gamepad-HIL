@@ -928,8 +928,11 @@ def report(root=DEFAULT_ROOT, last=30, since=None):
     counted = [f for f in facts if f["events"] is not None]
     events = sum(f["events"] for f in counted)
     dropped = sum(f["drops"] for f in facts)
-    hosts = sorted({f.get("host") or "" for f in facts} - {""})
-    on_hosts = f" and {len(hosts)} host(s)" if hosts else ""
+    # A host counts once it has run a cycle: a session that failed before its first one names a host that didn't soak.
+    hosts = sorted({f.get("host") or "" for f in facts if f["cycles"]} - {""})
+    # Named: which machines soaked is the point (the release notes quote this line).
+    # Always there, 0 included: no host that ran a cycle is a different thing from a report that can't tell.
+    on_hosts = f" and {len(hosts)} host(s)" + (f" ({', '.join(hosts)})" if hosts else "")
     lines.append(
         f"**Total:** {len(facts)} session(s) on {len({f['board'] for f in facts})} board(s){on_hosts}, "
         f"{_dur(sum(f['span_s'] for f in facts))} soaked, {sum(f['cycles'] for f in facts)} cycles; "

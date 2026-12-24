@@ -18,8 +18,32 @@ What a bump means:
 
 ## [Unreleased]
 
+### Changed
+
+- **The release notes' soak section says where the soak ran.** The tester prints its host ahead of the report:
+  hostname, arch and CPU, OS, kernel, BlueZ, and the Bluetooth adapter's USB product and ID. It also prints the
+  timer's current boards, profile, session length and the hosts it takes turns with, labelled as set at this
+  release. The adapter is the one named by the lane of the tester's own latest-started session (not a Pi turn's).
+  The section shows the host as a line like the bench section's. It goes by the hosts the report names: the tester
+  alone says only the tester soaked, so the arm64 Pi's CI checks and the macOS desktop runs aren't counted; the
+  tester and the Pi (`SOAK_HOSTS`) says the Pi soaked too, taking turns with the tester; the Pi alone says so, and
+  leaves the tester's host line out; no host at all says nothing soaked, and no session at all says so. Host names are compared without their domain. A report from before `soak.py` counted hosts gets "and 1 host(s) (<name>)" on its Total line. A probe
+  that comes back empty is left out.
+
 ### Added
 
+- **"Tested on" in the release notes: where the release's full validation ran.** `release.yml` finds the run
+  `scripts/release.sh --tag` checks for and downloads its jobs' results artifacts. That's the newest successful manual
+  `hil.yml` run on `main` behind the tag that differs from it only in docs, `*.md` and `VERSION`. A tag cut with
+  `--skip-hil-check` gets the newest run behind it, and the notes list the files changed since.
+  `scripts/release-tested-on.py` turns them into one entry per kind of BLE host: BlueZ on the rig (x86_64), BlueZ on
+  the remote arm64 Pi, and Bluepad32 on the ESP32 observers. Each entry gives the host's own line (from
+  `host-env.json`, as the job summaries have it) and what passed there. For v0.16.0 that's 3 kinds of BLE host on 5
+  machines. Skipped boards, reconnects (from each board's verdict) and SDL3 comparisons that didn't produce a result
+  are counted as such. Without the x64 artifact, the observer matrix's BlueZ lanes still count the rig as a host and
+  a machine. A host that ran nothing (no result, or every observer cell skipped) is listed but not counted. The step
+  is best effort: an expired or unreadable artifact, or one whose listing fails, drops its
+  entry, and no run at all drops the section with a warning. The release job gains `actions: read` for the download.
 - **The idle soak takes turns with the arm64 Pi** (`tester/remote-soak.sh`, `SOAK_HOSTS`). With
   `SOAK_HOSTS="local hil-arm64"`, `tester/soak-scheduler.sh` rotates over lanes, not just boards: each board is
   soaked by mimir's adapter, then by the Pi, then the next board. For a Pi turn, the rig takes its lock as a
@@ -31,7 +55,7 @@ What a bump means:
 - **`idle-soak.sh --no-file`** leaves the ended session in `running/`, and files no leftovers, for another host to
   collect.
 - **`soak.py report` counts hosts.** Each session's host comes from its lane (`<host>/<adapter>/<board>`). The Total
-  line says "on N board(s) and M host(s)". With more than one host, a "By host" section lists each one's sessions,
+  line says "on N board(s) and M host(s) (<names>)", counting a host once it has run a cycle ("and 0 host(s)" when none has). With more than one host, a "By host" section lists each one's sessions,
   time soaked, drops and reconnects, and the session table shows `board @ host`. Facts filed by an older version are
   worked out again from the day CSVs (`FACTS_V` 2).
 
