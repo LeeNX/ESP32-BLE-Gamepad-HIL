@@ -58,10 +58,9 @@ and the SInput lanes cover the SInput-only features. What's left:
   - a lane: switch round-robin, time each switch, check the other hosts get
     no input and keep their bonds.
 
-  Seen on the way: after the Pi 3B+'s soak the board is left with its accept
-  list on the Pi only (`tester/remote-soak.sh` forgets the board on the Pi
-  but doesn't put the list back). Harmless while every run and soak sets the
-  list as it starts.
+  Seen on the way, and fixed: after the Pi 3B+'s soak the board was left
+  with its accept list on the Pi only, a host that had just forgotten it.
+  `tester/remote-soak.sh` now puts it back on the rig's adapter.
 - [ ] **SDL's battery at open: mark the KNOWN gap as older-library once #375 ships.**
   ESP32-BLE-Gamepad#375 (merged 2026-12-16, after 0.9.1) sends the SInput report about
   300 ms and 1.5 s after SDL's FEATURES command, so SDL has the battery within about 1 s of

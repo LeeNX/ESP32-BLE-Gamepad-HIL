@@ -25,7 +25,8 @@
 # tester/rfc2217_serve.py (--lock none: this script holds the lock; --unbond: this rig's BlueZ must not reconnect
 # it), and ssh to the remote host with a reverse forward of its port. There: reset the soak checkout to this one's
 # commit and run tester/idle-soak.sh --no-file under the remote host's own rig lock (CI's arm64 session waits for it),
-# then forget the board there, so the remote host's BlueZ doesn't reconnect it during the rig's own soak.
+# then forget the board there, so the remote host's BlueZ doesn't reconnect it during the rig's own soak. Here again,
+# the board's accept list goes back on this rig's adapter (the remote session put it on the remote host's).
 #
 # A yield request here (CI wants the rig) is passed on to the remote soak, which stops within a minute or so; the
 # remote soak (its whole process group there) is stopped if it hasn't after YIELD_WAIT_S. However the session ends
@@ -138,6 +139,33 @@ stop_server() {
   kill -KILL "$srv" 2>/dev/null
   wait "$srv" 2>/dev/null
   srv=''
+  restore_allow
+}
+# The remote soak put the board's accept list on the remote host (hil/identity.py, through the served console), and
+# forgetting the board there leaves it so: on a host that no longer knows it. Put it back on this rig's adapter, as
+# the rig's own runs set it (rig.ble_allow = false: any host), once the console is this script's again and the rig
+# still is. Best effort: the next run here sets the list as it starts anyway.
+RESTORE_ALLOW_PY=$(cat <<'PY'
+import sys
+from hil import identity
+from hil.serialdev import SerialDev
+port, board, open_to_all = sys.argv[1], sys.argv[2], sys.argv[3] == "False"
+want = [] if open_to_all else identity.host_addresses()
+if not want and not open_to_all:
+    sys.exit(f"remote-soak: no adapter address here to put {board}'s accept list on; left as it is")
+d = SerialDev(port)
+d.wait_ready()
+st = d.ident()
+if st is not None and sorted(st["allow"]) != sorted(want):
+    was = ",".join(st["allow"]) or "any"
+    got = ",".join(d.set_allow(want)) or "any"
+    print(f"== {board} accepts this rig's host again: {got} (was {was})")
+d.close()
+PY
+)
+restore_allow() {
+  "$PY" -W ignore -c "$RESTORE_ALLOW_PY" "$port" "$board" "$(cfg rig.ble_allow)" 2>&1 ||
+    echo "remote-soak: couldn't put $board's accept list back on this rig (the next run here sets it)" >&2
 }
 # Forget the board on the remote host, by its exact name (as remote-host-check.sh does), on the adapter the soak
 # used (hil.bluetooth: HIL_BT_ADAPTER), not bluetoothctl's default: bonded and known, that host's BlueZ could take
