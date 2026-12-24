@@ -782,9 +782,12 @@ def _md_without(text, sid):
     return head + (rest[nxt:] if nxt >= 0 else "")
 
 
-def file_session(session_dir, root, ended_if_unset="killed: never finished (filed later)"):
+def file_session(
+    session_dir, root, ended_if_unset="killed: never finished (filed later)", new=None
+):
     """Fold one ended session directory into the day records under `root`, then remove it. Safe to run again on a
-    session whose filing was cut short: it's never in a day's records twice. Returns the day (YYYY-MM-DD)."""
+    session whose filing was cut short: it's never in a day's records twice. Returns the day (YYYY-MM-DD). `new`, a
+    list, gets True appended if this call wrote the records, False if they were there already."""
     import shutil
 
     d = pathlib.Path(session_dir)
@@ -804,7 +807,10 @@ def file_session(session_dir, root, ended_if_unset="killed: never finished (file
     with open(pathlib.Path(root) / ".file.lock", "w") as lf:
         fcntl.flock(lf, fcntl.LOCK_EX)  # lanes that share a root file one at a time
         _repair_tail(jsonl_p)
-        if not any(e.get("session") == sid for e in _read_jsonl(jsonl_p)):
+        fresh = not any(e.get("session") == sid for e in _read_jsonl(jsonl_p))
+        if new is not None:
+            new.append(fresh)
+        if fresh:
             # CSV and Markdown first, the JSONL line last: a session is filed once its line is there.
             _append_rows(csv_p, sid, rows)
             try:
@@ -876,8 +882,11 @@ def import_desktop(results_root, root):
     import shutil
 
     filed, errors = [], []
+    pathlib.Path(root).mkdir(parents=True, exist_ok=True)
     for meta_p in sorted(pathlib.Path(results_root).glob("*/*/*/session.json")):
         d = meta_p.parent
+        if any(x.is_symlink() for x in (d, d.parent, d.parent.parent, meta_p, d / "soak.csv")):
+            continue  # what's read here must be what was shipped, not a link to elsewhere
         try:
             meta = json.loads(meta_p.read_text())
         except (OSError, ValueError):
@@ -891,19 +900,26 @@ def import_desktop(results_root, root):
         day = _session_day(d, meta, rows)
         if any(e.get("session") == sid for e in _read_jsonl(day_paths(root, day)[1])):
             continue
-        dest = pathlib.Path(root) / RUNNING / sid
+        # A staging directory of this call's own (an import run by hand may overlap the scheduler's), outside
+        # running/ so tidy never takes it for a session; the copy in it is named <id>, which file_session goes by.
+        stage = None
         try:
-            shutil.rmtree(dest, ignore_errors=True)  # a copy left by an import cut short
-            dest.mkdir(parents=True)
+            stage = pathlib.Path(tempfile.mkdtemp(prefix=".import-", dir=root))
+            dest = stage / sid
+            dest.mkdir()
             # The contents only, not the modes: a read-only source would make a copy file_session can't remove.
+            # Not a symlink: the uploader could point one at a file outside the results tree.
             for f in d.iterdir():
-                if f.is_file() and not f.name.startswith("."):
+                if f.is_file() and not f.is_symlink() and not f.name.startswith("."):
                     shutil.copyfile(f, dest / f.name)
-            if file_session(dest, root):
+            new = []
+            if file_session(dest, root, new=new) and new == [True]:
                 filed.append((day, sid))
         except OSError as e:
             errors.append(f"{sid}: {e}")
-            shutil.rmtree(dest, ignore_errors=True)  # not filed: tidy mustn't file a partial copy
+        finally:
+            if stage is not None:
+                shutil.rmtree(stage, ignore_errors=True)
     return filed, errors
 
 

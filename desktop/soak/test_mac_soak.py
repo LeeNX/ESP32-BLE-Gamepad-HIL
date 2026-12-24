@@ -114,9 +114,18 @@ class MacLink:
         finally:
             self.h.set_nonblocking(False)
 
+    def quiet(self, quiet_s=0.1, most_s=1.0):
+        """Read until no input report has come for `quiet_s` (at most `most_s`): a report still in flight, from a
+        command before this one (the cycle's RESET), is read here and not taken for the next stimulus's."""
+        end = time.monotonic() + most_s
+        while time.monotonic() < end and self._read(int(quiet_s * 1000)) is not None:
+            pass
+
     def latency(self, dut, kind, cfg, n, settle=0.03, timeout_s=1.5):
         line = _stim(kind, cfg)
+        rid = int(cfg["_raw"].split("reportId=")[1].split(" ")[0])
         e2e, dropped = [], 0
+        self.quiet()
         for i in range(n):
             self.drain()
             before = dict(self.last)
@@ -129,7 +138,13 @@ class MacLink:
                 if budget <= 0:
                     break
                 r = self._read(budget)
-                if r is not None and r != before.get(r[0]):
+                if r is None or r == before.get(r[0]):
+                    continue
+                # The gamepad report with the change asked for. A button is checked bit by bit (byte 1, bit 0 is
+                # button 1 in every profile's layout); an axis or hat by a change in the report.
+                if r[0] == rid and (
+                    kind != "button" or len(r) > 1 and bool(r[1] & 1) == (i % 2 == 0)
+                ):
                     got = time.perf_counter()
             try:
                 dut.reply(line(i))  # after the timing: a bridge can hold the reply back

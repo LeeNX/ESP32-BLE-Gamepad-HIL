@@ -188,8 +188,8 @@ def session_ended(d):
 
 
 def tidy_sessions():
-    """Soak sessions a killed run left open (called holding the lock, so none is live): one with cycles is closed as
-    killed, to ship; one without is removed."""
+    """Soak sessions a killed run left open (called holding the lock, which a session's pytest holds too, so none is
+    live): one with cycles is closed as killed, to ship; one without is removed."""
     for d in sorted(RESULTS.glob("*/session.json")):
         d = d.parent
         if session_ended(d) is not False:
@@ -300,8 +300,8 @@ def soak_due(port, gap_min):
     return not m.exists() or time.time() - m.stat().st_mtime >= gap_min * 60
 
 
-def soak(a):
-    """One soak session on a.port. Returns the exit code: 0 for a session that ran (or had nothing to soak), 1 if it
+def soak(a, lock):
+    """One soak session on a.port (`lock`: the run lock, held by the pytest child too, as in main()). Returns the exit code: 0 for a session that ran (or had nothing to soak), 1 if it
     failed (the board restarted, an error), 2 if the board didn't answer."""
     started = datetime.datetime.now(datetime.timezone.utc)
     awake = subprocess.Popen(["caffeinate", "-i", "-w", str(os.getpid())])
@@ -369,6 +369,7 @@ def soak(a):
                     env=env,
                     stdout=f,
                     stderr=subprocess.STDOUT,
+                    pass_fds=(lock.fileno(),),
                     timeout=a.soak_min * 60 + 900,
                 ).returncode
             except subprocess.TimeoutExpired:
@@ -601,7 +602,7 @@ def main(argv=None):
         if a.dry_run:
             log(f"would soak now on {a.port}")
             return 0
-        return soak(a)
+        return soak(a, lock)
 
     marker = force_marker(a.port)
     if (
@@ -639,7 +640,7 @@ def main(argv=None):
         log(f"would {'soak' if soak_now else 'run the suite'} now on {a.port}")
         return 0
     if soak_now:
-        return soak(a)
+        return soak(a, lock)
 
     started = datetime.datetime.now(datetime.timezone.utc)
     out = RESULTS / started.strftime("%Y%m%dT%H%M%SZ")
@@ -693,7 +694,14 @@ def main(argv=None):
         with open(out / "pytest.log", "w") as f:
             try:
                 rc = subprocess.run(
-                    cmd, cwd=HERE, stdout=f, stderr=subprocess.STDOUT, timeout=a.timeout
+                    cmd,
+                    cwd=HERE,
+                    stdout=f,
+                    stderr=subprocess.STDOUT,
+                    timeout=a.timeout,
+                    # The lock goes with pytest: if this process is killed and pytest isn't, the lock stays held
+                    # until pytest ends, so no next start takes its results (a soak session) for a killed run's.
+                    pass_fds=(lock.fileno(),),
                 ).returncode
             except subprocess.TimeoutExpired:
                 rc, summary["error"] = 2, f"pytest ran past {a.timeout:g} s"
