@@ -322,12 +322,13 @@ So a game on macOS can get everything in the descriptor, and a Linux game throug
 |---|---|---|
 | Quick check | `tester/test.sh`, or `pytest` on a hand-flashed board | `.venv/bin/pytest --no-flash tests` (about 1-3 min a board) |
 | On every change | CI on each push ([docs/ci.md](docs/ci.md)) | none |
-| Long term | idle soak (`tester/idle-soak.sh` on a timer): paced cycles that record heap, latency and kept-bond reconnects, and stop if the board restarts | launchd agents (`desktop/unattended.py`): the whole suite every few hours when the Mac is idle, and between those the same idle soak session on the Mac's own Bluetooth (no kept-bond reconnect); results copied off the Mac (`HIL_RESULTS_COPY_TO`) |
-| What a long run catches | leaks, drift, reconnect bugs, a restart, by the hour | intermittent failures, as pass/fail per run; from the soak, heap and latency trends, link drops and restarts on macOS (no reconnects) |
+| Long term | idle soak (`tester/idle-soak.sh` on a timer): paced cycles that record heap, latency and kept-bond reconnects, and stop if the board restarts | launchd agents (`desktop/unattended.py`): the whole suite every few hours when the Mac is idle, and between those the same idle soak session on the Mac's own Bluetooth (its kept-bond reconnect dropped from the board's side); results copied off the Mac (`HIL_RESULTS_COPY_TO`) |
+| What a long run catches | leaks, drift, reconnect bugs, a restart, by the hour | intermittent failures, as pass/fail per run; from the soak, heap and latency trends, link drops, reconnects and restarts on macOS |
 
 An idle soak's trend is the better guard against a slow leak, and many desktop runs catch what fails once in a
 hundred. On 2026-12-15, eight hours of back-to-back desktop runs (126 a board, an ESP32-C3 and an esp32dev) had one
-failure: a garbled `RMAP?` reply on the esp32dev's USB-UART.
+failure: a garbled `RMAP?` reply on the esp32dev's USB-UART. [docs/suite-vs-soak.md](docs/suite-vs-soak.md) sets the two
+kinds of run side by side.
 
 ## Docs
 
@@ -345,6 +346,7 @@ failure: a garbled `RMAP?` reply on the esp32dev's USB-UART.
 | [`docs/remote-ble-host.md`](docs/remote-ble-host.md) | testing from a second Linux BLE host, by hand and as CI's arm64 target |
 | [`docs/benchmarking.md`](docs/benchmarking.md) | `--bench`: what it measures, findings; snapshot in [`docs/bench/`](docs/bench/) |
 | [`docs/ci.md`](docs/ci.md) | the workflows, run modes, rig lock, wiring CI to your own rig |
+| [`docs/suite-vs-soak.md`](docs/suite-vs-soak.md) | suite runs and soak sessions: what each checks, when each runs, how to read them |
 | [`docs/multislot-ota.md`](docs/multislot-ota.md) | OTA slots: flashing without a full write |
 | [`docs/bluez-cache-fsync.md`](docs/bluez-cache-fsync.md) | the BlueZ input stall on slow storage, root-caused |
 | [`docs/TODO.md`](docs/TODO.md) | coverage gaps and ideas, easiest first |

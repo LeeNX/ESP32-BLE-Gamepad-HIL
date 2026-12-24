@@ -17,9 +17,12 @@ The macOS half of a cycle:
   - a battery level set and read back over GATT (bleak, CoreBluetooth);
   - an Output and Feature report round trip through hidapi, on a profile that has them (macOS round-trips the
     Feature report's full length, unlike Linux hidraw: tests/test_feature_report.py);
-  - no kept-bond reconnect: macOS has no way to drop a BLE HID link short of forgetting the device (blueutil's
-    --disconnect doesn't see BLE links), and the firmware has no command to drop one from its side, so the reconnect
-    columns stay blank. A link that drops by itself is counted, and waited for: macOS brings a bonded one back.
+  - a kept-bond reconnect every HIL_SOAK_RECONNECT_EVERY cycles, dropped from the board's side: macOS has no way to
+    drop a BLE HID link short of forgetting the device (blueutil's --disconnect doesn't see BLE links), so the board
+    is given an accept list that leaves this Mac out (`ALLOW`, which disconnects it and keeps the bond), then its
+    own list back, and macOS brings the bonded link back by itself (about 1 s, the HID device about 1 s later). Timed
+    from the list put back to the HID device open again.
+    Firmware without `IDENT?` doesn't reconnect. A link that drops by itself is counted, and waited for too.
 
 The session gives way when someone uses the Mac (keyboard, mouse or trackpad input within HIL_SOAK_USER_IDLE_S,
 default 30 s; a gamepad's input doesn't count) or a rig-style yield request appears, and ends "preempted".
@@ -41,6 +44,8 @@ from hil.serialdev import SerialError
 
 USER_IDLE_S = soakcycle.env("HIL_SOAK_USER_IDLE_S", 30)
 RECOVER_S = 120  # how long a dropped link gets to come back before the session ends as an error
+# An address no host has (locally administered): an accept list of only this one keeps every host off.
+NOBODY = "02:00:00:00:00:01"
 
 
 def idle_seconds():
@@ -99,10 +104,10 @@ def open_mine(hid, ids, name):
 class MacLink:
     """hil/soakcycle.py's link on macOS: hidapi for input and reports, the board's CONN? for the link, bleak for GATT."""
 
-    can_reconnect = False
-
     def __init__(self, dut, hid, h, name, ids, preempt=preempt):
         self.dut, self.hid, self.h, self.name, self.ids = dut, hid, h, name, ids
+        # IDENT? and ALLOW: firmware that has the accept list can drop the link from its side.
+        self.can_reconnect = dut.ident() is not None
         # Checked before each burst of input too, not only in the idle wait: someone back at the Mac gets no more
         # gamepad input than one input kind's samples (a few seconds).
         self.preempt = preempt
@@ -224,7 +229,51 @@ class MacLink:
         return open_mine(self.hid, self.ids, self.name)
 
     def reconnect(self):
-        return None, "not supported on macOS"
+        """The kept-bond reconnect, dropped from the board's side: an accept list that leaves this Mac out disconnects
+        it (the bond stays), then the board's own list again lets macOS bring the bonded link back by itself. Timed
+        from the list put back to the HID device open again. Returns (seconds, error), error "" when it worked."""
+        allow = self.dut.ident()["allow"]
+        try:
+            self.dut.set_allow([NOBODY])
+            end = time.monotonic() + 10
+            while self.dut.connected():
+                if time.monotonic() > end:
+                    return None, "the link never dropped"
+                time.sleep(0.2)
+        finally:
+            self._restore_allow(allow)
+        t = time.monotonic()
+        try:
+            self.h.close()
+        except Exception:  # noqa: BLE001 -- the old handle is dead with the link
+            pass
+        while time.monotonic() - t < RECOVER_S:
+            self.preempt()  # a yield request is seen here too, not only after up to RECOVER_S
+            if self.dut.connected():
+                try:
+                    self.h = self._open_mine()
+                    self.last, self.stale = {}, False
+                    return round(time.monotonic() - t, 2), ""
+                except OSError:
+                    pass  # the link is up, its HID device not yet
+            time.sleep(0.25)
+        return None, f"macOS didn't bring the link back in {RECOVER_S} s"
+
+    def _restore_allow(self, allow, tries=3):
+        """Put the board's own accept list back, retrying (a write that fails, `ERR nvs`): a board left on NOBODY keeps
+        every host off, and a later soak only finds no link. Raises, naming the list to restore, if it can't."""
+        last = None
+        for _ in range(tries):
+            try:
+                self.dut.set_allow(allow)
+                return
+            except SerialError as e:
+                last = e
+                time.sleep(1)
+        raise SerialError(
+            f"the board may still keep every host off (ALLOW {NOBODY}); restore it with "
+            f"ALLOW {','.join(allow) or '-'}: {last}"
+        )
 
     def battery(self, dut, cycle):
         """Set a level, read it back over GATT (bleak). None if bleak isn't installed."""

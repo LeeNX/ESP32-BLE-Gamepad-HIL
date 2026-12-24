@@ -32,11 +32,18 @@ What a bump means:
 
 ### Added
 
+- **The macOS soak does the kept-bond reconnect.** macOS can't drop a BLE HID link, so `test_mac_soak.py` drops
+  it from the board's side: an accept list that leaves the Mac out (`ALLOW`, the bond kept), then the board's own
+  list back, and macOS reconnects by itself. Every `HIL_SOAK_RECONNECT_EVERY` cycles, as on the rig, timed to the
+  HID device open again (about 2 s on an esp32dev); firmware without `IDENT?` skips it. The reconnect columns of a
+  Mac session are filled in now.
+- **[docs/suite-vs-soak.md](docs/suite-vs-soak.md): suite runs and soak sessions side by side** — what each checks,
+  when each runs on the tester, the second BLE host and a Mac, and how to read them together.
 - **A macOS soak session, in line with the rig's and the Pi's.** The idle soak's session (its cycles, rows,
   `session.json` and end rules) moves into `host/hil/soakcycle.py`, which each BLE host drives through a link of
   its own: `host/soak/test_idle_soak.py` is the BlueZ one (evdev, hidraw, D-Bus GATT, the kept-bond reconnect),
-  unchanged in what it does, and `desktop/soak/test_mac_soak.py` the macOS one (hidapi, bleak; no kept-bond
-  reconnect, which macOS can't do for a BLE HID link). Between suite runs, `desktop/unattended.py` runs a soak
+  unchanged in what it does, and `desktop/soak/test_mac_soak.py` the macOS one (hidapi, bleak; its kept-bond
+  reconnect is dropped from the board's side, above, since macOS can't drop a BLE HID link). Between suite runs, `desktop/unattended.py` runs a soak
   session on an idle Mac (`--soak-min`, default 30; `--soak-gap` per port, default 30; `install-agent.sh` passes
   both), only with the board on serial and its link up, and stops when someone uses the Mac. Sessions ship with the
   runs; on the tester, `tester/soak-scheduler.sh` files them into the soak records with the new

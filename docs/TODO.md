@@ -214,16 +214,21 @@ and the SInput lanes cover the SInput-only features. What's left:
   shipped sessions into its soak records (`soak.py import`, from
   `tester/soak-scheduler.sh`), so the report and the release notes count the
   Mac as a host. Two gaps, below.
-- [ ] **A kept-bond reconnect in the macOS soak.** macOS can't drop a BLE HID
-  link short of Forget (blueutil's `--disconnect` doesn't see BLE links), so
-  the Mac's sessions skip the reconnect. A `hil_runner` command that ends the
-  current connection from the board's side (`ble_gap_terminate`, bond kept)
-  would give every host the same reconnect, timed from the board: macOS
-  reconnects a bonded board by itself.
+- [x] **A kept-bond reconnect in the macOS soak.** macOS can't drop a BLE HID
+  link short of Forget, so `test_mac_soak.py` drops it from the board's side
+  with the accept list (`ALLOW` that leaves the Mac out, then the board's own
+  list back); macOS reconnects a bonded board by itself, about 2 s to the HID
+  device. A dedicated `hil_runner` command (`ble_gap_terminate`) would still
+  give every host the same board-side drop.
 - [ ] **Soak `sinput` on macOS.** macOS doesn't show the SInput device to
   hidapi at all, so `test_mac_soak.py` skips it. SDL3 reaches it
   (`tests/test_sinput.py`, sdl3probe): a link that reads input through SDL3
-  would bring it in.
+  would bring it in. Seen 2026-12-24: on the esp32dev's sinput build of
+  2026-12-17 (library `165dfb3`) macOS made no HID device for it at all, and
+  the suite's SDL tests skipped too ("SDL does not enumerate the DUT"), while
+  the 2026-12-16 build passed them; the `default` build on the same board
+  works. Not yet pinned to a commit (`06d1548`, report on open, is the one
+  between them).
 - [ ] **Board stopped advertising while connected (library `ee5245f`,
   2026-12-15).** The C3 (`HILmac c3`, `default`) stayed connected to the Mac
   but no longer advertised, so every GATT test timed out ("no BLE advertisement
