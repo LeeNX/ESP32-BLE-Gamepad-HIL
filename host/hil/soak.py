@@ -882,28 +882,35 @@ def import_desktop(results_root, root):
     import shutil
 
     filed, errors = [], []
+    seen = {}  # day -> the ids already in its records, read once per import
     pathlib.Path(root).mkdir(parents=True, exist_ok=True)
     for meta_p in sorted(pathlib.Path(results_root).glob("*/*/*/session.json")):
         d = meta_p.parent
-        if any(x.is_symlink() for x in (d, d.parent, d.parent.parent, meta_p, d / "soak.csv")):
-            continue  # what's read here must be what was shipped, not a link to elsewhere
+        sid, stage = d.name, None
+        # Every step for one session in here: whatever one upload holds (a bad file, odd metadata), it can't stop the
+        # others, and its copy never reaches running/, where tidy and report would read it.
         try:
-            meta = json.loads(meta_p.read_text())
-        except (OSError, ValueError):
-            continue
-        if not isinstance(meta, dict) or not meta.get("desktop") or not meta.get("ended"):
-            continue  # a suite run's directory, or a session still being shipped
-        rows = read_rows(d / "soak.csv")
-        if not rows:
-            continue
-        sid = d.name
-        day = _session_day(d, meta, rows)
-        if any(e.get("session") == sid for e in _read_jsonl(day_paths(root, day)[1])):
-            continue
-        # A staging directory of this call's own (an import run by hand may overlap the scheduler's), outside
-        # running/ so tidy never takes it for a session; the copy in it is named <id>, which file_session goes by.
-        stage = None
-        try:
+            if any(x.is_symlink() for x in (d, d.parent, d.parent.parent, meta_p, d / "soak.csv")):
+                continue  # what's read here must be what was shipped, not a link to elsewhere
+            try:
+                meta = json.loads(meta_p.read_text())
+            except ValueError:
+                continue  # still arriving, or not a session's
+            if not isinstance(meta, dict) or not meta.get("desktop") or not meta.get("ended"):
+                continue  # a suite run's directory, or a session still being shipped
+            rows = read_rows(d / "soak.csv")
+            if not rows:
+                continue
+            day = _session_day(d, meta, rows)
+            if day not in seen:
+                seen[day] = {e.get("session") for e in _read_jsonl(day_paths(root, day)[1])}
+            if sid in seen[day]:
+                continue
+            _facts_from(
+                sid, rows, meta
+            )  # what filing will make of it, tried before anything is written
+            # A staging directory of this call's own (an import run by hand may overlap the scheduler's), outside
+            # running/ so tidy never takes it for a session; the copy in it is named <id>, which file_session goes by.
             stage = pathlib.Path(tempfile.mkdtemp(prefix=".import-", dir=root))
             dest = stage / sid
             dest.mkdir()
@@ -915,8 +922,9 @@ def import_desktop(results_root, root):
             new = []
             if file_session(dest, root, new=new) and new == [True]:
                 filed.append((day, sid))
-        except OSError as e:
-            errors.append(f"{sid}: {e}")
+            seen[day].add(sid)
+        except Exception as e:  # noqa: BLE001 -- one upload's problem is reported, not the whole import's
+            errors.append(f"{sid}: {type(e).__name__}: {e}")
         finally:
             if stage is not None:
                 shutil.rmtree(stage, ignore_errors=True)

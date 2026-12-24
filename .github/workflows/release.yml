@@ -413,10 +413,12 @@ jobs:
           mine=0 others=0 desk=0
           while IFS= read -r n; do
             [ -n "$n" ] || continue
-            if [ "${n%%.*}" = "$me" ]; then
-              mine=1
-            elif [[ ", $desk_names, " == *", $n, "* ]]; then
+            # The desktop marker first: a Mac whose short name happens to be the tester's is still a desktop host,
+            # and its soak isn't the tester's adapter's.
+            if [[ ", $desk_names, " == *", $n, "* ]]; then
               desk=$((desk + 1))
+            elif [ "${n%%.*}" = "$me" ]; then
+              mine=1
             else
               others=$((others + 1))
             fi

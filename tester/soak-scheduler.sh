@@ -68,8 +68,16 @@ if [ -n "$SOAK_DESKTOP_RESULTS" ] && [ -d "$SOAK_DESKTOP_RESULTS" ] && [ "$dry" 
     rc=1
   fi
   [ "$rc" = 0 ] || say "filing desktop soak sessions from $SOAK_DESKTOP_RESULTS: not all filed (exit $rc)"
-  if [ -n "$got" ]; then
-    say "filed desktop soak sessions: ${got//$'\n'/, }"
+  [ -n "$got" ] && say "filed desktop soak sessions: ${got//$'\n'/, }"
+  # The report, whenever a day's records are newer than it: just filed, or filed by an earlier start whose report
+  # write failed (or was cut short), which this one then makes up for.
+  if [ -f "$sroot/report.md" ]; then
+    stale=$(find "$sroot" -path "$sroot/[0-9][0-9][0-9][0-9]/*" -name '*.jsonl' -newer "$sroot/report.md" \
+      -print -quit 2>/dev/null)
+  else
+    stale=$(find "$sroot" -path "$sroot/[0-9][0-9][0-9][0-9]/*" -name '*.jsonl' -print -quit 2>/dev/null)
+  fi
+  if [ -n "$got" ] || [ -n "$stale" ]; then
     if tmp=$(mktemp "$sroot/report.md.XXXXXX") && python3 host/hil/soak.py report "$sroot" >"$tmp"; then
       chmod a+r "$tmp" && mv -f "$tmp" "$sroot/report.md"
     else

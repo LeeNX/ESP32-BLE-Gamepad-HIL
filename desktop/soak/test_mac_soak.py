@@ -58,8 +58,14 @@ def idle_seconds():
 def preempt():
     """Stop for a yield request (as on the rig) or for someone back at the Mac."""
     soakcycle.yield_check()
+    if USER_IDLE_S <= 0:
+        return
     idle = idle_seconds()
-    if idle is not None and idle < USER_IDLE_S:
+    if idle is None:
+        # Can't tell whether someone is there: stop, rather than send them gamepad input (unattended.py doesn't
+        # start a session without a reading either).
+        raise soakcycle.Preempted("the Mac's idle time is unreadable")
+    if idle < USER_IDLE_S:
         raise soakcycle.Preempted(f"the Mac is in use (input {idle:.0f} s ago)")
 
 
@@ -79,12 +85,22 @@ class MacLink:
 
     can_reconnect = False
 
-    def __init__(self, dut, hid, h, name, ids):
+    def __init__(self, dut, hid, h, name, ids, preempt=preempt):
         self.dut, self.hid, self.h, self.name, self.ids = dut, hid, h, name, ids
+        # Checked before each burst of input too, not only in the idle wait: someone back at the Mac gets no more
+        # gamepad input than one input kind's samples (a few seconds).
+        self.preempt = preempt
         self.last = {}  # report ID -> the last input report seen with it
+        self.stale = (
+            False  # a read on the HID handle failed: reopen it, even if the link is (back) up
+        )
 
     def _read(self, timeout_ms):
-        r = self.h.read(64, timeout_ms)
+        try:
+            r = self.h.read(64, timeout_ms)
+        except OSError:
+            self.stale = True
+            raise
         if not r:
             return None
         r = bytes(r)
@@ -92,6 +108,8 @@ class MacLink:
         return r
 
     def alive(self):
+        if self.stale:
+            return False
         try:
             return self.connected()
         except SerialError:
@@ -101,6 +119,11 @@ class MacLink:
         return self.dut.connected()
 
     def lost(self, exc):
+        """A failed HID read is a lost link, whatever CONN? says by now (macOS can bring the link back within the
+        read's own timeout, and the old handle stays dead): recover() reopens it. Anything else, if the board says
+        it has no link."""
+        if self.stale:
+            return True
         try:
             return not self.dut.connected()
         except SerialError:
@@ -125,6 +148,7 @@ class MacLink:
         line = _stim(kind, cfg)
         rid = int(cfg["_raw"].split("reportId=")[1].split(" ")[0])
         e2e, dropped = [], 0
+        self.preempt()
         self.quiet()
         for i in range(n):
             self.drain()
@@ -174,8 +198,8 @@ class MacLink:
                         self.h.close()
                     except Exception:  # noqa: BLE001 -- the old handle may be gone already
                         pass
-                    self.h = open_dut(self.hid, *self.ids, self.name)
-                    self.last = {}
+                    self.h = self._open_mine()
+                    self.last, self.stale = {}, False
                     return
             except (OSError, SerialError):
                 pass
@@ -183,6 +207,20 @@ class MacLink:
         raise RuntimeError(
             f"lost the link to {self.name!r}; macOS didn't bring it back in {RECOVER_S} s"
         )
+
+    def _open_mine(self):
+        """The board's own HID device, by its name only: not open_dut's fallback to the one device with this VID/PID,
+        which after a drop could be another board, before this one's is back."""
+        mine = [
+            e
+            for e in self.hid.enumerate(*self.ids)
+            if e.get("product_string") == self.name and (e["usage_page"], e["usage"]) == (1, 5)
+        ]
+        if len({e["path"] for e in mine}) != 1:
+            raise OSError(f"{len(mine)} HID devices named {self.name!r}")
+        h = self.hid.device()
+        h.open_path(mine[0]["path"])
+        return h
 
     def reconnect(self):
         return None, "not supported on macOS"
@@ -194,6 +232,7 @@ class MacLink:
             import gatt  # desktop/gatt.py
         except ImportError:
             return None
+        self.preempt()  # a GATT read can take up to its 15 s scan
         level = (cycle * 7) % 101
         dut.battery(level)
         time.sleep(1.0)
@@ -278,7 +317,7 @@ def test_mac_soak(dut, device_name):
         pytest.skip("HIL_SOAK_DIR not set: run this through desktop/unattended.py")
     hid = pytest.importorskip("hid", reason="pip install hidapi")
     h, ids = _open(hid, dut, device_name)
-    link = MacLink(dut, hid, h, device_name, ids)
+    link = MacLink(dut, hid, h, device_name, ids, preempt)
 
     session = pathlib.Path(os.environ["HIL_SOAK_DIR"])
     host = socket.gethostname().split(".")[0]
