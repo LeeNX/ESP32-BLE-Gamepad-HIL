@@ -101,6 +101,10 @@ What a bump means:
   The board agent's rsync goes through its socket (`HIL_RESULTS_SSH_RELAY`, read by `unattended.py`). One relay per
   destination host and key; `--status` shows it; it's removed with the last agent that uses it; `--no-relay` leaves
   it out.
+- **Installing a second board's agent no longer fails at the relay.** It reloaded the shared ship relay every time,
+  and once launchd refused the reload (`Bootstrap failed: 5: Input/output error`), leaving that board's agent not
+  installed. A relay that's running, with an unchanged plist, is now left alone. Every reload, of a relay or a board
+  agent, waits for the old job to go before loading the new one, and retries a failed load once.
 
 ## [0.16.0] — 2026-12-23
 
