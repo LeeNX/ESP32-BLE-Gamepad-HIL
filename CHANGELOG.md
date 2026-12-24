@@ -88,6 +88,11 @@ What a bump means:
 
 ### Fixed
 
+- **A remote soak gives the board back to the rig.** The Pi's soak puts the board's accept list on the Pi (through
+  the served console), and `tester/remote-soak.sh` forgot the board on the Pi but left the list there: the board
+  then accepted only a host that no longer knew it, until the rig's next run set it again. Once the console server
+  stops, the script now puts the list back on the rig's adapter (or any host, `rig.ble_allow = false`), still
+  holding the rig, and says so.
 - **Shipped results take the receiving folder's group and modes.** `unattended.py` copied with `rsync -a`, whose
   `-g` asked for the Mac's group (`staff`), so on a receiver whose account isn't in it every file fell back to the
   account's own group, and whose `-p` copied the Mac's modes and dropped a setgid folder's bit: the files inside each

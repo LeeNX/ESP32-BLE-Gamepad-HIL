@@ -23,6 +23,47 @@ and the SInput lanes cover the SInput-only features. What's left:
 - [ ] **Nordic UART Service** (`sendDataOverNUS`, NUS receive callback) — the
   HIL firmware uses a *wired* serial channel, so this needs a BLE-side test.
   Prior art on the `bluepad32-observer` branch (see below).
+- [ ] **Multi-host fast switching (one gamepad, several machines).** A pad
+  bonded to N hosts, connected to one at a time, switched by the user: not
+  mirroring input to every host at once. What's there:
+  - **Bonds:** NimBLE-Arduino keeps `CONFIG_BT_NIMBLE_MAX_BONDS` (3 by
+    default, a build flag can raise it), and `CONFIG_BT_NIMBLE_MAX_CCCDS` (8,
+    shared by every bond) may run out first: each host subscribes to several
+    characteristics. NVS has room (the multi-slot layout's is 24 KB).
+  - **Switching works with what the firmware has.** Tried 2026-12-24 on the
+    rig's esp32c3 (`maxfeat`), bonded to the tester and to the Pi 3B+: `ALLOW
+    <host>` dropped the other host in 0.02–0.22 s, keeping its bond, and the
+    chosen host reconnected by itself. 5 of 6 switches took 0.46–2.33 s in
+    all, one 6.27 s. Both bonds stayed on the board.
+  - **Exclusive on the board; the hosts' view lags.** In a second trial
+    (6 switches, each held 8 s) the board counted exactly one new connection
+    per switch (`STATS?` `links`), yet the host just shut out still read
+    itself connected for up to about 1 s of the hold in 5 of the 6. So the
+    overlap is the host's own state catching up, not a second link. Still
+    worth closing for a real feature: the library keeps advertising while a
+    host is connected (up to `CONFIG_BT_NIMBLE_MAX_CONNECTIONS`, 3) and the
+    accept list only goes into the controller once nothing is connected, so a
+    shut-out host could connect and be dropped by `hil_runner` within about
+    50 ms. One connection at a time (`MAX_CONNECTIONS=1`), or the accept list
+    as an advertising filter while connected, rules that out.
+
+  What a real feature needs, in the library, with a HIL lane on the tester
+  plus the Pi 3B+ (both reach the rig's boards):
+  - host slots in NVS: slot → identity address → name, the name read from the
+    host's own GAP Device Name (`0x2A00`) over a client on the same link
+    (`NimBLEServer::getClient()`), or a label the user sets when the host
+    won't give one;
+  - a switch call (`HOST <n>` in `hil_runner`), exclusive as above, and a
+    pairing mode that adds a host to a free or chosen slot;
+  - for the user: a button combo per slot (Home + 1–4), player LEDs or a
+    colour showing the slot (solid connected, blinking reconnecting or
+    pairing), names on a screen or in a companion page;
+  - a lane: switch round-robin, time each switch, check the other hosts get
+    no input and keep their bonds.
+
+  Seen on the way, and fixed: after the Pi 3B+'s soak the board was left
+  with its accept list on the Pi only, a host that had just forgotten it.
+  `tester/remote-soak.sh` now puts it back on the rig's adapter.
 - [ ] **SDL's battery at open: mark the KNOWN gap as older-library once #375 ships.**
   ESP32-BLE-Gamepad#375 (merged 2026-12-16, after 0.9.1) sends the SInput report about
   300 ms and 1.5 s after SDL's FEATURES command, so SDL has the battery within about 1 s of
