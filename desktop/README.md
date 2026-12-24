@@ -548,13 +548,15 @@ Between suite runs (every `--cooldown` hours per board), an idle Mac runs the ri
 Bluetooth as the BLE host. It's the same session as on the rig and the Pi (`host/hil/soakcycle.py`): cycles of
 paced button / axis / hat input timed to the host, a `STATS?` sample (heap, uptime, link count), a battery level read
 back over GATT, the Output / Feature report round trip on a profile that has them, and an idle wait on the open
-link. It writes the same `session.json` and `soak.csv`. `desktop/soak/test_mac_soak.py` is the macOS half:
+link. It writes the same `session.json` and `soak.csv` ([docs/suite-vs-soak.md](../docs/suite-vs-soak.md): how a
+soak differs from a suite run). `desktop/soak/test_mac_soak.py` is the macOS half:
 
 - input is read with hidapi, by the VID/PID the board's profile presents, so latencies are userspace reads, a few ms
   above the rig's evdev timestamps;
-- there's **no kept-bond reconnect**: macOS can't drop a BLE HID link short of Forget (blueutil's `--disconnect`
-  doesn't see BLE links), and the firmware has no command to drop one, so the reconnect columns stay blank. A link
-  that drops by itself is counted, and waited for (macOS brings a bonded one back);
+- the **kept-bond reconnect** is dropped from the board's side: macOS can't drop a BLE HID link short of Forget
+  (blueutil's `--disconnect` doesn't see BLE links), so the board gets an accept list that leaves the Mac out
+  (`ALLOW`, which disconnects it and keeps the bond), then its own list back. macOS brings the bonded link back by
+  itself: about 2 s to the HID device open again. A link that drops by itself is counted, and waited for too;
 - `sinput` isn't soaked: macOS doesn't show its HID device to hidapi at all (the suite reaches it through SDL3).
 
 A session needs the board on serial and its link already up; it doesn't pair or Forget (the suite runs do). It runs
