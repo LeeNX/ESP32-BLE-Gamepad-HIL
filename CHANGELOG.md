@@ -73,7 +73,8 @@ What a bump means:
   the same copy worked from a shell. For a remote `--copy-to`, `install-agent.sh` now also installs a ship relay: a
   LaunchAgent that runs only Apple's `/usr/bin/ssh` as a master connection to the destination, kept up by launchd.
   The board agent's rsync goes through its socket (`HIL_RESULTS_SSH_RELAY`, read by `unattended.py`). One relay per
-  destination host; `--status` shows it; it's removed with the last agent that uses it; `--no-relay` leaves it out.
+  destination host and key; `--status` shows it; it's removed with the last agent that uses it; `--no-relay` leaves
+  it out.
 
 ## [0.16.0] — 2026-12-23
 

@@ -18,8 +18,8 @@
 # results off the Mac (unattended.py, "Shipping"). They're kept in the agent's plist only, never in the repo.
 # A remote --copy-to also gets a ship relay: macOS's Local Network privacy refuses the agent's Python, and all it
 # starts, any connection to the LAN ("No route to host"), so a second agent (ship-relay.<id>, one per destination
-# host, KeepAlive) runs only /usr/bin/ssh as a master connection there, and the agent's rsync goes through its
-# socket (HIL_RESULTS_SSH_RELAY). --no-relay leaves it out (a destination off the LAN). A relay no agent ships
+# host and key, KeepAlive) runs only /usr/bin/ssh as a master connection there, and the agent's rsync goes through
+# its socket (HIL_RESULTS_SSH_RELAY). --no-relay leaves it out (a destination off the LAN). A relay no agent ships
 # through any more is removed.
 # --board <id> gives a board its own agent (label and log suffixed with it), one per board and port; pass the same
 # --board to --kick / --status / --uninstall. The agents share unattended.py's lock, so runs never overlap.
@@ -131,7 +131,10 @@ if ((relay)) && [[ $copy_to == *:* ]]; then
   [[ $relay_host != */* ]] || relay_host=""
 fi
 if [[ -n $relay_host ]]; then
-  rid=$(printf '%s' "$relay_host" | shasum | cut -c1-8)
+  relay_key=${copy_key/#\~/$HOME}
+  # One relay per host and key: the master signs in with the key, and a key pinned to rrsync picks the directory, so
+  # two agents shipping to one host with different keys must not share a master.
+  rid=$(printf '%s\n%s' "$relay_host" "$relay_key" | shasum | cut -c1-8)
   RELAY_LABEL=$RELAY_PREFIX.$rid
   RELAY_PLIST="$AGENTS/$RELAY_LABEL.plist"
   RELAY_LOG="$LOGDIR/ship-relay-$rid.log"
@@ -144,7 +147,7 @@ if [[ -n $relay_host ]]; then
   # shellcheck disable=SC2016 # expanded by the relay's own sh
   relay_script='rm -f "$0"; exec /usr/bin/ssh -N -M -S "$0" -o ControlPersist=no -o BatchMode=yes -o ConnectTimeout=10 -o ServerAliveInterval=30 -o ServerAliveCountMax=3 "$@"'
   relay_args=("$sock")
-  [[ -z $copy_key ]] || relay_args+=(-i "${copy_key/#\~/$HOME}")
+  [[ -z $relay_key ]] || relay_args+=(-i "$relay_key")
   relay_args+=("$relay_host")
   {
     cat <<EOF
