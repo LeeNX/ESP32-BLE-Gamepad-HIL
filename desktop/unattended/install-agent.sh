@@ -4,6 +4,7 @@
 #   unattended/install-agent.sh --port /dev/cu.usbmodem11101 [--every 15] [--idle 15] [--cooldown 4]
 #                               [--unity-probe <UnityProbe.app>] [--markers "<pytest -m>"]
 #                               [--copy-to <host:dir>] [--copy-key <ssh key>] [--host-id <name>] [--board <id>]
+#                               [--no-relay]
 #   unattended/install-agent.sh --kick        # start a run now (unattended.py still checks idle / cooldown)
 #   unattended/install-agent.sh --kick --now  # start a run now, skipping the idle and cooldown checks once
 #   unattended/install-agent.sh --status      # launchctl's view, and the last run
@@ -15,6 +16,11 @@
 #
 # --copy-to / --copy-key / --host-id (default: $HIL_RESULTS_COPY_TO / _KEY / $HIL_RESULTS_HOST_ID) ship each run's
 # results off the Mac (unattended.py, "Shipping"). They're kept in the agent's plist only, never in the repo.
+# A remote --copy-to also gets a ship relay: macOS's Local Network privacy refuses the agent's Python, and all it
+# starts, any connection to the LAN ("No route to host"), so a second agent (ship-relay.<id>, one per destination
+# host, KeepAlive) runs only /usr/bin/ssh as a master connection there, and the agent's rsync goes through its
+# socket (HIL_RESULTS_SSH_RELAY). --no-relay leaves it out (a destination off the LAN). A relay no agent ships
+# through any more is removed.
 # --board <id> gives a board its own agent (label and log suffixed with it), one per board and port; pass the same
 # --board to --kick / --status / --uninstall. The agents share unattended.py's lock, so runs never overlap.
 # --now leaves a one-shot marker for this agent's port that unattended.py consumes: the run happens even while the
@@ -28,6 +34,7 @@ DOMAIN="gui/$(id -u)"
 
 port=${HIL_PORT:-} every=15 idle=15 cooldown=4 unity=${HIL_UNITY_PROBE:-} markers="" action=install
 copy_to=${HIL_RESULTS_COPY_TO:-} copy_key=${HIL_RESULTS_COPY_KEY:-} host_id=${HIL_RESULTS_HOST_ID:-} board="" now=0
+relay=1
 while (($#)); do
   case $1 in
     --port) port=$2; shift 2 ;;
@@ -40,20 +47,43 @@ while (($#)); do
     --copy-key) copy_key=$2; shift 2 ;;
     --host-id) host_id=$2; shift 2 ;;
     --board) board=$2; shift 2 ;;
+    --no-relay) relay=0; shift ;;
     --kick) action=kick; shift ;;
     --now) now=1; shift ;;
     --status) action=status; shift ;;
     --uninstall) action=uninstall; shift ;;
-    -h | --help) sed -n '2,21p' "$0"; exit 0 ;;
+    -h | --help) sed -n '2,27p' "$0"; exit 0 ;;
     *) echo "install-agent: unknown arg $1" >&2; exit 2 ;;
   esac
 done
 [[ -z $board || $board =~ ^[A-Za-z0-9_-]+$ ]] || { echo "install-agent: --board wants letters, digits, - or _" >&2; exit 2; }
+[[ $board != ship-relay ]] || { echo "install-agent: --board ship-relay is the relay's own name" >&2; exit 2; }
 LABEL=local.esp32-ble-gamepad-hil.desktop${board:+.$board}
 PLIST="$HOME/Library/LaunchAgents/$LABEL.plist"
 LOG="$LOGDIR/agent${board:+-$board}.log"
 # Checked before the plist is rewritten: a bad value must not leave it half-written.
 [[ $every =~ ^[1-9][0-9]*$ ]] || { echo "install-agent: --every wants whole minutes, got '$every'" >&2; exit 2; }
+
+AGENTS="$HOME/Library/LaunchAgents"
+RELAY_PREFIX=local.esp32-ble-gamepad-hil.desktop.ship-relay
+# A relay's socket is its ProgramArguments[3] (/bin/sh -c <script> <socket> ...): unload every relay no board
+# agent's HIL_RESULTS_SSH_RELAY names.
+gc_relays() {
+  local used="" f r
+  for f in "$AGENTS"/local.esp32-ble-gamepad-hil.desktop*.plist; do
+    [[ -e $f && $(basename "$f") != "$RELAY_PREFIX".* ]] || continue
+    used+=$(/usr/libexec/PlistBuddy -c "Print :EnvironmentVariables:HIL_RESULTS_SSH_RELAY" "$f" 2>/dev/null || true)$'\n'
+  done
+  for f in "$AGENTS/$RELAY_PREFIX".*.plist; do
+    [[ -e $f ]] || continue
+    r=$(/usr/libexec/PlistBuddy -c "Print :ProgramArguments:3" "$f" 2>/dev/null || true)
+    [[ -n $r ]] && grep -qxF -- "$r" <<<"$used" && continue
+    launchctl bootout "$DOMAIN/$(basename "$f" .plist)" 2>/dev/null || true
+    rm -f "$f"
+    [[ -z $r ]] || rm -f "$r"
+    echo "install-agent: removed $(basename "$f" .plist) (no agent ships through it)"
+  done
+}
 
 case $action in
   kick)
@@ -68,6 +98,10 @@ case $action in
     exit 0 ;;
   status)
     launchctl print "$DOMAIN/$LABEL" 2>/dev/null | grep -E '^\s*(state|runs|last exit code|run interval) =' || echo "not loaded"
+    sock=$(/usr/libexec/PlistBuddy -c "Print :EnvironmentVariables:HIL_RESULTS_SSH_RELAY" "$PLIST" 2>/dev/null || true)
+    if [[ -n $sock ]]; then
+      if [[ -S $sock ]]; then echo "ship relay: up ($sock)"; else echo "ship relay: down (no $sock; see $LOGDIR/ship-relay-*.log)"; fi
+    fi
     # runs.jsonl holds every board's runs: show this agent's port's last one.
     agent_port=$(/usr/libexec/PlistBuddy -c "Print :EnvironmentVariables:HIL_PORT" "$PLIST" 2>/dev/null || true)
     { [[ -n $agent_port ]] && grep -F "\"port\": \"$agent_port\"" "$DESKTOP/results/unattended/runs.jsonl" 2>/dev/null | tail -n 1; } ||
@@ -77,6 +111,7 @@ case $action in
     launchctl bootout "$DOMAIN/$LABEL" 2>/dev/null || true
     rm -f "$PLIST"
     echo "install-agent: removed $LABEL"
+    gc_relays
     exit 0 ;;
 esac
 
@@ -88,6 +123,59 @@ mkdir -p "$LOGDIR" "$(dirname "$PLIST")"
 
 xml() { sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g' <<<"$1"; }
 env_entry() { [[ -n $2 ]] && printf '    <key>%s</key><string>%s</string>\n' "$1" "$(xml "$2")"; return 0; }
+
+# The ship relay, for a remote --copy-to (as rsync reads it: host:dir or user@host:dir, no "/" before the colon).
+relay_host="" sock=""
+if ((relay)) && [[ $copy_to == *:* ]]; then
+  relay_host=${copy_to%%:*}
+  [[ $relay_host != */* ]] || relay_host=""
+fi
+if [[ -n $relay_host ]]; then
+  rid=$(printf '%s' "$relay_host" | shasum | cut -c1-8)
+  RELAY_LABEL=$RELAY_PREFIX.$rid
+  RELAY_PLIST="$AGENTS/$RELAY_LABEL.plist"
+  RELAY_LOG="$LOGDIR/ship-relay-$rid.log"
+  sock="$HOME/Library/Caches/esp32-ble-gamepad-hil/ship-relay-$rid.sock"
+  ((${#sock} < 100)) || { echo "install-agent: relay socket path too long for a unix socket: $sock" >&2; exit 2; }
+  mkdir -p "$(dirname "$sock")" "$LOGDIR" "$AGENTS"
+  # /bin/sh clears a socket a killed master left (ssh -M won't listen on one), then becomes ssh: only Apple's own
+  # binaries in this job, which Local Network privacy lets through. ControlPersist=no keeps the master in the
+  # foreground (a ~/.ssh/config ControlPersist would fork it, and launchd would start another).
+  # shellcheck disable=SC2016 # expanded by the relay's own sh
+  relay_script='rm -f "$0"; exec /usr/bin/ssh -N -M -S "$0" -o ControlPersist=no -o BatchMode=yes -o ConnectTimeout=10 -o ServerAliveInterval=30 -o ServerAliveCountMax=3 "$@"'
+  relay_args=("$sock")
+  [[ -z $copy_key ]] || relay_args+=(-i "${copy_key/#\~/$HOME}")
+  relay_args+=("$relay_host")
+  {
+    cat <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>$RELAY_LABEL</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/bin/sh</string>
+    <string>-c</string>
+    <string>$(xml "$relay_script")</string>
+EOF
+    for a in "${relay_args[@]}"; do printf '    <string>%s</string>\n' "$(xml "$a")"; done
+    cat <<EOF
+  </array>
+  <key>RunAtLoad</key><true/>
+  <key>KeepAlive</key><true/>
+  <key>ThrottleInterval</key><integer>60</integer>
+  <key>ProcessType</key><string>Background</string>
+  <key>StandardOutPath</key><string>$(xml "$RELAY_LOG")</string>
+  <key>StandardErrorPath</key><string>$(xml "$RELAY_LOG")</string>
+</dict>
+</plist>
+EOF
+  } >"$RELAY_PLIST"
+  plutil -lint "$RELAY_PLIST" >/dev/null
+  launchctl bootout "$DOMAIN/$RELAY_LABEL" 2>/dev/null || true
+  launchctl bootstrap "$DOMAIN" "$RELAY_PLIST"
+fi
 
 cat >"$PLIST" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
@@ -117,6 +205,7 @@ $(env_entry HIL_UNATTENDED_MARKERS "$markers")
 $(env_entry HIL_RESULTS_COPY_TO "$copy_to")
 $(env_entry HIL_RESULTS_COPY_KEY "$copy_key")
 $(env_entry HIL_RESULTS_HOST_ID "$host_id")
+$(env_entry HIL_RESULTS_SSH_RELAY "$sock")
   </dict>
 </dict>
 </plist>
@@ -125,7 +214,9 @@ plutil -lint "$PLIST" >/dev/null
 
 launchctl bootout "$DOMAIN/$LABEL" 2>/dev/null || true
 launchctl bootstrap "$DOMAIN" "$PLIST"
+gc_relays
 echo "install-agent: loaded $LABEL: every $every min, runs after $idle min idle, at most every $cooldown h"
 echo "  port $port${unity:+, Unity probe $unity}${markers:+, -m \"$markers\"}"
 echo "  results ship to: ${copy_to:-nowhere (local only)}${copy_to:+/${host_id:-<short host name>}}"
+[[ -z $sock ]] || echo "  through ship relay $RELAY_LABEL (log $RELAY_LOG)"
 echo "  log $LOG; results $DESKTOP/results/unattended/"
