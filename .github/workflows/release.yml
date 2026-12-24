@@ -399,19 +399,27 @@ jobs:
           fi
           # Which hosts the sessions came from: the report names them on its Total line (soak.py, from each session
           # lane, <host>/<adapter>/<board>, counting a host only once it has a cycle), so the notes follow the
-          # sessions, not the settings. A report from before soak.py named hosts names none: the tester only.
-          names=$(printf '%s\n' "$out" | sed -n 's/^\*\*Total:\*\* .* board(s) and [0-9]* host(s) (\([^)]*\)).*/\1/p' \
-                    | head -n 1)
+          # sessions, not the settings. "and 0 host(s)": no session ran a cycle. A Total line with no hosts at all
+          # (a report from before soak.py counted them) can only be the tester's.
+          total=$(grep -m 1 '^\*\*Total:\*\*' <<< "$out" || true)
+          n_hosts=$(sed -n 's/.* board(s) and \([0-9]*\) host(s).*/\1/p' <<< "$total")
+          names=$(sed -n 's/.* board(s) and [0-9]* host(s) (\([^)]*\)).*/\1/p' <<< "$total")
           names=${names//, /$'\n'}
+          # Short names on both sides: a lane has the host as socket.gethostname() gave it, maybe with its domain.
+          me=${h_name%%.*}
           mine=0 others=0
           while IFS= read -r n; do
             [ -n "$n" ] || continue
-            if [ "$n" = "$h_name" ]; then mine=1; else others=$((others + 1)); fi
+            if [ "${n%%.*}" = "$me" ]; then mine=1; else others=$((others + 1)); fi
           done <<< "$names"
           tester="the tester's own Bluetooth adapter (the BLE host \`hil.yml\`'s x64 job uses)"
           remote="the arm64 Raspberry Pi, which reaches the rig's boards over RFC2217 as its CI checks do (that"
           remote="$remote machine is under Tested on)"
-          if [ "$others" -eq 0 ]; then
+          if [ "${n_hosts:-}" = 0 ]; then
+            where="on the rig, but no session in this period ran a cycle (each ended before its first), so nothing"
+            where="$where soaked. The arm64 Raspberry Pi's CI checks and the macOS desktop runs aren't in these numbers."
+            host_line=""  # no host soaked
+          elif [ "$others" -eq 0 ]; then
             where="on $tester. Only that host soaked: the arm64 Raspberry Pi's CI checks and the macOS desktop runs"
             where="$where aren't in these numbers."
           elif [ "$mine" -eq 1 ]; then

@@ -27,7 +27,7 @@ What a bump means:
   The section shows the host as a line like the bench section's. It goes by the hosts the report names: the tester
   alone says only the tester soaked, so the arm64 Pi's CI checks and the macOS desktop runs aren't counted; the
   tester and the Pi (`SOAK_HOSTS`) says the Pi soaked too, taking turns with the tester; the Pi alone says so, and
-  leaves the tester's host line out. A report from before `soak.py` counted hosts gets "and 1 host(s) (<name>)" on its Total line. A probe
+  leaves the tester's host line out; no host at all says nothing soaked. Host names are compared without their domain. A report from before `soak.py` counted hosts gets "and 1 host(s) (<name>)" on its Total line. A probe
   that comes back empty is left out.
 
 ### Added
@@ -54,7 +54,7 @@ What a bump means:
 - **`idle-soak.sh --no-file`** leaves the ended session in `running/`, and files no leftovers, for another host to
   collect.
 - **`soak.py report` counts hosts.** Each session's host comes from its lane (`<host>/<adapter>/<board>`). The Total
-  line says "on N board(s) and M host(s) (<names>)", counting a host once it has run a cycle. With more than one host, a "By host" section lists each one's sessions,
+  line says "on N board(s) and M host(s) (<names>)", counting a host once it has run a cycle ("and 0 host(s)" when none has). With more than one host, a "By host" section lists each one's sessions,
   time soaked, drops and reconnects, and the session table shows `board @ host`. Facts filed by an older version are
   worked out again from the day CSVs (`FACTS_V` 2).
 

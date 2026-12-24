@@ -66,15 +66,17 @@ def x64(d):
     if not runs and not host:
         return None
     # a SKIP (board not wired or disabled) never ran: it counts toward the grid, not toward what passed
-    ran = [r for r in runs if r[0] != "SKIP"]
+    # one verdict per board/profile cell: a --by-board run writes a line per phase (and a failed attempt one each),
+    # so the last non-SKIP line for the cell is its verdict
+    ran = list({(b, p): v for v, b, p in runs if v != "SKIP"}.values())
     skipped = sorted({f"{b}/{p}" for v, b, p in runs if v == "SKIP"})
     boards = sorted({b for _, b, _ in runs})
     profiles = sorted({p for _, _, p in runs})
-    oks = sum(v == "PASS" for v, _, _ in ran)
+    oks = sum(v == "PASS" for v in ran)
     detail = (
         f"the suite on {_n(len(boards), 'board')} × {_n(len(profiles), 'profile')}, {_count(oks, len(ran))}"
         if runs
-        else "the suite"
+        else "no suite result (the job recorded its host, then stopped)"
     )
     if skipped:
         detail += f"; {len(skipped)} skipped ({', '.join(skipped)})"
@@ -100,10 +102,13 @@ def arm64(d):
         return None
     prof = sorted({m.group(1) for h in heads if (m := re.search(r"profile=(\S+)", h))})
     oks = sum(v == "PASS" for v, _ in verdicts)
-    detail = "the suite"
-    if prof:
+    # host details but no verdicts: the job got as far as recording its host, not to a result
+    detail = (
+        "the suite" if verdicts else "no suite result (the job recorded its host, then stopped)"
+    )
+    if prof and verdicts:
         detail += f" on `{'`, `'.join(prof)}`"
-    if reconnects:
+    if reconnects and verdicts:
         done, tried = sum(r[0] for r in reconnects), sum(r[1] for r in reconnects)
         detail += f" plus kept-bond reconnects ({done}/{tried} OK)"
     if verdicts:
