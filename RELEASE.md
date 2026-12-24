@@ -82,7 +82,10 @@ GitHub Release, and two attached tarballs:
    soak ran: the timer's boards, profile, session length and the hosts it takes
    turns with (`SOAK_HOSTS`), and the tester's host line (hostname, arch and
    CPU, OS, kernel, BlueZ, Bluetooth adapter). Its Total line names the hosts
-   whose sessions ran a cycle: the tester, and the arm64 Pi when it took turns.
+   whose sessions ran a cycle: the tester, the arm64 Pi when it took turns, and
+   a macOS desktop host whose soak sessions the tester filed (`soak.py import`;
+   the report names it on a "Desktop hosts" line, and the section says it
+   soaked its own boards on its own Bluetooth, best effort).
    Then the desktop hosts' unattended suite runs since the previous tag, as
    they ship them to the rig (`host/hil/desktopruns.py report --since`, reading
    `/srv/hil-results` or repo variable `HIL_DESKTOP_RESULTS`): per host and

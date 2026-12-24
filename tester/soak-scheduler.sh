@@ -25,6 +25,10 @@
 #                                           each host in turn: (esp32dev, local), (esp32dev, hil-arm64), (esp32c3,...)
 #   SOAK_RUNNER=tester/idle-soak.sh         what runs a local session (a test stand-in)
 #   SOAK_REMOTE_RUNNER=tester/remote-soak.sh   what runs a remote host's session (a test stand-in)
+#   SOAK_DESKTOP_RESULTS=/srv/hil-results  where desktop hosts ship their results (desktop/unattended.py): the soak
+#                                           sessions among them are filed into the soak records on every start,
+#                                           busy rig or not (soak.py import), so the report counts those hosts too.
+#                                           Blank, or a directory that isn't there: none
 #
 # Exits 0 when it starts nothing (disabled, busy, someone waiting, cooling down): the usual case. Otherwise it
 # becomes tester/idle-soak.sh (or tester/remote-soak.sh), and exits with its code (75: the rig was taken first).
@@ -39,6 +43,7 @@ dry=0
 : "${SOAK_BUNDLES:=$HOME/hil-bundles}" "${SOAK_RUN_MIN:=60}" "${SOAK_RUNS:=1}" "${SOAK_COOLDOWN_MIN:=5}"
 : "${SOAK_UPDATE:=1}" "${SOAK_BRANCH:=main}" "${SOAK_CONFIG:=}" "${SOAK_RUNNER:=$REPO/tester/idle-soak.sh}"
 : "${SOAK_ROOT:=}" "${SOAK_HOSTS:=local}" "${SOAK_REMOTE_RUNNER:=$REPO/tester/remote-soak.sh}"
+: "${SOAK_DESKTOP_RESULTS=/srv/hil-results}"
 SOAK_ROOT=${SOAK_ROOT/#\~/$HOME}
 root_args=()
 [ -n "$SOAK_ROOT" ] && root_args=(--root "$SOAK_ROOT")
@@ -49,6 +54,37 @@ ROTATION=$CACHE/soak-last-board
 say() { echo "soak-scheduler: $*"; }
 
 [ "$SOAK_ENABLED" = 1 ] || { say "disabled (SOAK_ENABLED=$SOAK_ENABLED)"; exit 0; }
+
+# The desktop hosts' soak sessions, as they arrive: filed here, then the report written again (as idle-soak.sh does
+# after a session of its own). Needs no rig, so it runs whether a session starts or not. Best effort.
+if [ -n "$SOAK_DESKTOP_RESULTS" ] && [ -d "$SOAK_DESKTOP_RESULTS" ] && [ "$dry" = 0 ]; then
+  sroot=${SOAK_ROOT:-${HIL_SOAK_ROOT:-/tmp/esp32-hil-soak}}
+  # A session that can't be filed fails the import (exit 1, its error on stderr) but not the others: what was filed
+  # is still printed, and the report still written for it.
+  got='' rc=0
+  if mkdir -p "$sroot"; then
+    got=$(python3 host/hil/soak.py import "$SOAK_DESKTOP_RESULTS" "$sroot") || rc=$?
+  else
+    rc=1
+  fi
+  [ "$rc" = 0 ] || say "filing desktop soak sessions from $SOAK_DESKTOP_RESULTS: not all filed (exit $rc)"
+  [ -n "$got" ] && say "filed desktop soak sessions: ${got//$'\n'/, }"
+  # The report, whenever a day's records are newer than it: just filed, or filed by an earlier start whose report
+  # write failed (or was cut short), which this one then makes up for.
+  if [ -f "$sroot/report.md" ]; then
+    stale=$(find "$sroot" -path "$sroot/[0-9][0-9][0-9][0-9]/*" -name '*.jsonl' -newer "$sroot/report.md" \
+      -print -quit 2>/dev/null)
+  else
+    stale=$(find "$sroot" -path "$sroot/[0-9][0-9][0-9][0-9]/*" -name '*.jsonl' -print -quit 2>/dev/null)
+  fi
+  if [ -n "$got" ] || [ -n "$stale" ]; then
+    if tmp=$(mktemp "$sroot/report.md.XXXXXX") && python3 host/hil/soak.py report "$sroot" >"$tmp"; then
+      chmod a+r "$tmp" && mv -f "$tmp" "$sroot/report.md"
+    else
+      [ -n "${tmp:-}" ] && rm -f "$tmp"
+    fi
+  fi
+fi
 
 # Busy, someone waiting, or cooling down after CI: nothing to do this time.
 why=$(python3 host/hil/soak.py should-start --cooldown-min "$SOAK_COOLDOWN_MIN") || { say "not starting: $why"; exit 0; }

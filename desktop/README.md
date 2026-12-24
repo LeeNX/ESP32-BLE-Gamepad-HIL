@@ -542,6 +542,35 @@ after such a reconnect, the C3 on library `ee5245f` stopped advertising and its 
 ([docs/TODO.md](../docs/TODO.md), "Board stopped advertising while connected"). Run `-m gatt` on the other
 boards afterwards too.
 
+### Soak sessions between the suite runs
+
+Between suite runs (every `--cooldown` hours per board), an idle Mac runs the rig's idle soak instead, with its own
+Bluetooth as the BLE host. It's the same session as on the rig and the Pi (`host/hil/soakcycle.py`): cycles of
+paced button / axis / hat input timed to the host, a `STATS?` sample (heap, uptime, link count), a battery level read
+back over GATT, the Output / Feature report round trip on a profile that has them, and an idle wait on the open
+link. It writes the same `session.json` and `soak.csv`. `desktop/soak/test_mac_soak.py` is the macOS half:
+
+- input is read with hidapi, by the VID/PID the board's profile presents, so latencies are userspace reads, a few ms
+  above the rig's evdev timestamps;
+- there's **no kept-bond reconnect**: macOS can't drop a BLE HID link short of Forget (blueutil's `--disconnect`
+  doesn't see BLE links), and the firmware has no command to drop one, so the reconnect columns stay blank. A link
+  that drops by itself is counted, and waited for (macOS brings a bonded one back);
+- `sinput` isn't soaked: macOS doesn't show its HID device to hidapi at all (the suite reaches it through SDL3).
+
+A session needs the board on serial and its link already up; it doesn't pair or Forget (the suite runs do). It runs
+`--soak-min` minutes (default 30; 0 turns soak sessions off), and a port waits `--soak-gap` minutes after its last
+(default 30), so each board's agent gets a turn. It stops as soon as someone uses the keyboard, mouse or trackpad
+(`HIL_SOAK_USER_IDLE_S`, default 30 s; the gamepad's own input doesn't count) and ends "preempted". Run one now with
+`.venv/bin/python unattended.py --soak` (`HIL_SOAK_USER_IDLE_S=0` to keep it going while you're at the Mac).
+
+Each session is a folder in `results/unattended/` (`<host>-<board name>-<UTC time>/`: `session.json`, `soak.csv`,
+`summary.md`, `pytest.log`), shipped like a run once it has ended. It adds no line to `runs.jsonl`, which stays the
+suite runs' record. One that ran no cycle (no link, a profile hidapi can't open) is removed, and one a killed run
+left open is closed as killed at the next start. On the tester, `tester/soak-scheduler.sh` files the sessions that
+arrive into the soak records (`host/hil/soak.py import`), under the Mac's host name and its boards' advertised
+names (the Mac's boards are its own, not the rig's). `soak.py report` names it on a "Desktop hosts" line, and the
+release notes' soak section counts it.
+
 ### What a run records, and where it goes
 
 Each run writes `observations.json` beside `junit.xml` (`desktop/observe.py`; any run can, with

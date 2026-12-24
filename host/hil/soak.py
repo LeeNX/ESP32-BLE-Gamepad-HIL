@@ -15,6 +15,9 @@ yield-request file, the CSV, the host-side readings, and the summary.
                                                         # "<day> <id>"
     python3 host/hil/soak.py tidy [root] [--keep ID...] # file sessions left in root/running (killed: quiet for 2 h)
                                                         # or in the old root/sessions layout; "<day> <id>" a line
+    python3 host/hil/soak.py import <results root> [root]   # file the sessions desktop hosts shipped
+                                                        # (<results root>/*/<host>/<id>/, desktop/unattended.py) that
+                                                        # ended with a cycle and aren't filed yet; "<day> <id>" a line
     python3 host/hil/soak.py yield [--run-id ID] [--pending] [--force]   # ask a running soak to give the rig
                                                         # up (exit 1 if no soak holds it here); --pending
                                                         # also marks a waiter (what CI does: it removes both later)
@@ -661,6 +664,8 @@ def _facts_from(sid, rows, meta):
         "restart_at_end": _end_kind(meta.get("ended") or "") == "board restarted"
         and not (rs and rs[-1] is rows[-1]),
         "firmware": meta.get("firmware") or "",
+        # A desktop host's session (desktop/soak/test_mac_soak.py): its own Bluetooth and its own boards, best effort.
+        "desktop": bool(meta.get("desktop")),
     }
 
 
@@ -777,9 +782,12 @@ def _md_without(text, sid):
     return head + (rest[nxt:] if nxt >= 0 else "")
 
 
-def file_session(session_dir, root, ended_if_unset="killed: never finished (filed later)"):
+def file_session(
+    session_dir, root, ended_if_unset="killed: never finished (filed later)", new=None
+):
     """Fold one ended session directory into the day records under `root`, then remove it. Safe to run again on a
-    session whose filing was cut short: it's never in a day's records twice. Returns the day (YYYY-MM-DD)."""
+    session whose filing was cut short: it's never in a day's records twice. Returns the day (YYYY-MM-DD). `new`, a
+    list, gets True appended if this call wrote the records, False if they were there already."""
     import shutil
 
     d = pathlib.Path(session_dir)
@@ -799,7 +807,10 @@ def file_session(session_dir, root, ended_if_unset="killed: never finished (file
     with open(pathlib.Path(root) / ".file.lock", "w") as lf:
         fcntl.flock(lf, fcntl.LOCK_EX)  # lanes that share a root file one at a time
         _repair_tail(jsonl_p)
-        if not any(e.get("session") == sid for e in _read_jsonl(jsonl_p)):
+        fresh = not any(e.get("session") == sid for e in _read_jsonl(jsonl_p))
+        if new is not None:
+            new.append(fresh)
+        if fresh:
             # CSV and Markdown first, the JSONL line last: a session is filed once its line is there.
             _append_rows(csv_p, sid, rows)
             try:
@@ -859,6 +870,65 @@ def tidy(root, keep=(), quiet_s=RUNNING_QUIET_S):
             except OSError:
                 pass
     return filed
+
+
+def import_desktop(results_root, root):
+    """File the soak sessions desktop hosts shipped (desktop/unattended.py sends each one, once it has ended, to
+    <results root>/<user>/<host>/<id>/) into `root`'s day records. A session counts once it has ended and run a cycle:
+    one that never got going (no link, a profile the host can't read) says nothing about the board. The results root
+    may be read-only here: each session is copied into `root`/running/ and filed from there; one already in its day's
+    records is skipped. A session that can't be read or filed is left for the next import, with its error, and the
+    rest go on. Returns ((day, id) for each session filed, [error, ...])."""
+    import shutil
+
+    filed, errors = [], []
+    seen = {}  # day -> the ids already in its records, read once per import
+    pathlib.Path(root).mkdir(parents=True, exist_ok=True)
+    for meta_p in sorted(pathlib.Path(results_root).glob("*/*/*/session.json")):
+        d = meta_p.parent
+        sid, stage = d.name, None
+        # Every step for one session in here: whatever one upload holds (a bad file, odd metadata), it can't stop the
+        # others, and its copy never reaches running/, where tidy and report would read it.
+        try:
+            if any(x.is_symlink() for x in (d, d.parent, d.parent.parent, meta_p, d / "soak.csv")):
+                continue  # what's read here must be what was shipped, not a link to elsewhere
+            try:
+                meta = json.loads(meta_p.read_text())
+            except ValueError:
+                continue  # still arriving, or not a session's
+            if not isinstance(meta, dict) or not meta.get("desktop") or not meta.get("ended"):
+                continue  # a suite run's directory, or a session still being shipped
+            rows = read_rows(d / "soak.csv")
+            if not rows:
+                continue
+            day = _session_day(d, meta, rows)
+            if day not in seen:
+                seen[day] = {e.get("session") for e in _read_jsonl(day_paths(root, day)[1])}
+            if sid in seen[day]:
+                continue
+            _facts_from(
+                sid, rows, meta
+            )  # what filing will make of it, tried before anything is written
+            # A staging directory of this call's own (an import run by hand may overlap the scheduler's), outside
+            # running/ so tidy never takes it for a session; the copy in it is named <id>, which file_session goes by.
+            stage = pathlib.Path(tempfile.mkdtemp(prefix=".import-", dir=root))
+            dest = stage / sid
+            dest.mkdir()
+            # The contents only, not the modes: a read-only source would make a copy file_session can't remove.
+            # Not a symlink: the uploader could point one at a file outside the results tree.
+            for f in d.iterdir():
+                if f.is_file() and not f.is_symlink() and not f.name.startswith("."):
+                    shutil.copyfile(f, dest / f.name)
+            new = []
+            if file_session(dest, root, new=new) and new == [True]:
+                filed.append((day, sid))
+            seen[day].add(sid)
+        except Exception as e:  # noqa: BLE001 -- one upload's problem is reported, not the whole import's
+            errors.append(f"{sid}: {type(e).__name__}: {e}")
+        finally:
+            if stage is not None:
+                shutil.rmtree(stage, ignore_errors=True)
+    return filed, errors
 
 
 def _filed_facts(csv_p, jsonl_p):
@@ -947,6 +1017,13 @@ def report(root=DEFAULT_ROOT, last=30, since=None):
             else f"{dropped} input events dropped (events sent not counted: sessions from before the `events` column)"
         )
     )
+    desktops = sorted({f["host"] for f in facts if f["cycles"] and f.get("desktop")} - {""})
+    if desktops:
+        lines += [
+            "",
+            f"**Desktop hosts:** {', '.join(desktops)}: best effort, soaked while the machine sat idle, on its own "
+            "Bluetooth and its own boards (desktop/unattended.py).",
+        ]
     lines.append("")
 
     # The BLE hosts side by side, when more than one soaked (the rig, a remote host over RFC2217).
@@ -1086,6 +1163,13 @@ def main(argv):
         for day, sid in tidy(pos[0] if pos else DEFAULT_ROOT, keep):
             print(day, sid)
         return 0
+    if cmd == "import" and rest:
+        filed, errors = import_desktop(rest[0], rest[1] if len(rest) > 1 else DEFAULT_ROOT)
+        for day, sid in filed:
+            print(day, sid)
+        for e in errors:
+            print(f"import: not filed: {e}", file=sys.stderr)
+        return 1 if errors else 0
     if cmd == "should-start":
         mins = float(rest[rest.index("--cooldown-min") + 1]) if "--cooldown-min" in rest else 5
         why = why_not_start(mins * 60)

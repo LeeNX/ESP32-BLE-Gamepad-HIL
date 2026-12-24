@@ -206,16 +206,24 @@ and the SInput lanes cover the SInput-only features. What's left:
   Left: read access to `/srv/hil-results` for the rig's CI user (Ansible).
   The 29 no-link runs on esp32dev since v0.15.0 may still be worth a look on
   their own.
-- [ ] **A macOS soak session, in line with the rig's and the Pi's.** The
-  desktop "Soak" (`desktop/hilgui.py`) is rounds of suite runs, not the idle
-  soak's cycles (`host/soak/test_idle_soak.py`: input events, latency, heap,
-  kept-bond reconnects, drops), which read input through BlueZ and evdev.
-  Give the cycle loop a macOS input path (the desktop's HID reader), write
-  the same session records under the Mac's host name, let the launchd agent
-  run a soak session when the Mac has been idle long enough (keeping the
-  targeted suite runs on their schedule), and file the shipped sessions into
-  the rig's soak root, so `soak.py report` and the release notes count three
-  hosts. One cycle loop for both: the "one codebase" goal above.
+- [x] **A macOS soak session, in line with the rig's and the Pi's.** Done:
+  one session for every host (`host/hil/soakcycle.py`), driven through a
+  link of each host's own: BlueZ (`host/soak/test_idle_soak.py`) and macOS
+  (`desktop/soak/test_mac_soak.py`, hidapi and bleak). `desktop/unattended.py`
+  runs one on an idle Mac between the suite runs, and the tester files the
+  shipped sessions into its soak records (`soak.py import`, from
+  `tester/soak-scheduler.sh`), so the report and the release notes count the
+  Mac as a host. Two gaps, below.
+- [ ] **A kept-bond reconnect in the macOS soak.** macOS can't drop a BLE HID
+  link short of Forget (blueutil's `--disconnect` doesn't see BLE links), so
+  the Mac's sessions skip the reconnect. A `hil_runner` command that ends the
+  current connection from the board's side (`ble_gap_terminate`, bond kept)
+  would give every host the same reconnect, timed from the board: macOS
+  reconnects a bonded board by itself.
+- [ ] **Soak `sinput` on macOS.** macOS doesn't show the SInput device to
+  hidapi at all, so `test_mac_soak.py` skips it. SDL3 reaches it
+  (`tests/test_sinput.py`, sdl3probe): a link that reads input through SDL3
+  would bring it in.
 - [ ] **Board stopped advertising while connected (library `ee5245f`,
   2026-12-15).** The C3 (`HILmac c3`, `default`) stayed connected to the Mac
   but no longer advertised, so every GATT test timed out ("no BLE advertisement
