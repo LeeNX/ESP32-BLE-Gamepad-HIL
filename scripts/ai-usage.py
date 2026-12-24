@@ -8,7 +8,7 @@ of the subagents it started (<ID>/subagents/*.jsonl). The session is --session, 
 (which Claude Code sets in the shells it runs), else the transcript changed most recently. Each API response is
 counted once: the transcript repeats a response's usage for every content block in it.
 
---since counts only responses after that time: a git ref (its committer date) or an ISO-8601 time. For a commit,
+--since counts only responses after that time: a git ref (its committer date) or an ISO-8601 time (local time if it has no offset). For a commit,
 --since HEAD counts the work after the last commit; for a PR, leave it out to count the whole session.
 
 Prints one trailer line per model, such as
@@ -36,7 +36,9 @@ FIELDS = (
 
 
 def _time(value):
-    return datetime.fromisoformat(value.replace("Z", "+00:00"))
+    """An ISO-8601 time; one without an offset is local time, so it compares with the transcript's UTC times."""
+    t = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    return t if t.tzinfo else t.astimezone()
 
 
 def _since(value):
