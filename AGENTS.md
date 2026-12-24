@@ -18,8 +18,8 @@ how much AI work went into each change.
 - **One change per session**: `--since` can only cut off what came before. If unrelated work came in the middle of
   the change, the count can't be split, so write `AI-Usage: unknown` (and `unknown` in the PR section).
 - The script names the sessions it counted on stderr; check they are the right ones. When it fails (no transcript,
-  one it cannot read, a line that is not JSON) it prints nothing on stdout: write `AI-Usage: unknown`, never a
-  guess or a partial count.
+  one it cannot read, a line that is not JSON) it prints nothing on stdout. Run it again once (a transcript
+  may have been mid-write); if it still fails, write `AI-Usage: unknown`, never a guess or a partial count.
 - The numbers are the API's own usage counts from the session transcript (subagents included), not estimates.
   Another agent tool reports its own tool's counts in the same form; if it has none, `AI-Usage: unknown`.
 

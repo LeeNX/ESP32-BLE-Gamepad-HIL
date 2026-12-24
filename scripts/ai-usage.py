@@ -17,8 +17,8 @@ is logged in that second or earlier). For a commit, --since <your previous commi
 a PR, leave it out to count the whole session.
 
 Exits 1, printing nothing on stdout, if no usage was found, or a transcript or subagent folder could not be read,
-or a transcript line is not JSON (except an unfinished last line, a write in progress): a partial count is not
-printed as if it were whole.
+or a transcript line is not JSON (an unfinished last line too: it may be a truncated record; if a write was in
+progress, run it again): a partial count is not printed as if it were whole.
 
 Prints one trailer line per model, such as
     AI-Usage: claude-opus-5-5 total=1234567 input=12 cache_write=80000 cache_read=1150000 output=4555
@@ -131,9 +131,8 @@ def usage(files, since=None):
             try:
                 entry = json.loads(line)
             except ValueError:
-                # An unfinished last line is a write in progress; any other bad line may hold usage.
-                if n < len(lines):
-                    problems.append(f"{path}:{n} is not JSON")
+                # Any bad line may hold usage, an unfinished last one too (truncated, or mid-write: retry).
+                problems.append(f"{path}:{n} is not JSON")
                 continue
             if not isinstance(entry, dict):
                 continue
