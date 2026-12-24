@@ -114,7 +114,10 @@ def ship():
             return str(e)
         return None if r.returncode == 0 else (r.stderr.strip() or f"exit {r.returncode}")[-300:]
 
-    rsync = ["rsync", "-a", "--exclude=.shipped"]
+    # -rlt, not -a: the receiving end's own ownership and modes (a setgid directory's group, its umask), not this
+    # Mac's. -a's -g asks for the Mac's group (staff), which the receiving account isn't in, so it falls back to its
+    # own group; -p copies the Mac's modes and drops a setgid bit. Times stay: they're how a re-send skips files.
+    rsync = ["rsync", "-rlt", "--exclude=.shipped"]
     if remote:
         rsync += ["-e", shlex.join(ssh)]
     to = f"{remote}:{remote_target}/" if remote else f"{target}/"

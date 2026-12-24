@@ -61,6 +61,12 @@ What a bump means:
 
 ### Fixed
 
+- **Shipped results take the receiving folder's group and modes.** `unattended.py` copied with `rsync -a`, whose
+  `-g` asked for the Mac's group (`staff`), so on a receiver whose account isn't in it every file fell back to the
+  account's own group, and whose `-p` copied the Mac's modes and dropped a setgid folder's bit: the files inside each
+  run ended up outside a readers group set on the receiving folder. It now copies with `-rlt` (recursive, symlinks,
+  times), so they take the folder's group and the receiving account's umask.
+
 - **Desktop result shipping works with a key pinned to rsync.** `unattended.py` created the remote folder with `ssh
   <host> mkdir -p` and used that again to tell an unreachable host from one bad copy, so a key the receiving host
   restricts to write-only rsync (`restrict,command="rrsync -wo …"` in `authorized_keys`) failed every ship. It now
