@@ -81,7 +81,7 @@ def x64(d):
     if skipped:
         detail += f"; {len(skipped)} skipped ({', '.join(skipped)})"
     arch = (((_env(d / "host-env.json") or {}).get("static") or {}).get("arch")) or "x86_64"
-    return f"BlueZ on {arch} Linux", detail, host, 1
+    return f"BlueZ on {arch} Linux", detail, host, 1 if ran else 0
 
 
 def arm64(d):
@@ -114,7 +114,7 @@ def arm64(d):
     if verdicts:
         detail += f", {_n(len({b for _, b in verdicts}), 'board')}, {_count(oks, len(verdicts))}"
     arch = ((env or {}).get("static") or {}).get("arch") or "aarch64"
-    return f"BlueZ on {arch} Linux", detail, host, 1
+    return f"BlueZ on {arch} Linux", detail, host, 1 if verdicts else 0
 
 
 def bp32(d, rig_listed=True):
@@ -145,8 +145,9 @@ def bp32(d, rig_listed=True):
         )
     if not lanes and not skipped:
         return [rig_bluez] if rig_bluez else []
-    observers = sorted({c[1] for c in lanes} | {o for o, _ in skipped})
-    profiles = sorted({c[2] for c in lanes} | {p for _, p in skipped})
+    # the hosts: observers that ran a lane; one whose every cell was skipped is only in the skipped detail
+    observers = sorted({c[1] for c in lanes})
+    profiles = sorted({c[2] for c in lanes})
     oks = sum(c[0] == "PASS" for c in lanes)
     # an SDL3 INFO line is a comparison only when it says SDL3 COMPARE; SKIP, ERROR or "no result" is an attempt
     sdl3 = [c for c in cells if c[3] == "sdl3" and "SDL3 COMPARE" in c[5]]
@@ -156,6 +157,8 @@ def bp32(d, rig_listed=True):
     detail = (
         f"the observer matrix: {who} as the host, on "
         f"`{'`, `'.join(profiles)}`: {_n(len(lanes), 'Bluepad32 lane')}, {_count(oks, len(lanes))}"
+        if lanes
+        else "the observer matrix: no Bluepad32 lane ran"
     )
     if skipped:
         names = ", ".join(f"{o}/{p}" for o, p in sorted(set(skipped)))
@@ -183,7 +186,9 @@ def render(run_url, sha, entries):
     entries = [e for e in entries if e]
     if not entries:
         return ""
-    platforms = list(dict.fromkeys(p for p, _, _, _ in entries))
+    # a kind of host counts once something ran on it: an entry with no machine (no result, every cell skipped)
+    # is still listed, for what it says, but not counted
+    platforms = list(dict.fromkeys(p for p, _, _, n in entries if n))
     machines = sum(n for _, _, _, n in entries)
     run_id = run_url.rstrip("/").rsplit("/", 1)[-1]
     out = [

@@ -27,7 +27,7 @@ What a bump means:
   The section shows the host as a line like the bench section's. It goes by the hosts the report names: the tester
   alone says only the tester soaked, so the arm64 Pi's CI checks and the macOS desktop runs aren't counted; the
   tester and the Pi (`SOAK_HOSTS`) says the Pi soaked too, taking turns with the tester; the Pi alone says so, and
-  leaves the tester's host line out; no host at all says nothing soaked. Host names are compared without their domain. A report from before `soak.py` counted hosts gets "and 1 host(s) (<name>)" on its Total line. A probe
+  leaves the tester's host line out; no host at all says nothing soaked, and no session at all says so. Host names are compared without their domain. A report from before `soak.py` counted hosts gets "and 1 host(s) (<name>)" on its Total line. A probe
   that comes back empty is left out.
 
 ### Added
@@ -41,7 +41,8 @@ What a bump means:
   `host-env.json`, as the job summaries have it) and what passed there. For v0.16.0 that's 3 kinds of BLE host on 5
   machines. Skipped boards, reconnects (from each board's verdict) and SDL3 comparisons that didn't produce a result
   are counted as such. Without the x64 artifact, the observer matrix's BlueZ lanes still count the rig as a host and
-  a machine. The step is best effort: an expired or unreadable artifact, or one whose listing fails, drops its
+  a machine. A host that ran nothing (no result, or every observer cell skipped) is listed but not counted. The step
+  is best effort: an expired or unreadable artifact, or one whose listing fails, drops its
   entry, and no run at all drops the section with a warning. The release job gains `actions: read` for the download.
 - **The idle soak takes turns with the arm64 Pi** (`tester/remote-soak.sh`, `SOAK_HOSTS`). With
   `SOAK_HOSTS="local hil-arm64"`, `tester/soak-scheduler.sh` rotates over lanes, not just boards: each board is

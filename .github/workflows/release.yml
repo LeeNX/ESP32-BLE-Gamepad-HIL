@@ -415,7 +415,11 @@ jobs:
           tester="the tester's own Bluetooth adapter (the BLE host \`hil.yml\`'s x64 job uses)"
           remote="the arm64 Raspberry Pi, which reaches the rig's boards over RFC2217 as its CI checks do (that"
           remote="$remote machine is under Tested on)"
-          if [ "${n_hosts:-}" = 0 ]; then
+          if [ -z "$total" ]; then
+            where="but there were no soak sessions in this period. The arm64 Raspberry Pi's CI checks and the macOS"
+            where="$where desktop runs aren't in these numbers."
+            host_line=""  # no session, so no host soaked
+          elif [ "${n_hosts:-}" = 0 ]; then
             where="on the rig, but no session in this period ran a cycle (each ended before its first), so nothing"
             where="$where soaked. The arm64 Raspberry Pi's CI checks and the macOS desktop runs aren't in these numbers."
             host_line=""  # no host soaked
