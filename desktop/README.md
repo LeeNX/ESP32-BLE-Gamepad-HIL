@@ -562,6 +562,19 @@ picks an ssh key; `HIL_RESULTS_HOST_ID` overrides the host's folder name. The de
 repo: give it to the agent with `install-agent.sh --copy-to <host:dir>` (it goes into the agent's plist), or send
 what's waiting by hand with `HIL_RESULTS_COPY_TO=<host:dir> .venv/bin/python unattended.py --ship-only`.
 
+Shipping runs nothing on the far end but rsync, so it works with a key that can do nothing else. Give the Mac its own
+key and, on the receiving host, an account whose `authorized_keys` line pins it to write-only rsync into one
+directory:
+
+```text
+restrict,command="/usr/bin/rrsync -wo -no-del /srv/hil-results/<this Mac>" ssh-ed25519 AAAA… <this Mac>: results
+```
+
+Then `--copy-to <account>@<host>:` (an empty dir: rrsync roots it in that directory) and `--copy-key <its private
+key>`. The key can't open a shell, read anything back, or delete. `-wo` without `-no-overwrite`, because `runs.jsonl`
+is sent again as it grows. A remote destination folder must already exist: rsync makes only the `<host id>` folder
+inside it.
+
 ## Remote runs
 
 Deferred. For now a desktop tester is driven **by hand** on the box itself (or
