@@ -108,12 +108,8 @@ class MacLink:
         return r
 
     def alive(self):
-        if self.stale:
-            return False
-        try:
-            return self.connected()
-        except SerialError:
-            return False
+        # A SerialError goes up: a dead serial port ends the session as an error, it isn't a Bluetooth drop.
+        return not self.stale and self.connected()
 
     def connected(self):
         return self.dut.connected()
@@ -192,17 +188,17 @@ class MacLink:
         end = time.monotonic() + RECOVER_S
         while time.monotonic() < end:
             preempt()
-            try:
-                if self.dut.connected():
-                    try:
-                        self.h.close()
-                    except Exception:  # noqa: BLE001 -- the old handle may be gone already
-                        pass
+            if self.dut.connected():  # a SerialError goes up, as in alive()
+                try:
+                    self.h.close()
+                except Exception:  # noqa: BLE001 -- the old handle may be gone already
+                    pass
+                try:
                     self.h = self._open_mine()
                     self.last, self.stale = {}, False
                     return
-            except (OSError, SerialError):
-                pass
+                except OSError:
+                    pass  # the link is up, its HID device not yet: try again
             time.sleep(5)
         raise RuntimeError(
             f"lost the link to {self.name!r}; macOS didn't bring it back in {RECOVER_S} s"
