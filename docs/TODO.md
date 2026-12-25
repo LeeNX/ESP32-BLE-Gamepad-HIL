@@ -64,6 +64,39 @@ and the SInput lanes cover the SInput-only features. What's left:
   Seen on the way, and fixed: after the Pi 3B+'s soak the board was left
   with its accept list on the Pi only, a host that had just forgotten it.
   `tester/remote-soak.sh` now puts it back on the rig's adapter.
+- [ ] **A board can stop taking hosts after `ALLOW` drops one.** Blocks the
+  item above and the Mac soak's board-side reconnect. Seen 2026-12-24 on both
+  esp32c3 boards, each stuck until `REBOOT`:
+  - **The rig's (`maxfeat`), in the overnight two-host loop.** Each batch
+    switched it between the tester and the Pi 3B+ with `ALLOW <host>`. After 12
+    good switches in batch 1, and 7 in batch 2, the board linked to neither
+    host for the rest of the batch. From batch 3 on it was no longer
+    advertising: `conn=0`, last `disc=0x16`, with its serial console still
+    answering.
+  - **The Mac's (`default`), on an idle soak's first board-side reconnect.**
+    `ALLOW 02:00:00:00:00:01` didn't drop the Mac within 10 s ("the link
+    never dropped"). The soak put the list back to any host, and the link went
+    a few minutes later and never came back. The board then read `conn=1`
+    with every `PEERINFO?` field 0, and macOS showed no HID device for it, so
+    every soak after that was skipped for 7 h.
+
+  Suspect, untested: `allowApply()` in `firmware/src/hil_runner.cpp` has two
+  ways to wait forever.
+  - With a host connected, it stops advertising and leaves the change
+    pending. A board whose connected flag stays set after the link has gone
+    (the Mac's) never advertises again.
+  - With nothing connected, it waits for the library to start advertising
+    again. If its `stop()` lands after the library's restart on disconnect
+    (`isConnected()` still true for a moment), nothing restarts it (the rig's).
+
+  Next:
+  - Run the switch loop with the board's console logged, adding `STATS?`, the
+    pending flag and `isAdvertising()` to a status line, until it sticks.
+  - Then make `allowApply()` start advertising itself once nothing has been
+    connected for a moment, and check `getPeerDevices()` rather than trusting
+    `isConnected()` alone.
+  - The two-host loop (`ALLOW` round-robin, 20 switches an hour) caught it
+    within an hour: a lane on it would hold the fix.
 - [ ] **SDL's battery at open: mark the KNOWN gap as older-library once #375 ships.**
   ESP32-BLE-Gamepad#375 (merged 2026-12-16, after 0.9.1) sends the SInput report about
   300 ms and 1.5 s after SDL's FEATURES command, so SDL has the battery within about 1 s of
