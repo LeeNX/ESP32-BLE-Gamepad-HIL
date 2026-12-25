@@ -36,6 +36,7 @@ import argparse
 import os
 import pathlib
 import platform
+import plistlib
 import re
 import shutil
 import subprocess
@@ -85,29 +86,49 @@ def macos_reconnect(name):
     return True
 
 
-def macos_hid_device(name):
-    """macOS: an IOHIDDevice whose Product is `name` exists (what SDL, hidapi and GameController open). True off
-    macOS, or when ioreg can't be run or fails: nothing to check there (no power-cycles on a failed lookup)."""
+def macos_hid_devices(name):
+    """macOS: how many HID devices named `name` there are (IOHIDDevices with that Product, counted by
+    PhysicalDeviceUniqueID: one board shows as several nested entries). What SDL, hidapi and GameController open.
+    None off macOS, or when ioreg can't be run or fails: nothing to check there (no power-cycles on a failed lookup)."""
     if platform.system() != "Darwin" or not shutil.which("ioreg"):
-        return True
-    r = subprocess.run(
-        ["ioreg", "-r", "-c", "IOHIDDevice", "-l"], capture_output=True, text=True, check=False
-    )
-    if r.returncode:
-        print(f"  ioreg failed (rc={r.returncode}): can't check for the HID device, not checking")
-        return True
-    return f'"Product" = "{name}"' in r.stdout
+        return None
+    r = subprocess.run(["ioreg", "-r", "-c", "IOHIDDevice", "-a"], capture_output=True, check=False)
+    try:
+        roots = plistlib.loads(r.stdout) if not r.returncode else None
+    except Exception:  # noqa: BLE001 -- not a plist: as a failed ioreg
+        roots = None
+    if roots is None:
+        print(
+            f"  ioreg gave no device list (rc={r.returncode}): can't check for the HID device, not checking"
+        )
+        return None
+    ids, todo = set(), list(roots)
+    while todo:
+        n = todo.pop()
+        if isinstance(n, dict):
+            if n.get("Product") == name:
+                ids.add(n.get("PhysicalDeviceUniqueID") or id(n))
+            todo.extend(n.get("IORegistryEntryChildren", []))
+    return len(ids)
 
 
 def wait_hid_device(name, timeout=10.0):
-    """Poll for macOS's HID device for `name`: it shows up a few seconds after the link."""
+    """Poll for macOS's HID device for `name`: it shows up a few seconds after the link. macos_hid_devices' count
+    once it's not 0, else 0 after `timeout`."""
     deadline = time.time() + timeout
     while True:
-        if macos_hid_device(name):
-            return True
-        if time.time() >= deadline:
-            return False
+        n = macos_hid_devices(name)
+        if n != 0 or time.time() >= deadline:
+            return n
         time.sleep(1.0)
+
+
+def hid_ambiguous(name, n):
+    print(
+        f"!! {n} HID devices on this Mac are named {name!r}: can't tell which is this board's. Give it a unique "
+        "name (NAME <text>) and pair again"
+    )
+    return EXIT_NO_HID
 
 
 # A bonded link isn't enough on macOS: after a fresh pair (--auto's bleak connect, or a Forget and re-pair) macOS
@@ -123,8 +144,11 @@ def ensure_hid_device(name, d):
     HID_RECONNECTS times when it hasn't. Returns main's exit code: 0 once it's there, EXIT_NO_HID when the reconnects
     ran and it never came, EXIT_NO_RECONNECT when a reconnect couldn't even run (no blueutil, not listed by name,
     Bluetooth wouldn't turn off)."""
-    if wait_hid_device(name):
+    n = wait_hid_device(name)
+    if n is None or n == 1:
         return 0
+    if n > 1:
+        return hid_ambiguous(name, n)
     for i in range(1, HID_RECONNECTS + 1):
         print(f"\nmacOS made no HID device for {name!r}: reconnect {i}/{HID_RECONNECTS}")
         if not macos_reconnect(name):
@@ -141,8 +165,11 @@ def ensure_hid_device(name, d):
             except SerialError:
                 pass
             time.sleep(1.0)
-        if wait_hid_device(name):
+        n = wait_hid_device(name)
+        if n is None or n == 1:
             return 0
+        if n > 1:
+            return hid_ambiguous(name, n)
     return hid_missing(name)
 
 
@@ -377,7 +404,10 @@ def main(argv=None):
             peer = d.peer_info()
             print(f"\nalready connected: interval {peer['interval_ms']:.1f} ms, MTU {peer['mtu']}")
             if args.check:
-                return 0 if macos_hid_device(name) else hid_missing(name)
+                n = macos_hid_devices(name)
+                return (
+                    0 if n is None or n == 1 else hid_ambiguous(name, n) if n else hid_missing(name)
+                )
             return ensure_hid_device(name, d)
 
         if args.check:
