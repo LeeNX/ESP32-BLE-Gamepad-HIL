@@ -24,6 +24,11 @@ bans this Mac while it happens, so the Mac can't reconnect mid-Forget and the bo
 the ban is lifted afterwards. Needs Xcode's command line tools (swiftc), Accessibility as for --auto, an unlocked
 screen and the Settings window on the current Space.
 
+On macOS a bonded link isn't the end: macOS can hold a fresh bond and still make no HID device for it (seen with
+sinput boards after --auto), so SDL and hidapi see nothing. Once bonded, pair-assist checks for the board's
+IOHIDDevice (ioreg) and power-cycles and reconnects, as --reconnect does, up to 3 times until it's there. Exit 3:
+bonded, but still no HID device. None of this needs the screen: only --forget and --auto do.
+
 Falls back to $HIL_PORT for --port.
 """
 
@@ -78,6 +83,56 @@ def macos_reconnect(name):
     subprocess.run(["blueutil", "--connect", addr], capture_output=True, check=False)
     time.sleep(3)
     return True
+
+
+def macos_hid_device(name):
+    """macOS: an IOHIDDevice whose Product is `name` exists (what SDL, hidapi and GameController open). True off
+    macOS, or when ioreg can't be run: nothing to check there."""
+    if platform.system() != "Darwin" or not shutil.which("ioreg"):
+        return True
+    out = subprocess.run(
+        ["ioreg", "-r", "-c", "IOHIDDevice", "-l"], capture_output=True, text=True, check=False
+    ).stdout
+    return f'"Product" = "{name}"' in out
+
+
+def wait_hid_device(name, timeout=10.0):
+    """Poll for macOS's HID device for `name`: it shows up a few seconds after the link."""
+    deadline = time.time() + timeout
+    while True:
+        if macos_hid_device(name):
+            return True
+        if time.time() >= deadline:
+            return False
+        time.sleep(1.0)
+
+
+# A bonded link isn't enough on macOS: after a fresh pair (--auto's bleak connect, or a Forget and re-pair) macOS
+# can hold the link and the bond yet make no HID device for it, so SDL and hidapi see nothing. Seen with every
+# sinput build on macOS 27.3 (2026-12-25), not with `default`. A later reconnect makes it; it took one or two.
+HID_RECONNECTS = 3
+
+
+def ensure_hid_device(name, d):
+    """macOS: make sure the bonded board has its HID device, power-cycling and reconnecting (macos_reconnect) up to
+    HID_RECONNECTS times when it hasn't. Returns True once it's there."""
+    if wait_hid_device(name):
+        return True
+    for i in range(1, HID_RECONNECTS + 1):
+        print(f"\nmacOS made no HID device for {name!r}: reconnect {i}/{HID_RECONNECTS}")
+        if not macos_reconnect(name):
+            return False
+        deadline = time.time() + 30.0
+        while time.time() < deadline:
+            try:
+                if d.connected() and d.bonds():
+                    break
+            except SerialError:
+                pass
+            time.sleep(1.0)
+        if wait_hid_device(name):
+            return True
+    return False
 
 
 CLICKER = pathlib.Path(__file__).resolve().with_name("press-connect.applescript")
@@ -219,6 +274,14 @@ def macos_auto_pair(name, d, timeout=60.0):
     return ok
 
 
+def hid_missing(name):
+    print(
+        f"!! bonded, but macOS has no HID device for {name!r}: SDL and hidapi won't see it. "
+        "Run --reconnect again, or --forget --auto"
+    )
+    return 3
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
@@ -302,7 +365,9 @@ def main(argv=None):
         if d.connected() and d.bonds() and not args.reconnect:
             peer = d.peer_info()
             print(f"\nalready connected: interval {peer['interval_ms']:.1f} ms, MTU {peer['mtu']}")
-            return 0
+            if args.check:
+                return 0 if macos_hid_device(name) else hid_missing(name)
+            return 0 if ensure_hid_device(name, d) else hid_missing(name)
 
         if args.check:
             return 0
@@ -344,14 +409,16 @@ def main(argv=None):
                     print(
                         f"\npaired. interval {peer['interval_ms']:.1f} ms, latency {peer['latency']}, MTU {peer['mtu']}"
                     )
-                    return 0
+                    break
             except SerialError:
                 pass
             left = int(deadline - time.time())
             print(f"\r  waiting for the bond... {left:3d}s  (CONN 0)", end="", flush=True)
             time.sleep(1.0)
-        print("\n\ntimed out waiting for the bond.")
-        return 1
+        else:
+            print("\n\ntimed out waiting for the bond.")
+            return 1
+        return 0 if ensure_hid_device(name, d) else hid_missing(name)
     finally:
         d.close()
 

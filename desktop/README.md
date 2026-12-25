@@ -528,7 +528,9 @@ otherwise. `<label>` is the agent's: `local.esp32-ble-gamepad-hil.desktop` for o
    take, or the Mac logs "Peer removed pairing information", use
    `.venv/bin/python pair-assist.py --port=<port> --forget --auto` (only for names starting with `HIL`; Forget
    any other by hand in System Settings ▸ Bluetooth, then `--auto`. Needs the Settings window on the current
-   Space). Same layout: nothing to do, it reconnects by itself.
+   Space). Same layout: nothing to do, it reconnects by itself. After a fresh pair macOS can hold the bond yet make
+   no HID device (seen with `sinput`): pair-assist then reconnects, up to 3 times, until `ioreg` lists the board,
+   and exits 3 if it never does.
 5. **Check**: `.venv/bin/pytest -m "sdl or hid" -rs --no-flash --profile=<profile> --port=<port> tests`. The SDL
    and hid tests check the button, hat and axis counts against the profile, but they skip when the board isn't
    linked or this Python lacks Input Monitoring. So read the skip reasons (`-rs`): skips for something the
