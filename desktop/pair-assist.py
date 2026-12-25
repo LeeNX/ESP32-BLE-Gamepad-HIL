@@ -87,13 +87,16 @@ def macos_reconnect(name):
 
 def macos_hid_device(name):
     """macOS: an IOHIDDevice whose Product is `name` exists (what SDL, hidapi and GameController open). True off
-    macOS, or when ioreg can't be run: nothing to check there."""
+    macOS, or when ioreg can't be run or fails: nothing to check there (no power-cycles on a failed lookup)."""
     if platform.system() != "Darwin" or not shutil.which("ioreg"):
         return True
-    out = subprocess.run(
+    r = subprocess.run(
         ["ioreg", "-r", "-c", "IOHIDDevice", "-l"], capture_output=True, text=True, check=False
-    ).stdout
-    return f'"Product" = "{name}"' in out
+    )
+    if r.returncode:
+        print(f"  ioreg failed (rc={r.returncode}): can't check for the HID device, not checking")
+        return True
+    return f'"Product" = "{name}"' in r.stdout
 
 
 def wait_hid_device(name, timeout=10.0):

@@ -532,9 +532,12 @@ def ensure_link(d, name, summary):
             )
             return True
         time.sleep(1)
-    # Bonded and down makes the next run Forget, so only when this pairing failed: one pair-assist just made is
-    # given another run first. A failed Forget that left the board's bond: retry next run.
-    summary["bonded"] = rc != 0 and bool(d.bonds())
+    # Bonded and down makes the next run Forget, so only when this pairing failed: one pair-assist just made (exit 0,
+    # or 3/4: paired, no HID device) is given another run first. A failed Forget that left the board's bond: retry
+    # next run.
+    summary["bonded"] = rc not in (0, PAIR_ASSIST_NO_HID, PAIR_ASSIST_NO_RECONNECT) and bool(
+        d.bonds()
+    )
     summary["link"] = "down"
     return False
 
