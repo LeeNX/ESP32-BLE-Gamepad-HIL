@@ -27,7 +27,7 @@ screen and the Settings window on the current Space.
 On macOS a bonded link isn't the end: macOS can hold a fresh bond and still make no HID device for it (seen with
 sinput boards after --auto), so SDL and hidapi see nothing. Once bonded, pair-assist checks for the board's
 IOHIDDevice (ioreg) and power-cycles and reconnects, as --reconnect does, up to 3 times until it's there. Exit 3:
-bonded, but still no HID device. None of this needs the screen: only --forget and --auto do.
+bonded, but still no HID device; exit 4: no HID device and the reconnect couldn't run (no blueutil, say). None of this needs the screen: only --forget and --auto do.
 
 Falls back to $HIL_PORT for --port.
 """
@@ -111,17 +111,25 @@ def wait_hid_device(name, timeout=10.0):
 # can hold the link and the bond yet make no HID device for it, so SDL and hidapi see nothing. Seen with every
 # sinput build on macOS 27.3 (2026-12-25), not with `default`. A later reconnect makes it; it took one or two.
 HID_RECONNECTS = 3
+EXIT_NO_HID = 3  # bonded, but no HID device after the reconnects (unattended.py knows these two)
+EXIT_NO_RECONNECT = 4  # bonded, no HID device, and the reconnect couldn't run
 
 
 def ensure_hid_device(name, d):
     """macOS: make sure the bonded board has its HID device, power-cycling and reconnecting (macos_reconnect) up to
-    HID_RECONNECTS times when it hasn't. Returns True once it's there."""
+    HID_RECONNECTS times when it hasn't. Returns main's exit code: 0 once it's there, EXIT_NO_HID when the reconnects
+    ran and it never came, EXIT_NO_RECONNECT when a reconnect couldn't even run (no blueutil, not listed by name,
+    Bluetooth wouldn't turn off)."""
     if wait_hid_device(name):
-        return True
+        return 0
     for i in range(1, HID_RECONNECTS + 1):
         print(f"\nmacOS made no HID device for {name!r}: reconnect {i}/{HID_RECONNECTS}")
         if not macos_reconnect(name):
-            return False
+            print(
+                f"!! bonded, but macOS has no HID device for {name!r} and the reconnect couldn't run (see above): "
+                "fix that, then --reconnect"
+            )
+            return EXIT_NO_RECONNECT
         deadline = time.time() + 30.0
         while time.time() < deadline:
             try:
@@ -131,8 +139,8 @@ def ensure_hid_device(name, d):
                 pass
             time.sleep(1.0)
         if wait_hid_device(name):
-            return True
-    return False
+            return 0
+    return hid_missing(name)
 
 
 CLICKER = pathlib.Path(__file__).resolve().with_name("press-connect.applescript")
@@ -279,7 +287,7 @@ def hid_missing(name):
         f"!! bonded, but macOS has no HID device for {name!r}: SDL and hidapi won't see it. "
         "Run --reconnect again, or --forget --auto"
     )
-    return 3
+    return EXIT_NO_HID
 
 
 def main(argv=None):
@@ -367,7 +375,7 @@ def main(argv=None):
             print(f"\nalready connected: interval {peer['interval_ms']:.1f} ms, MTU {peer['mtu']}")
             if args.check:
                 return 0 if macos_hid_device(name) else hid_missing(name)
-            return 0 if ensure_hid_device(name, d) else hid_missing(name)
+            return ensure_hid_device(name, d)
 
         if args.check:
             return 0
@@ -418,7 +426,7 @@ def main(argv=None):
         else:
             print("\n\ntimed out waiting for the bond.")
             return 1
-        return 0 if ensure_hid_device(name, d) else hid_missing(name)
+        return ensure_hid_device(name, d)
     finally:
         d.close()
 
