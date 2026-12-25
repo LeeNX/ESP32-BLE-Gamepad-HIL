@@ -26,7 +26,7 @@ screen and the Settings window on the current Space.
 
 On macOS a bonded link isn't the end: macOS can hold a fresh bond and still make no HID device for it (seen with
 sinput boards after --auto), so SDL and hidapi see nothing. Once bonded, pair-assist checks for the board's
-IOHIDDevice (ioreg) and power-cycles and reconnects, as --reconnect does, up to 3 times until it's there. Exit 3:
+HID device (ioreg: the one macOS made for its Bluetooth address, `ADDR?`) and power-cycles and reconnects, as --reconnect does, up to 3 times until it's there. Exit 3:
 bonded, but still no HID device; exit 4: no HID device and the reconnect couldn't run (no blueutil, say). None of this needs the screen: only --forget and --auto do.
 
 Falls back to $HIL_PORT for --port.
@@ -86,13 +86,27 @@ def macos_reconnect(name):
     return True
 
 
-def macos_hid_devices(name):
-    """macOS: how many HID devices named `name` there are (IOHIDDevices with that Product, counted by
-    PhysicalDeviceUniqueID: one board shows as several nested entries). What SDL, hidapi and GameController open.
-    None off macOS, or when ioreg can't be run or fails: nothing to check there (no power-cycles on a failed lookup)."""
+def board_addr(d):
+    """The board's own BLE address as macOS's IORegistry writes it (aa-bb-cc-dd-ee-ff), from `ADDR?`; None if the
+    firmware doesn't answer it."""
+    try:
+        r = d.command("ADDR?", prefixes=("ADDR", "ERR"))
+    except SerialError:
+        return None
+    m = re.fullmatch(r"ADDR ([0-9a-fA-F:]{17})", r.strip())
+    return m.group(1).lower().replace(":", "-") if m else None
+
+
+def macos_hid_devices(name, addr=None):
+    """macOS: how many HID devices there are for this board (what SDL, hidapi and GameController open). With its
+    address: the IOHIDUserDevices macOS made for that Bluetooth address, so no other board counts. Without it (firmware
+    with no `ADDR?`): IOHIDDevices whose Product is `name`, counted by PhysicalDeviceUniqueID (one board shows as
+    several nested entries). None off macOS, or when ioreg can't be run or fails: nothing to check there (no
+    power-cycles on a failed lookup)."""
     if platform.system() != "Darwin" or not shutil.which("ioreg"):
         return None
-    r = subprocess.run(["ioreg", "-r", "-c", "IOHIDDevice", "-a"], capture_output=True, check=False)
+    cls = "IOHIDUserDevice" if addr else "IOHIDDevice"
+    r = subprocess.run(["ioreg", "-r", "-c", cls, "-a"], capture_output=True, check=False)
     try:
         roots = plistlib.loads(r.stdout) if not r.returncode else None
     except Exception:  # noqa: BLE001 -- not a plist: as a failed ioreg
@@ -102,6 +116,8 @@ def macos_hid_devices(name):
             f"  ioreg gave no device list (rc={r.returncode}): can't check for the HID device, not checking"
         )
         return None
+    if addr:
+        return sum(1 for n in roots if isinstance(n, dict) and n.get("DeviceAddress") == addr)
     ids, todo = set(), list(roots)
     while todo:
         n = todo.pop()
@@ -112,12 +128,12 @@ def macos_hid_devices(name):
     return len(ids)
 
 
-def wait_hid_device(name, timeout=10.0):
+def wait_hid_device(name, addr=None, timeout=10.0):
     """Poll for macOS's HID device for `name`: it shows up a few seconds after the link. macos_hid_devices' count
     once it's not 0, else 0 after `timeout`."""
     deadline = time.time() + timeout
     while True:
-        n = macos_hid_devices(name)
+        n = macos_hid_devices(name, addr)
         if n != 0 or time.time() >= deadline:
             return n
         time.sleep(1.0)
@@ -144,7 +160,8 @@ def ensure_hid_device(name, d):
     HID_RECONNECTS times when it hasn't. Returns main's exit code: 0 once it's there, EXIT_NO_HID when the reconnects
     ran and it never came, EXIT_NO_RECONNECT when a reconnect couldn't even run (no blueutil, not listed by name,
     Bluetooth wouldn't turn off)."""
-    n = wait_hid_device(name)
+    addr = board_addr(d)
+    n = wait_hid_device(name, addr)
     if n is None or n == 1:
         return 0
     if n > 1:
@@ -165,7 +182,7 @@ def ensure_hid_device(name, d):
             except SerialError:
                 pass
             time.sleep(1.0)
-        n = wait_hid_device(name)
+        n = wait_hid_device(name, addr)
         if n is None or n == 1:
             return 0
         if n > 1:
@@ -404,7 +421,7 @@ def main(argv=None):
             peer = d.peer_info()
             print(f"\nalready connected: interval {peer['interval_ms']:.1f} ms, MTU {peer['mtu']}")
             if args.check:
-                n = macos_hid_devices(name)
+                n = macos_hid_devices(name, board_addr(d))
                 return (
                     0 if n is None or n == 1 else hid_ambiguous(name, n) if n else hid_missing(name)
                 )
