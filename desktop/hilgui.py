@@ -737,7 +737,9 @@ def job_pair(job, port, forget):
         )
     with board_lock():
         rc, _ = job.run(args)
-        if rc == 0:
+        # 3 and 4: bonded, but macOS made no HID device for it (pair-assist's log says why). The bond changed all the
+        # same, so the card reads the board back; the job still fails.
+        if rc in (0, 3, 4):
             refresh_or_mark(job, port)
     return rc == 0
 

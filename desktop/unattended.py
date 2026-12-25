@@ -288,9 +288,12 @@ def blueutil(*args):
     return subprocess.run(["blueutil", *args], capture_output=True, text=True)
 
 
-PAIR_ASSIST_TIMEOUT_S = (
-    300  # a whole pair-assist: Forget (System Settings), bleak connect, bond wait (90 s)
-)
+# A whole pair-assist: Forget (System Settings), bleak connect, bond wait (90 s), then up to 3 reconnects (~50 s each)
+# when macOS made no HID device for the new bond.
+PAIR_ASSIST_TIMEOUT_S = 480
+# pair-assist exits for a finished pairing that has no HID device: after its reconnects, or with no reconnect possible.
+PAIR_ASSIST_NO_HID = 3
+PAIR_ASSIST_NO_RECONNECT = 4
 
 
 def soak_marker(port):
@@ -507,7 +510,12 @@ def ensure_link(d, name, summary):
     summary["pair_assist_rc"] = rc
     # A Forget run that failed may have cleared the board's bonds and still left the Mac's: the next run Forgets again.
     # Recorded before the reopen, which can raise SerialError and end this run with no further state written.
-    summary["forget_pending"] = forget and rc != 0
+    # Exits 3 and 4 are a finished pairing that macOS made no HID device for: Forgetting again wouldn't mend that.
+    summary["forget_pending"] = forget and rc not in (
+        0,
+        PAIR_ASSIST_NO_HID,
+        PAIR_ASSIST_NO_RECONNECT,
+    )
     d._reopen()  # SerialError if the board went away: the caller's failed start
     # macOS can drop the HID link for a moment just after pairing: give it a few seconds before calling it down.
     for _ in range(10):
@@ -516,13 +524,20 @@ def ensure_link(d, name, summary):
             summary["link"] = (
                 f"{'re-paired' if forget else 'paired'} ({how})"
                 if rc == 0
+                else f"connected, no HID device ({how})"
+                if rc == PAIR_ASSIST_NO_HID
+                else f"connected, no HID device, reconnect couldn't run ({how})"
+                if rc == PAIR_ASSIST_NO_RECONNECT
                 else f"connected ({how} exit {rc})"
             )
             return True
         time.sleep(1)
-    # Bonded and down makes the next run Forget, so only when this pairing failed: one pair-assist just made is
-    # given another run first. A failed Forget that left the board's bond: retry next run.
-    summary["bonded"] = rc != 0 and bool(d.bonds())
+    # Bonded and down makes the next run Forget, so only when this pairing failed: one pair-assist just made (exit 0,
+    # or 3/4: paired, no HID device) is given another run first. A failed Forget that left the board's bond: retry
+    # next run.
+    summary["bonded"] = rc not in (0, PAIR_ASSIST_NO_HID, PAIR_ASSIST_NO_RECONNECT) and bool(
+        d.bonds()
+    )
     summary["link"] = "down"
     return False
 
