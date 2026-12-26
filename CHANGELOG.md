@@ -29,7 +29,9 @@ What a bump means:
   whether the library's parameter request reaches the Mac before or after its connect callback
   ([LeeNX/ESP32-BLE-Gamepad#9](https://github.com/LeeNX/ESP32-BLE-Gamepad/issues/9)). The C3 gets the second every
   time and stays at about 12 ms. Rig, Pi and Mac soaks alike; day files gain the columns at
-  the end of their header.
+  the end of their header, and a session's `soak.csv` left by an older version (an output directory reused, as the
+  Mac's manual command does) is rewritten under the widened header rather than appended to under its old one. The
+  restart check's times are still the `STATS?` sample's, so a slow `PEERINFO?` can't read as a restart.
 
 ## [0.17.0] — 2026-12-26
 

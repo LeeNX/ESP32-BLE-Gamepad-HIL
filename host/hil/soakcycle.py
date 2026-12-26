@@ -240,15 +240,17 @@ def run_session(
             if getattr(dut, "mcu", None)
             else stats(dut)
         )
+        # The restart check's times are the sample's: taken before PEERINFO?, whose timeout and retry (over 6 s)
+        # would otherwise outrun restarted()'s 5 s of slack and read a healthy board as restarted.
+        up, now = s.get("up"), time.monotonic()
+        row["up_wall"] = f"{time.time():.3f}"
         row.update(
-            up_ms=s.get("up"),
+            up_ms=up,
             reset=s.get("reset"),
             temp_c=s.get("temp"),
             **{k: s.get(k) for k in STATS_COLUMNS},
             **peer(dut),
         )
-        up, now = s.get("up"), time.monotonic()
-        row["up_wall"] = f"{time.time():.3f}"
         if restarted(up, now, prev):
             return f"{name} restarted during the soak (reset={s.get('reset')}, up {up} ms)"
         if up is not None:

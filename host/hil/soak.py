@@ -344,14 +344,36 @@ def writes_kb(before, after):
 class SoakLog:
     def __init__(self, path):
         self.path = pathlib.Path(path)
+        self.cols = None  # the file's header, once write() has checked it
+
+    def _header(self):
+        """The columns to write under. A file left by an older or newer FIELDS (an output directory reused across
+        versions, as the Mac's manual command does) keeps its rows, under a header widened to FIELDS plus any column
+        only it has, as _append_rows() does for the day files: appending under the old header would put the new
+        columns' values under other names."""
+        if self.cols is not None:
+            return self.cols
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        old_cols, old = [], []
+        if self.path.exists():
+            with self.path.open(newline="") as f:
+                r = csv.DictReader(f)
+                old_cols, old = list(r.fieldnames or []), list(r)
+        want = list(FIELDS) + [c for c in old_cols if c not in FIELDS]
+        if old_cols != want:
+            tmp = self.path.with_name(self.path.name + ".tmp")
+            with tmp.open("w", newline="") as f:
+                w = csv.DictWriter(f, fieldnames=want, restval="", extrasaction="ignore")
+                w.writeheader()
+                w.writerows(old)
+            os.replace(tmp, self.path)
+        self.cols = want
+        return want
 
     def write(self, row):
-        new = not self.path.exists()
-        self.path.parent.mkdir(parents=True, exist_ok=True)
+        cols = self._header()
         with self.path.open("a", newline="") as f:
-            w = csv.DictWriter(f, fieldnames=FIELDS)
-            if new:
-                w.writeheader()
+            w = csv.DictWriter(f, fieldnames=cols, restval="")
             w.writerow({k: ("" if row.get(k) is None else row.get(k)) for k in FIELDS})
 
 
