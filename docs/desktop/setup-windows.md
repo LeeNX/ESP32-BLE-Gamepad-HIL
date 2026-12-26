@@ -11,7 +11,8 @@ Part of the [desktop tester](../../desktop/README.md) docs. Commands run from `d
 In PowerShell, from nothing to the serial-only tests, then a paired run:
 
 ```powershell
-winget install Python.Python.3.13 Git.Git
+winget install Python.Python.3.13
+winget install Git.Git
 git clone https://github.com/LeeNX/ESP32-BLE-Gamepad-HIL.git
 cd ESP32-BLE-Gamepad-HIL\desktop
 py -3.13 -m venv .venv

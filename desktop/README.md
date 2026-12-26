@@ -28,8 +28,8 @@ goldens; what differs by OS is in [`hostos/`](hostos/) ([docs](../docs/desktop/h
 - **macOS:** [setup-macos.md](../docs/desktop/setup-macos.md). TL;DR: `brew install python@3.13 blueutil`, a venv
   with `requirements.txt`, flash a bundle, `pytest -m serial_only`, `pair-assist.py --auto`, `pytest`. Or
   double-click **`HIL Desktop.command`** for the same in a browser page.
-- **Windows:** [setup-windows.md](../docs/desktop/setup-windows.md). TL;DR: `winget install Python.Python.3.13
-  Git.Git`, a venv with `requirements.txt`, flash a bundle, `pytest -m serial_only`, pair in Settings, `pytest`.
+- **Windows:** [setup-windows.md](../docs/desktop/setup-windows.md). TL;DR: `winget install` Python 3.13 and Git,
+  a venv with `requirements.txt`, flash a bundle, `pytest -m serial_only`, pair in Settings, `pytest`.
   Not yet run on a real PC.
 
 Both need a board with a bundle on it, and a name of its own: [hardware.md](../docs/desktop/hardware.md).

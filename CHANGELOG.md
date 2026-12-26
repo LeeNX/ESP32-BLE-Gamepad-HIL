@@ -72,7 +72,8 @@ What a bump means:
   and the rest moved, with its wording, into `docs/desktop/`: `setup-macos.md` (TL;DR, the host checklist, HIL
   Desktop), `setup-windows.md` (new: TL;DR, what works on Windows so far, the PC, SSH and RustDesk; not yet run on
   a PC), `hardware.md`, `pairing.md`, `running.md`, `unattended.md`, `findings-macos.md` and `hostos.md`. Code
-  comments that named README sections point at the new pages.
+  comments that named README sections point at the new pages. `tester/flash.py` loads on Windows (its flash lock uses `msvcrt` where there is
+  no `fcntl`), which the Windows TL;DR needs, and lint's `desktop-collect` loads it on every OS.
 - **What the desktop tester does differently on each OS is in one place, `desktop/hostos/`**, a step towards
   Windows desktop hosts. The suite, the soak, `unattended.py`, `pair-assist.py` and `hilgui.py` call `hostos`, and
   one module per OS says how: the idle time, staying awake, Bluetooth power and connects, which HID device is the

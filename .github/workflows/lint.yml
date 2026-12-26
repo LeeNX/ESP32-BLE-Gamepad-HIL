@@ -93,6 +93,7 @@ jobs:
           python -m pytest --collect-only -q -p no:cacheprovider soak/test_desktop_soak.py
           python unattended.py --help
           python pair-assist.py --help
+          python ../tester/flash.py --help
           python -c "import hilgui, hostos; print('hostos:', hostos.NAME)"
 
   # The check the branch rules require, under its old name: passes only when every OS's job did.

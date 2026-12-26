@@ -93,7 +93,9 @@ resumes it.
 
 ## Naming boards
 
-Boards bonded to one host share the VID/PID, so the suite picks its board by the advertised name (`NAME?`):
-hidapi's product string and SDL's joystick name both carry it. hil_runner's `NAME <text>` stores one with no
+Boards bonded to one host share the VID/PID, so the suite's SDL and raw HID tests pick their board by the
+advertised name (`NAME?`): hidapi's product string and SDL's joystick name both carry it. The soak goes by the
+board's Bluetooth address (`ADDR?`) instead, so no name can make it take another board, and a board that gives no
+address isn't soaked ([unattended.md](unattended.md#soak-sessions-between-the-suite-runs)). hil_runner's `NAME <text>` stores one with no
 rebuild (e.g. a release bundle renamed `HILmac esp32dev`, so it doesn't clash with the rig's `HILpad esp32dev`
 nearby), or build with `--name`. [Unattended runs](unattended.md#more-than-one-board) has one agent per board.
