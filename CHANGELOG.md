@@ -18,6 +18,21 @@ What a bump means:
 
 ## [Unreleased]
 
+### Added
+
+- **Soak cycles record the connection's parameters** (`host/hil/soakcycle.py`, `host/hil/soak.py`). Each row of
+  `soak.csv` gains `peer_interval_ms`, `peer_latency` and `peer_timeout_ms` from `PEERINFO?`, sampled with `STATS?`
+  (the connection the cycle's latency is measured on; blank when it fails). `summary.md` lists the parameter sets a
+  session saw, with the cycles and the median button p50 of each. On the Mac, the classic ESP32 board gets one of two
+  kinds of connection: 30 ms / latency 0 (about 25 ms button p50) or the Mac's 15 ms / latency 22 (about 340 ms, 23
+  connection events of 15 ms: the board waits out the peripheral latency with a report queued). Which one depends on
+  whether the library's parameter request reaches the Mac before or after its connect callback
+  ([LeeNX/ESP32-BLE-Gamepad#9](https://github.com/LeeNX/ESP32-BLE-Gamepad/issues/9)). The C3 gets the second every
+  time and stays at about 12 ms. Rig, Pi and Mac soaks alike; day files gain the columns at
+  the end of their header, and a session's `soak.csv` left by an older version (an output directory reused, as the
+  Mac's manual command does) is rewritten under the widened header rather than appended to under its old one. The
+  restart check's times are still the `STATS?` sample's, so a slow `PEERINFO?` can't read as a restart.
+
 ## [0.17.0] — 2026-12-26
 
 Validated by the full HIL run [51905261479](https://github.com/LeeNX/ESP32-BLE-Gamepad-HIL/actions/runs/51905261479)

@@ -106,6 +106,12 @@ FIELDS = (
     "links",  # connections since boot, as the board counts them
     "link_ms",  # age of the current connection when sampled (before this cycle's reconnect)
     "disc",  # the board's reason for the last disconnect
+    # The live connection's parameters (`PEERINFO?`), sampled with STATS?: the connection this cycle's latency is
+    # measured on. A host can hand a board a long peripheral latency, which some controllers (the classic ESP32's)
+    # wait out even with a report queued, so one connection's input lags for its whole life.
+    "peer_interval_ms",
+    "peer_latency",  # connection events the board may skip
+    "peer_timeout_ms",
     "button_p50",
     "button_p99",
     "button_drop",
@@ -338,14 +344,36 @@ def writes_kb(before, after):
 class SoakLog:
     def __init__(self, path):
         self.path = pathlib.Path(path)
+        self.cols = None  # the file's header, once write() has checked it
+
+    def _header(self):
+        """The columns to write under. A file left by an older or newer FIELDS (an output directory reused across
+        versions, as the Mac's manual command does) keeps its rows, under a header widened to FIELDS plus any column
+        only it has, as _append_rows() does for the day files: appending under the old header would put the new
+        columns' values under other names."""
+        if self.cols is not None:
+            return self.cols
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        old_cols, old = [], []
+        if self.path.exists():
+            with self.path.open(newline="") as f:
+                r = csv.DictReader(f)
+                old_cols, old = list(r.fieldnames or []), list(r)
+        want = list(FIELDS) + [c for c in old_cols if c not in FIELDS]
+        if old_cols != want:
+            tmp = self.path.with_name(self.path.name + ".tmp")
+            with tmp.open("w", newline="") as f:
+                w = csv.DictWriter(f, fieldnames=want, restval="", extrasaction="ignore")
+                w.writeheader()
+                w.writerows(old)
+            os.replace(tmp, self.path)
+        self.cols = want
+        return want
 
     def write(self, row):
-        new = not self.path.exists()
-        self.path.parent.mkdir(parents=True, exist_ok=True)
+        cols = self._header()
         with self.path.open("a", newline="") as f:
-            w = csv.DictWriter(f, fieldnames=FIELDS)
-            if new:
-                w.writeheader()
+            w = csv.DictWriter(f, fieldnames=cols, restval="")
             w.writerow({k: ("" if row.get(k) is None else row.get(k)) for k in FIELDS})
 
 
@@ -508,6 +536,24 @@ def summary(session_dir):
         drops = sum(int(_num(r.get(f"{kind}_drop")) or 0) for r in rows)
         fmt = lambda v: "n/a" if v is None else f"{v:.1f}"  # noqa: E731 -- every event lost: no latency
         lines.append(f"| {kind} | {fmt(p50)} | {fmt(p99)} | {drops} |")
+
+    params = {}
+    for r in rows:
+        if r.get("peer_interval_ms") not in (None, ""):
+            key = (r["peer_interval_ms"], r.get("peer_latency"), r.get("peer_timeout_ms"))
+            params.setdefault(key, []).append(_num(r.get("button_p50")))
+    if params:
+        # One line per parameter set: how many cycles ran on it and their median button p50, so a session that mixes
+        # a fast and a slow kind of connection shows which is which.
+        def one(k, v):
+            p50 = _med(v)
+            return f"{k[0]} ms / latency {k[1]} / timeout {k[2]} ms x{len(v)} (button p50 {'n/a' if p50 is None else f'{p50:.1f}'} ms)"
+
+        lines += [
+            "",
+            "- **Connection parameters (PEERINFO?), per cycle:** "
+            + "; ".join(one(k, v) for k, v in sorted(params.items(), key=lambda kv: -len(kv[1]))),
+        ]
 
     rec = [r for r in rows if r.get("reconnect_s") or r.get("reconnect_err")]
     # "OK after N retries (...)": it reconnected, the retries are only noted

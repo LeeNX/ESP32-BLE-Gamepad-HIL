@@ -80,6 +80,27 @@ def stats(dut):
         return {}
 
 
+def peer(dut):
+    """The live connection's parameters (`PEERINFO?`) as soak.csv's peer_* columns; blanks when it fails (no link,
+    firmware without it). A link that drops between the board's two lookups reads all zeros: blanks too."""
+    try:
+        p = dut.peer_info()
+    except Exception:  # noqa: BLE001 -- a missed sample leaves the columns blank, as stats() does
+        try:
+            dut.command("PING", timeout=2.0, prefixes=("PONG",), retries=0)
+        except Exception:  # noqa: BLE001 -- best effort
+            pass
+        return {}
+    if not p.get("interval_ms"):
+        return {}
+    iv = p["interval_ms"]
+    return {
+        "peer_interval_ms": int(iv) if iv == int(iv) else iv,
+        "peer_latency": p["latency"],
+        "peer_timeout_ms": p["timeout_ms"],
+    }
+
+
 def links(dut):
     """The board's connection count (STATS? links=), or None if the sample failed."""
     return stats(dut).get("links")
@@ -219,14 +240,17 @@ def run_session(
             if getattr(dut, "mcu", None)
             else stats(dut)
         )
+        # The restart check's times are the sample's: taken before PEERINFO?, whose timeout and retry (over 6 s)
+        # would otherwise outrun restarted()'s 5 s of slack and read a healthy board as restarted.
+        up, now = s.get("up"), time.monotonic()
+        row["up_wall"] = f"{time.time():.3f}"
         row.update(
-            up_ms=s.get("up"),
+            up_ms=up,
             reset=s.get("reset"),
             temp_c=s.get("temp"),
             **{k: s.get(k) for k in STATS_COLUMNS},
+            **peer(dut),
         )
-        up, now = s.get("up"), time.monotonic()
-        row["up_wall"] = f"{time.time():.3f}"
         if restarted(up, now, prev):
             return f"{name} restarted during the soak (reset={s.get('reset')}, up {up} ms)"
         if up is not None:
