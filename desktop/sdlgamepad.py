@@ -97,7 +97,7 @@ def rumble(j, low=1.0, high=1.0, ms=300):
     """True if SDL accepted the rumble request. Expect False here: this HID
     descriptor has no force-feedback usage, and SDL's rumble needs either that
     or a hardcoded per-VID/PID driver this custom device doesn't have.
-    Confirmed False on both this (macOS) and the Linux rig -- see README
+    Confirmed False on both this (macOS) and the Linux rig -- see docs/desktop/findings-macos.md
     "What macOS/SDL does differently from the Linux rig"."""
     return j.rumble(low, high, ms)
 

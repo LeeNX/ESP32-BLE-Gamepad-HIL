@@ -4,7 +4,7 @@
 //   swift forget-device.swift "HILmac c3" --dry-run  # find the row and open its sheet, press nothing destructive
 //   swift forget-device.swift --list                 # paired device rows as the pane shows them
 //
-// blueutil --unpair is a no-op on current macOS (see docs/macos-sdl.md and README "Unattended macOS runs"), so this
+// blueutil --unpair is a no-op on current macOS (see docs/macos-sdl.md and docs/desktop/findings-macos.md), so this
 // drives the Settings pane the way a person would: find the device row whose name is exactly <name>, press its (i)
 // button, press "Forget This Device…", then press the confirmation. Only names starting with "HIL" are accepted, so
 // it can't forget a keyboard or mouse by mistake.

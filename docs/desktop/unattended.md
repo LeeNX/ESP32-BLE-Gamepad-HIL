@@ -21,7 +21,7 @@ So far that is the Mac: a launchd agent starts `unattended.py`. Set the Mac up f
   this one runs `pair-assist.py --clear-bonds --forget --auto`. (`--clear-bonds` because, with no link, Forget can't
   make the board drop its side; a desktop board bonds with this Mac only.) `--forget` presses through System
   Settings, so it needs an unlocked screen; on a locked one the run still ends "no BLE link" and the next run tries
-  again. A pair-assist that runs past 5 minutes is killed, so it can't hold the run lock. It then
+  again. A pair-assist that runs past 8 minutes is killed, so it can't hold the run lock. It then
   runs the suite with `--no-flash` and the board's own profile, with a 30-minute limit.
 - **Results** go to `results/unattended/<UTC time>/`: `pytest.log`, `junit.xml` and `summary.json`.
   `results/unattended/latest` points at the newest run, and `results/unattended/runs.jsonl` gets one line per run.

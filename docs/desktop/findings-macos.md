@@ -8,7 +8,7 @@ Dated where it was measured; newer macOS or library versions may differ.
 ## Feature Report and GATT on macOS
 
 - **Feature Report round trip** (`-m hid`, `tests/test_feature_report.py`, ported from
-  `../host/tests/test_feature_report.py` with hidapi's get/send_feature_report standing in for the rig's hidraw
+  `host/tests/test_feature_report.py` with hidapi's get/send_feature_report standing in for the rig's hidraw
   ioctls): the rig's strict-xfail last-byte truncation does *not* reproduce here. The full length round-trips clean
   on macOS's native HID stack, so that one is a Linux/hidraw (or BlueZ) transport quirk, not a firmware bug.
   `specials` profile only (no Feature Report on `local`).

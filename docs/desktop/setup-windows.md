@@ -75,7 +75,7 @@ Two kinds, for two jobs:
     -Value "C:\Program Files\PowerShell\7\pwsh.exe" -PropertyType String -Force
   ```
 
-  The key goes in `C:\Users\hil\.ssh\authorized_keys` for a standard user. For an **admin** account Windows ignores
+  The key goes in `C:\Users\<user>\.ssh\authorized_keys` for a standard user (`<user>`: the test account, `hil` above). For an **admin** account Windows ignores
   that file and reads only `C:\ProgramData\ssh\administrators_authorized_keys`, which must be writable by
   Administrators and SYSTEM only: another reason to test as a standard user.
 - **RustDesk, for the screen** (`winget install RustDesk.RustDesk`): the first pairing in Settings, permission

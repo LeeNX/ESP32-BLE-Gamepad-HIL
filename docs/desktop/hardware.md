@@ -79,10 +79,12 @@ PLATFORMIO_BUILD_FLAGS="-DARDUINO_USB_MODE=1 -DARDUINO_USB_CDC_ON_BOOT=1 -DHIL_B
 
 The rig's C3 and S3 bundles put hil_runner's console on UART0 (on the C3, GPIO21/20). A C3 or S3 on its USB-C port
 alone needs the USB-console flags, or the build talks on the UART pins and goes silent over the cable (HIL Desktop
-hides such bundles for a board on its USB port). For a C3:
+hides such bundles for a board on its USB port). For a C3, from the repo root (the builder's setup:
+[rig-setup.md](../rig-setup.md)):
 
 ```bash
-PLATFORMIO_BUILD_FLAGS="-DARDUINO_USB_MODE=1 -DARDUINO_USB_CDC_ON_BOOT=1 -DHIL_BATTERY_SWEEP_MS=15000"   builder/build.sh --boards esp32c3 --name "HILmac c3"
+PLATFORMIO_BUILD_FLAGS="-DARDUINO_USB_MODE=1 -DARDUINO_USB_CDC_ON_BOOT=1 -DHIL_BATTERY_SWEEP_MS=15000" \
+  builder/build.sh --boards esp32c3 --name "HILmac c3"
 ```
 
 `HIL_BATTERY_SWEEP_MS` is optional. It steps the battery level 100 → 0 → 100 by 10 every 15 s while connected, so
