@@ -476,7 +476,11 @@ def _rescues(meta, rows):
         sum(
             b - a
             for (ua, wa, a), (ub, wb, b) in zip(pts, pts[1:])
-            if wa is not None and wb is not None and ub >= ua + (wb - wa) * 1000 - 5000 and b > a
+            if wa is not None
+            and wb is not None
+            and ub >= ua
+            and ub >= ua + (wb - wa) * 1000 - 5000
+            and b > a
         )
     )
 

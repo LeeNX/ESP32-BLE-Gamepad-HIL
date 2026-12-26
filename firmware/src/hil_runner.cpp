@@ -153,13 +153,11 @@ static void banCheck()
 static bool allowLoad(NimBLEAdvertising *adv)
 {
     adv->stop();
-    bool whole = true;  // every old address out, every new one in
+    // Fail closed on an old address that won't come out: advertising with it still listed would let that host in.
+    // The change stays pending with advertising off, and advRescue() tries the load again 2 s later.
     for (size_t n = NimBLEDevice::getWhiteListCount(); n > 0; n--)
-        if (!NimBLEDevice::whiteListRemove(NimBLEDevice::getWhiteListAddress(0)))
-        {
-            whole = false;
-            break;
-        }
+        if (!NimBLEDevice::whiteListRemove(NimBLEDevice::getWhiteListAddress(0))) return false;
+    bool whole = true;  // every new address in
     int from = 0;
     while (from < (int)allowList.length())
     {
