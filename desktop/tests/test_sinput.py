@@ -107,11 +107,14 @@ def _why(d):
     if hidv["addr"] is None:
         seen += "; the board gave no address (ADDR?), so which is its HID device isn't told"
     elif hidv["macos_devices"] is None:
-        seen += "; ioreg failed, so which is its HID device isn't told"
-    else:
-        seen += (
-            f"; macOS has {hidv['macos_devices']} for {hidv['addr']}, hidapi lists {hidv['mine']}"
+        why = (
+            "ioreg failed"
+            if hostos.NAME == "macos"
+            else f"{hostos.NAME} has no HID lookup by address yet"
         )
+        seen += f"; {why}, so which is its HID device isn't told"
+    else:
+        seen += f"; {hostos.MACHINE} has {hidv['macos_devices']} for {hidv['addr']}, hidapi lists {hidv['mine']}"
     hint = ""
     if d["link"] == "connected" and hidv["macos_devices"] == 0:
         hint = (

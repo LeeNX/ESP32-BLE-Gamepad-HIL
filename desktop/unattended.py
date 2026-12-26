@@ -451,6 +451,7 @@ def ensure_link(d, name, summary):
         return True
     hostos.bluetooth_on()
     tool = hostos.connect(name)
+    summary["connect_how"] = tool
     if tool is not None:
         for _ in range(20):
             if up():
@@ -711,7 +712,8 @@ def main(argv=None):
             return 2
         if not linked:  # the link tests would only skip, and a skip-only run would read as a pass
             summary["error"] = (
-                f"no BLE link to {name!r} (blueutil, then {summary.get('pair_assist_how', 'Forget + re-pair next run')})"
+                f"no BLE link to {name!r} ({summary.get('connect_how') or 'no connect step here'}, then "
+                f"{summary.get('pair_assist_how', 'Forget + re-pair next run')})"
             )
             log(summary["error"])
             return 2
