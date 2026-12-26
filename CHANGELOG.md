@@ -18,6 +18,14 @@ What a bump means:
 
 ## [Unreleased]
 
+## [0.17.0] — 2026-12-26
+
+Validated by the full HIL run [51905261479](https://github.com/LeeNX/ESP32-BLE-Gamepad-HIL/actions/runs/51905261479)
+on `c0d7481`. #195 merged after it: on the rig it changes only `host/hil/sdl3probe.py` (timing fields and a
+`diagnose()` that only the desktop tests call), and the rest is `desktop/`, which no HIL run exercises. Its push run
+[51912884994](https://github.com/LeeNX/ESP32-BLE-Gamepad-HIL/actions/runs/51912884994) covers the rig's side, so this
+tag was cut with `--skip-hil-check`. The bench snapshot is refreshed from the validation run.
+
 ### Changed
 
 - **The release notes' soak section says where the soak ran.** The tester prints its host ahead of the report:
@@ -85,6 +93,13 @@ What a bump means:
   line says "on N board(s) and M host(s) (<names>)", counting a host once it has run a cycle ("and 0 host(s)" when none has). With more than one host, a "By host" section lists each one's sessions,
   time soaked, drops and reconnects, and the session table shows `board @ host`. Facts filed by an older version are
   worked out again from the day CSVs (`FACTS_V` 2).
+- **Commits and pull requests record the AI work that went into them.** [AGENTS.md](AGENTS.md) (imported by
+  `CLAUDE.md`) asks an AI agent for an `AI-Usage:` trailer on each commit, one line per model, and an
+  `### AI usage` section in each pull request. `scripts/ai-usage.py` prints them from the Claude Code session
+  transcript: the API's own token counts (input, cache write, cache read, output and total), subagents included.
+  `--since <commit or ISO time>` counts only the work after the agent's previous commit, `--session` adds sessions
+  up, and `--markdown` prints the PR table. A transcript it can't read, or a last line still being written, gives
+  nothing on stdout, so the trailer says `unknown` rather than a partial count.
 
 ### Fixed
 
@@ -141,6 +156,18 @@ What a bump means:
   and once launchd refused the reload (`Bootstrap failed: 5: Input/output error`), leaving that board's agent not
   installed. A relay that's running, with an unchanged plist, is now left alone. Every reload, of a relay or a board
   agent, waits for the old job to go before loading the new one, and retries a failed load once.
+- **A Mac's SInput board gets its HID device after pairing.** macOS could pair and bond a board on the `sinput`
+  profile through `desktop/pair-assist.py --auto` and keep its BLE link up, yet make no HID device for it, so SDL3
+  saw no gamepad and every `test_sinput` test skipped (the Mac's esp32dev from 2026-12-17, when a re-flash wiped its
+  bonds; `default` boards weren't affected). `pair-assist` now asks the board for its address (`ADDR?`) and looks
+  for a HID device with that address in the IORegistry. Without one it turns Bluetooth off and on and reconnects,
+  up to 3 times, then exits 3 (no HID device) or 4 (the reconnect couldn't run: no `blueutil`, the board's address
+  isn't in the Mac's paired list, or Bluetooth wouldn't turn off; so 4 alone doesn't mean the board is unpaired).
+  `--reconnect` finds the board by its address; a board that gives none (no `ADDR?`) falls back to the paired entry
+  with its name, which can be another board of the same name. `--check` reports a missing HID device.
+  `desktop/unattended.py` reports both exits as a link with no HID device rather than a failed pairing, and owes no
+  Forget for them; its time limit for `pair-assist` goes from 300 to 480 s to leave room for the reconnects.
+  Only the first pairing (`--forget`, `--auto`) needs the screen unlocked.
 
 ## [0.16.0] — 2026-12-23
 
@@ -1787,7 +1814,8 @@ descriptor + latency suite, and the Tailscale-based CI. Plus:
   `HIL_RIG_ENABLED=true` is set — so a fork with no tester wired gets a clean
   skipped run, not a failure on the missing Tailscale secret.
 
-[Unreleased]: https://github.com/LeeNX/ESP32-BLE-Gamepad-HIL/compare/v0.16.0...HEAD
+[Unreleased]: https://github.com/LeeNX/ESP32-BLE-Gamepad-HIL/compare/v0.17.0...HEAD
+[0.17.0]: https://github.com/LeeNX/ESP32-BLE-Gamepad-HIL/releases/tag/v0.17.0
 [0.16.0]: https://github.com/LeeNX/ESP32-BLE-Gamepad-HIL/releases/tag/v0.16.0
 [0.15.0]: https://github.com/LeeNX/ESP32-BLE-Gamepad-HIL/releases/tag/v0.15.0
 [0.14.0]: https://github.com/LeeNX/ESP32-BLE-Gamepad-HIL/releases/tag/v0.14.0
