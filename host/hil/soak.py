@@ -112,6 +112,9 @@ FIELDS = (
     "link_ms",  # age of the current connection when sampled (before this cycle's reconnect)
     "disc",  # the board's reason for the last disconnect
     "adv_rescue",  # times since boot the board restarted advertising that stopped by itself (blank: older firmware)
+    "adv",  # 1 while the board's NimBLE host says it advertises (blank: older firmware)
+    "peers",  # hosts on the board's server peer list
+    "live",  # those peers that still have a link: below peers = stale entries
     # The live connection's parameters (`PEERINFO?`), sampled with STATS?: the connection this cycle's latency is
     # measured on. A host can hand a board a long peripheral latency, which some controllers (the classic ESP32's)
     # wait out even with a report queued, so one connection's input lags for its whole life.

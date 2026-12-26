@@ -20,6 +20,16 @@ What a bump means:
 
 ### Fixed
 
+- **A board linked to one host no longer stays dark after another host's connections** (`firmware/src/hil_runner.cpp`).
+  On 2026-12-26 the Mac's S3 stayed linked to the Mac but stopped advertising, and its suite run failed all of
+  `test_gatt` ("no BLE advertisement seen"). A banned host had connected 67 times since boot, each time dropped by the
+  board, and `advRescue()` never ran (`adv_rescue=0`). It, like the library, counted room for another host from the
+  server's peer list, which keeps an entry until its disconnect event arrives. It now counts the peers NimBLE still has
+  a link for. `STATS?` gains `adv=` (advertising as NimBLE's host sees it), `peers=` (the server's list) and `live=`
+  (those with a link), so the next dark board shows which of the two causes it was: stale peers (`live` below
+  `peers`), or a controller that stopped advertising while the host thinks it still is (`adv=1`). `link_ms` now times
+  the oldest live link: it read `na` while the Mac's link was up, because the dropped host's disconnect cleared it.
+  The soak CSVs and `results/mcu-*.csv` get the three new columns.
 - **A board no longer goes dark after an `ALLOW` change** (`firmware/src/hil_runner.cpp`). Nothing restarted
   advertising that stopped by itself: NimBLE starts it on a disconnect, the library on a connect and `allowApply()`
   after a list change, each once, and when that one start was missed the board stayed invisible until it reset. No
