@@ -376,11 +376,18 @@ static int64_t oldestLinkUs()
 {
     int64_t since = -1;
     if (!linksInit) return since;  // before linkWatchStart(): the table's zeroes aren't free slots yet
+    HilLink copy[HIL_LINK_SLOTS];
     portENTER_CRITICAL(&linkMux);
-    for (int i = 0; i < HIL_LINK_SLOTS; i++)
-        if (links[i].handle != BLE_HS_CONN_HANDLE_NONE && (since < 0 || links[i].sinceUs < since))
-            since = links[i].sinceUs;
+    for (int i = 0; i < HIL_LINK_SLOTS; i++) copy[i] = links[i];
     portEXIT_CRITICAL(&linkMux);
+    // Each entry confirmed (outside the spinlock: ble_gap_conn_find takes the host lock): linkWatchStart()'s backfill
+    // can put back a handle whose disconnect landed between its check and its write.
+    for (const HilLink &l : copy)
+    {
+        struct ble_gap_conn_desc desc;
+        if (l.handle == BLE_HS_CONN_HANDLE_NONE || ble_gap_conn_find(l.handle, &desc) != 0) continue;
+        if (since < 0 || l.sinceUs < since) since = l.sinceUs;
+    }
     return since;
 }
 
