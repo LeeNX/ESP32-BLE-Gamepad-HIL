@@ -6,7 +6,11 @@ The udev rule from bootstrap-host.sh (KERNELS=="0005:1D34:8010.*", GROUP=
 root. Pure stdlib -- no hidapi.
 """
 
-import fcntl
+# Windows: desktop/ imports this for HIL_VID / HIL_PID and decode_items, never a node.
+try:
+    import fcntl
+except ImportError:
+    fcntl = None
 import glob
 import os
 import pathlib

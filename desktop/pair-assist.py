@@ -36,81 +36,32 @@ Falls back to $HIL_PORT for --port.
 import argparse
 import os
 import pathlib
-import platform
-import re
-import shutil
-import subprocess
 import sys
 import time
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "host"))
-from hidgamepad import board_addr, macos_hid_entries  # noqa: E402 -- desktop/, beside this script
+import hostos  # noqa: E402 -- desktop/, beside this script
+from hidgamepad import board_addr  # noqa: E402
 
 from hil.serialdev import SerialDev, SerialError  # noqa: E402
 
 
-def macos_reconnect(name, addr=None):
-    """macOS: Bluetooth power-cycle + `blueutil --connect` the paired entry
-    named `name`. Re-establishes and refreshes the bond + cached HID descriptor
-    after a firmware/profile change -- the case where the OS otherwise clings to
-    a stale device. A never-before-paired board still needs one manual pair in
-    System Settings (blueutil can't scan for BLE). Returns True once Bluetooth went off and on again.
-    """
-    if platform.system() != "Darwin" or not shutil.which("blueutil"):
-        print("  (--reconnect needs macOS + `brew install blueutil`)")
-        return False
-    paired = subprocess.run(["blueutil", "--paired"], capture_output=True, text=True).stdout
-    if addr:  # the board's own address (ADDR?): no other board, same name or not, can be picked
-        if not re.search(rf"address: {re.escape(addr)},", paired, re.I):
-            print(f"  blueutil: {addr} ({name!r}) isn't paired with this Mac")
-            return False
-    else:
-        m = re.search(rf'address: ([0-9a-fA-F:-]+),[^\n]*name: "{re.escape(name)}"', paired)
-        if not m:
-            print(f"  blueutil: nothing paired as {name!r} yet -- pair it once in System Settings")
-            return False
-        addr = m.group(1)
-    print(f"  blueutil: Bluetooth off/on + reconnect {addr} ...")
-    off = subprocess.run(["blueutil", "--power", "0"], check=False).returncode
-    if off:  # (--connect's own exit status means nothing, see below; the power-cycle's does)
-        print(f"  blueutil: couldn't turn Bluetooth off (rc={off}): no power-cycle")
-        return False
-    time.sleep(3)
-    for _ in range(3):  # never leave the Mac with Bluetooth off
-        on = subprocess.run(["blueutil", "--power", "1"], check=False).returncode
-        if not on:
-            break
-        time.sleep(2)
-    else:
-        sys.exit(
-            f"!! Bluetooth is off and `blueutil --power 1` failed (rc={on}): turn it on by hand"
-        )
-    time.sleep(4)
-    # prints "Failed to connect" even when it works -- the board's Just Works
-    # agent completes the bond a moment later; poll CONN? for the truth.
-    subprocess.run(["blueutil", "--connect", addr], capture_output=True, check=False)
-    time.sleep(3)
-    return True
-
-
-def macos_hid_devices(addr):
-    """macOS: how many HID devices macOS made for the Bluetooth address `addr` (hidgamepad.macos_hid_entries). None
-    off macOS, or when ioreg can't be run or fails: nothing to check there (no power-cycles on a failed lookup)."""
-    if platform.system() != "Darwin" or not shutil.which("ioreg"):
-        return None
-    ids = macos_hid_entries(addr)
+def hid_devices(addr):
+    """How many HID devices the OS made for the Bluetooth address `addr` (hostos.hid_entries). None when it can't be
+    told (no way to on this OS, or ioreg failed): nothing to check there (no power-cycles on a failed lookup)."""
+    ids = hostos.hid_entries(addr)
     if ids is None:
-        print("  ioreg gave no device list: can't check for the HID device, not checking")
+        print("  no list of the OS's HID devices here: not checking for the board's")
         return None
     return len(ids)
 
 
 def wait_hid_device(addr, timeout=10.0):
-    """Poll for macOS's HID device for `addr`: it shows up a few seconds after the link. macos_hid_devices' count
+    """Poll for macOS's HID device for `addr`: it shows up a few seconds after the link. hid_devices' count
     once it's not 0, else 0 after `timeout`."""
     deadline = time.time() + timeout
     while True:
-        n = macos_hid_devices(addr)
+        n = hid_devices(addr)
         if n != 0 or time.time() >= deadline:
             return n
         time.sleep(1.0)
@@ -125,13 +76,11 @@ EXIT_NO_RECONNECT = 4  # bonded, no HID device, and the reconnect couldn't run
 
 
 def ensure_hid_device(name, d):
-    """macOS: make sure the bonded board has its HID device, power-cycling and reconnecting (macos_reconnect) up to
+    """Make sure the bonded board has its HID device, power-cycling and reconnecting (hostos.reconnect) up to
     HID_RECONNECTS times when it hasn't. Returns main's exit code: 0 once it's there (or when it can't be checked: the
-    board gives no address, or ioreg fails), EXIT_NO_HID when the reconnects ran and it never came,
+    board gives no address, or the OS can't list its HID devices), EXIT_NO_HID when the reconnects ran and it never came,
     EXIT_NO_RECONNECT when a reconnect couldn't even run (no blueutil, the address not paired, Bluetooth wouldn't
     turn off)."""
-    if platform.system() != "Darwin":
-        return 0
     addr = board_addr(d)
     if addr is None:
         print("  the board gave no address (ADDR?): can't check for its HID device, not checking")
@@ -139,10 +88,12 @@ def ensure_hid_device(name, d):
     if wait_hid_device(addr) != 0:
         return 0
     for i in range(1, HID_RECONNECTS + 1):
-        print(f"\nmacOS made no HID device for {name!r} ({addr}): reconnect {i}/{HID_RECONNECTS}")
-        if not macos_reconnect(name, addr):
+        print(
+            f"\n{hostos.MACHINE} made no HID device for {name!r} ({addr}): reconnect {i}/{HID_RECONNECTS}"
+        )
+        if not hostos.reconnect(name, addr):
             print(
-                f"!! bonded, but macOS has no HID device for {name!r} and the reconnect couldn't run (see above): "
+                f"!! bonded, but {hostos.MACHINE} has no HID device for {name!r} and the reconnect couldn't run (see above): "
                 "fix that, then --reconnect"
             )
             return EXIT_NO_RECONNECT
@@ -159,148 +110,9 @@ def ensure_hid_device(name, d):
     return hid_missing(name)
 
 
-CLICKER = pathlib.Path(__file__).resolve().with_name("press-connect.applescript")
-FORGETTER = pathlib.Path(__file__).resolve().with_name("forget-device.swift")
-
-
-def forget_tool():
-    """forget-device.swift compiled into .cache/ (again when the source is newer); None without swiftc."""
-    exe = FORGETTER.with_name(".cache") / "forget-device"
-    if exe.exists() and exe.stat().st_mtime >= FORGETTER.stat().st_mtime:
-        return exe
-    if not shutil.which("swiftc"):
-        print("  (--forget needs swiftc: xcode-select --install)")
-        return None
-    exe.parent.mkdir(exist_ok=True)
-    r = subprocess.run(
-        ["swiftc", "-O", "-o", str(exe), str(FORGETTER)], capture_output=True, text=True
-    )
-    if r.returncode != 0:
-        print(f"  swiftc failed:\n{r.stderr.strip()}")
-        return None
-    return exe
-
-
-def macos_forget(name, d):
-    """macOS: Forget `name` on this Mac. While it runs the board bans the connected host (this Mac), which drops
-    the link and the board's side of the bond and keeps the Mac from reconnecting; the ban is lifted afterwards.
-    Returns True once macOS no longer lists the board as paired."""
-    if platform.system() != "Darwin":
-        print("  (--forget is macOS only)")
-        return False
-    if shutil.which("blueutil") and not macos_paired(
-        name
-    ):  # without blueutil, the tool's own check (exit 4)
-        print(f"forget: {name!r} isn't paired with this Mac")
-        return True
-    exe = forget_tool()
-    if exe is None:
-        return False
-    added = []
-    try:
-        if d.connected():
-            try:
-                before = set((d.ident() or {}).get("ban") or [])
-                added = sorted(set(d.ban("CURRENT")) - before)
-            except SerialError as e:  # firmware without BAN: Forget anyway
-                print(f"  (board can't ban: {e})")
-            end = time.time() + 10
-            while d.connected() and time.time() < end:
-                time.sleep(0.5)
-        r = subprocess.run([str(exe), name], capture_output=True, text=True)
-        out = (r.stdout + r.stderr).strip()
-        print("\n".join(f"  forget: {line}" for line in out.splitlines()))
-        if r.returncode == 3:
-            print("  give Accessibility to this terminal/editor (or the launchd agent's binary)")
-        return r.returncode in (0, 4)  # 4: not paired, nothing to forget
-    finally:
-        for a in added:
-            try:
-                d.unban(a)
-            except SerialError as e:  # don't hide the Forget's result; say what's still banned
-                print(
-                    f"  !! couldn't lift the ban on {a} ({e}): send UNBAN {a} to the board, or BAN? to check"
-                )
-
-
-def macos_paired(name):
-    """macOS lists a paired device named `name` (blueutil; False without it)."""
-    if not shutil.which("blueutil"):
-        return False
-    paired = subprocess.run(["blueutil", "--paired"], capture_output=True, text=True).stdout
-    return re.search(rf'paired, name: "{re.escape(name)}"', paired) is not None
-
-
-def macos_auto_pair(name, d, timeout=60.0):
-    """macOS: pair with no one at the screen. bleak's connect raises the "Connection Request from: <name>" dialog;
-    press-connect.applescript, running alongside, presses Connect on it. Then the system HID link carries on by
-    itself. Returns True once the board reports a link and either a bond it didn't have before or macOS lists the
-    board as paired (a re-pairing replaces a stale bond under the same address). A bond for another host, or
-    bleak's own unpaired link, isn't this pairing."""
-    if platform.system() != "Darwin":
-        print("  (--auto is macOS only)")
-        return False
-    try:
-        import asyncio
-
-        from bleak import BleakClient, BleakScanner
-    except ImportError:
-        print("  (--auto needs bleak: pip install bleak)")
-        return False
-
-    clicker = subprocess.Popen(
-        ["osascript", str(CLICKER), name, str(int(timeout))],
-        stdout=subprocess.PIPE,
-        stderr=subprocess.STDOUT,
-        text=True,
-    )
-
-    async def connect_until_bonded():
-        loop = asyncio.get_running_loop()
-        try:  # the scan too: Bluetooth off or no Bluetooth access fails here, not at the connect
-            dev = await BleakScanner.find_device_by_name(name, timeout=20)
-            if dev is None:
-                print(f"  bleak: {name!r} not advertising")
-                return False
-            before = set(await loop.run_in_executor(None, d.bonds))
-            async with BleakClient(dev, timeout=20):
-                print("  bleak: connected; waiting for the pairing dialog to be answered ...")
-                end = time.time() + timeout
-                while time.time() < end:
-                    await asyncio.sleep(1)
-                    new = set(await loop.run_in_executor(None, d.bonds)) - before
-                    paired = new or await loop.run_in_executor(None, macos_paired, name)
-                    if paired and await loop.run_in_executor(None, d.connected):
-                        await asyncio.sleep(3)  # let macOS finish setting up the HID link
-                        return True
-        except Exception as e:  # bleak raises BleakError and OS-specific errors
-            print(f"  bleak: {e}")
-            if "Peer removed pairing information" in str(e):
-                print(
-                    "  macOS still has keys for an old bond the board dropped: Forget the device in System Settings"
-                    " > Bluetooth (while it's disconnected), then run --auto again"
-                )
-        return False
-
-    try:
-        ok = asyncio.run(connect_until_bonded())
-    finally:
-        if clicker.poll() is None:
-            clicker.terminate()
-        out = (clicker.communicate()[0] or "").strip()
-    if "not allowed assistive access" in out:
-        print(
-            "  clicker: no Accessibility access -- System Settings > Privacy & Security > Accessibility,"
-            " for this terminal (or /usr/bin/osascript under launchd)"
-        )
-    elif out:
-        print(f"  clicker: {out}")
-    return ok
-
-
 def hid_missing(name):
     print(
-        f"!! bonded, but macOS has no HID device for {name!r}: SDL and hidapi won't see it. "
+        f"!! bonded, but {hostos.MACHINE} has no HID device for {name!r}: SDL and hidapi won't see it. "
         "Run --reconnect again, or --forget --auto"
     )
     return EXIT_NO_HID
@@ -338,6 +150,17 @@ def main(argv=None):
     if not args.port:
         ap.error(
             "no --port (and $HIL_PORT unset). macOS: ls /dev/cu.usbserial-*  Windows: Get-PnpDevice -Class Ports"
+        )
+
+    # Before anything touches the board: --forget after --clear-bonds on a host that can't Forget would drop the
+    # board's side of the bond and leave the OS's.
+    if args.forget and not hostos.CAN_FORGET:
+        ap.error(
+            f"--forget isn't done on {hostos.NAME} yet: remove the board in the OS's Bluetooth settings"
+        )
+    if args.auto and not hostos.CAN_AUTO_PAIR:
+        ap.error(
+            f"--auto isn't done on {hostos.NAME} yet: pair the board in the OS's Bluetooth settings"
         )
 
     d = SerialDev(args.port)
@@ -379,7 +202,7 @@ def main(argv=None):
 
         if args.forget:
             print()
-            if not macos_forget(name, d):
+            if not hostos.forget(name, d):
                 print("forget failed; not pairing")
                 return 1
 
@@ -391,7 +214,7 @@ def main(argv=None):
             print(f"\nalready connected: interval {peer['interval_ms']:.1f} ms, MTU {peer['mtu']}")
             if args.check:
                 addr = board_addr(d)
-                return hid_missing(name) if addr and macos_hid_devices(addr) == 0 else 0
+                return hid_missing(name) if addr and hid_devices(addr) == 0 else 0
             return ensure_hid_device(name, d)
 
         if args.check:
@@ -402,15 +225,17 @@ def main(argv=None):
             linked = (
                 d.connected() and d.bonds()
             )  # before: a blip during the attempt mustn't hide a failure
-            if not macos_reconnect(name, board_addr(d)) and linked:
+            if not hostos.reconnect(name, board_addr(d)) and linked:
                 # Linked and bonded, so the wait below would call it paired: nothing was refreshed.
-                print("reconnect: no power-cycle, so the Mac still has the old HID descriptor")
+                print(
+                    f"reconnect: no power-cycle, so {hostos.MACHINE} still has the old HID descriptor"
+                )
                 return 1
 
         auto_ok = False
         if args.auto:
             print()
-            auto_ok = macos_auto_pair(name, d, timeout=min(args.timeout, 90.0))
+            auto_ok = hostos.auto_pair(name, d, timeout=min(args.timeout, 90.0))
             if auto_ok:
                 print(f"auto: {name!r} bonded; waiting for the HID link")
 

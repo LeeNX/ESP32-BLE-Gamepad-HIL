@@ -22,7 +22,6 @@ token made at start (it is in the address the browser opens), so another web pag
 import argparse
 import contextlib
 import datetime
-import fcntl
 import glob
 import http.server
 import importlib.util
@@ -44,6 +43,7 @@ import webbrowser
 HERE = pathlib.Path(__file__).resolve().parent
 REPO = HERE.parent
 sys.path.insert(0, str(REPO / "host"))
+import hostos  # noqa: E402 -- desktop/, beside this script
 
 RESULTS = HERE / "results" / "unattended"
 SETTINGS = HERE / "results" / "gui-settings.json"
@@ -116,16 +116,10 @@ def board_lock(wait=10.0):
     RESULTS.mkdir(parents=True, exist_ok=True)
     with open(RESULTS / ".lock", "w") as f:
         end = time.monotonic() + wait
-        while True:
-            try:
-                fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                break
-            except BlockingIOError:
-                if time.monotonic() >= end:
-                    raise Busy(
-                        "a test run is using the boards (an agent's, or one from a terminal)"
-                    ) from None
-                time.sleep(0.5)
+        while not hostos.lock(f):
+            if time.monotonic() >= end:
+                raise Busy("a test run is using the boards (an agent's, or one from a terminal)")
+            time.sleep(0.5)
         yield
 
 

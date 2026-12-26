@@ -25,6 +25,7 @@ import os
 import time
 
 import hidgamepad
+import hostos
 import pytest
 from observe import OBS
 
@@ -54,14 +55,15 @@ def _link(dut):
 
 
 def _hid_view(dut):
-    """What macOS and this process's hidapi have of the board. The board's own HID devices are told by its address
-    (`ADDR?`): `macos_devices` counts those macOS made for it (ioreg), `mine` those hidapi lists (its path names the
-    same IORegistry entry). Without an address, or with ioreg failing, both are None: no device is taken for the
-    board's by its name. `devices` is everything hidapi lists for the VID/PID the profile presents (CONFIG?). The
+    """What the OS and this process's hidapi have of the board. The board's own HID devices are told by its address
+    (`ADDR?`): `macos_devices` counts those the OS made for it (hostos.hid_entries: ioreg on macOS; the key keeps its
+    old name, as shipped observations have it), `mine` those hidapi lists (hostos.hid_paths). Both are None without an
+    address, when the lookup fails (ioreg on macOS), or on a host with no lookup by address yet (Windows, Linux): no
+    device is taken for the board's by its name. `devices` is everything hidapi lists for the VID/PID the profile presents (CONFIG?). The
     probe runs as this process's child, so it sees the same devices (and the same Input Monitoring grant)."""
     addr = hidgamepad.board_addr(dut)
-    entries = hidgamepad.macos_hid_entries(addr) if addr else None
-    paths = hidgamepad.hid_paths_for(addr) if entries is not None else None
+    entries = hostos.hid_entries(addr) if addr else None
+    paths = hostos.hid_paths(addr) if entries is not None else None
     view = {"addr": addr, "macos_devices": None if entries is None else len(entries), "mine": None}
     try:
         import hid
@@ -106,11 +108,14 @@ def _why(d):
     if hidv["addr"] is None:
         seen += "; the board gave no address (ADDR?), so which is its HID device isn't told"
     elif hidv["macos_devices"] is None:
-        seen += "; ioreg failed, so which is its HID device isn't told"
-    else:
-        seen += (
-            f"; macOS has {hidv['macos_devices']} for {hidv['addr']}, hidapi lists {hidv['mine']}"
+        why = (
+            "ioreg failed"
+            if hostos.NAME == "macos"
+            else f"{hostos.NAME} has no HID lookup by address yet"
         )
+        seen += f"; {why}, so which is its HID device isn't told"
+    else:
+        seen += f"; {hostos.MACHINE} has {hidv['macos_devices']} for {hidv['addr']}, hidapi lists {hidv['mine']}"
     hint = ""
     if d["link"] == "connected" and hidv["macos_devices"] == 0:
         hint = (

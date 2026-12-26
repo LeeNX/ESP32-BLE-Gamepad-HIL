@@ -65,6 +65,22 @@ What a bump means:
   (sdl3probe v0.3.0, `sinput`)". The SDL3 part comes from the newest run that tested `sinput`, so a newer `default`
   run doesn't hide it; a host with none shows only the SDL2 part.
 
+### Changed
+
+- **What the desktop tester does differently on each OS is in one place, `desktop/hostos/`**, a step towards
+  Windows desktop hosts. The suite, the soak, `unattended.py`, `pair-assist.py` and `hilgui.py` call `hostos`, and
+  one module per OS says how: the idle time, staying awake, Bluetooth power and connects, which HID device is the
+  board's, the Bluetooth stack's memory, the run lock, and pairing or Forgetting with no one at the screen.
+  `hostos/macos.py` holds the macOS code that was spread over those files (blueutil, ioreg, caffeinate, the
+  AppleScript and Swift helpers, which stay where they are), unchanged in what it does. `hostos/windows.py` has the
+  idle time, staying awake and the lock. It hasn't run on a Windows host yet, and the rest (HID lookup, pairing)
+  waits for one. Where a host can't pair or Forget from code (`hostos.CAN_AUTO_PAIR` / `CAN_FORGET`; Windows so
+  far), `pair-assist.py` refuses `--auto` and `--forget` before touching the board, and `unattended.py` never clears
+  the board's bonds: a board with no link waits for a person to pair it. The macOS soak is now `desktop/soak/test_desktop_soak.py` (its link `DesktopLink`); a Mac's lane
+  is `<host>/macos/<board>` as before. `host/hil/hidraw.py` and `host/hil/soak.py` import `fcntl` only where it
+  exists, so desktop/ imports on Windows, and lint's `desktop-collect` job now collects the suite and the soak and
+  loads the scripts on Linux, Windows and macOS.
+
 ## [0.17.0] — 2026-12-26
 
 Validated by the full HIL run [51905261479](https://github.com/LeeNX/ESP32-BLE-Gamepad-HIL/actions/runs/51905261479)

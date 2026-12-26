@@ -1,6 +1,6 @@
 """One idle-soak session, whatever the BLE host: the cycle loop, the session records and the end check.
 
-host/soak/test_idle_soak.py (the rig and the remote Linux hosts: BlueZ, evdev, hidraw) and desktop/soak/test_mac_soak.py
+host/soak/test_idle_soak.py (the rig and the remote Linux hosts: BlueZ, evdev, hidraw) and desktop/soak/test_desktop_soak.py
 (macOS: hidapi, bleak) each give `run_session` a *link*: the host-specific half of a cycle (how input reaches the host,
 how a dropped link comes back, GATT and report checks). Everything else is here, so every host's sessions have the same
 rows, the same session.json and the same end rules (hil/soak.py reads them all alike).

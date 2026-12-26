@@ -23,7 +23,34 @@ directly. One repo, one source of truth for the protocol and the goldens.
 | Feature Report round-trip (`-m hid`) | ✅ `test_feature_report.py` — ported from `../host/tests/test_feature_report.py`, `hidapi` get/send_feature_report standing in for the rig's hidraw ioctls. **Finding**: the rig's strict-xfail last-byte truncation does *not* reproduce here — full length round-trips clean on macOS's native HID stack, so that one is a Linux/hidraw (or BlueZ) transport quirk, not a firmware bug. `specials` profile only (no Feature Report on `local`) — advertises as `HILpad <board>`, so build it with `--name` to avoid clashing with the reference rig, same as any non-`local` profile. |
 | GATT reads (`-m gatt`, `gatt.py`, bleak over CoreBluetooth / WinRT) | ✅ `test_gatt.py` — Device Info / PnP / Battery, matching `../host/hil/gatt.py`'s fields (BlueZ/D-Bus there). **Confirmed on macOS hardware, both directions**: these read fine even on an already-bonded, HID-owned device, but the HID service itself (0x1812 — Feature/Input/Output Report) is *not* exposed to a generic GATT client here — macOS hands that one service to its own Bluetooth HID stack once a HID-class peripheral connects, non-HID services stay reachable. `test_hid_service_not_reachable_via_gatt` pins it. Use Feature Report get/set (`-m hid`, `test_feature_report.py`) for that characteristic instead — it goes through the OS's native HID API, which *can* reach it. |
 | SInput as an SDL3 game sees it (`-m sinput`, `sinput` profile) | ✅ `test_sinput.py` — LeeNX/sdl3-sinput-probe through SDL's SInput driver (HIDAPI over IOKit): inputs, IMU, touchpad, battery, and rumble / RGB / player LED read back from the board. The rig's `sdl3_compare.py` steps and known gaps. See below |
+| What differs by OS (`hostos/`, below) | ✅ macOS (`hostos/macos.py`); 🟡 Windows: idle time, staying awake and the run lock only, not yet run on a Windows host |
 | Remote drive (SSH / CI runner) | 🔴 later — for now, run it by hand (below) |
+
+### What differs by OS: `hostos/`
+
+The tests, the soak and the serial protocol are the same on every host: they read the board through hidapi, SDL and
+bleak, which each have their own per-OS backend. What the desktop tester has to do for itself is in `hostos/`, one
+module per OS (`macos.py`, `windows.py`, and `other.py` for Linux, where only CI imports desktop/), picked at import:
+
+| `hostos.` | macOS | Windows |
+|---|---|---|
+| `idle_seconds()` | ioreg HIDIdleTime | GetLastInputInfo (this session's input: not the console's under SSH) |
+| `keep_awake()` | `caffeinate -i` | SetThreadExecutionState |
+| `lock(f)` | flock, passed on to the pytest child | msvcrt, not passed on |
+| `bluetooth_on()`, `connect(name)` | blueutil | — (a bonded HID device reconnects by itself) |
+| `hid_entries(addr)`, `hid_paths(addr)` | ioreg, by `ADDR?`'s address | — (to do: the address is in the device path) |
+| `bt_stack_rss_kb()` | bluetoothd's RSS | — |
+| `paired`, `reconnect`, `forget`, `auto_pair` | blueutil, `forget-device.swift`, bleak + `press-connect.applescript` | — (to do: WinRT pairing, which needs no dialog) |
+
+A new host is a new module there; the suite, the soak, `unattended.py` and `pair-assist.py` run no OS tool of their
+own. The OS checks left outside are `observe.py` (it records which OS ran) and `sdlgamepad.py`'s SDL setting for macOS
+27. Where the table has `—`, the lookups (`hid_entries`, `hid_paths`, `bluetooth_on`, `connect`) return None, which
+callers take as "can't tell": no HID check, no connect step. The soak doesn't run where `hid_paths` gives nothing,
+because it can't tell which device is the board's. `forget` and `auto_pair` return False there, which is a failure:
+`hostos.CAN_FORGET` and `CAN_AUTO_PAIR` say whether to try. Where they're False, `pair-assist.py` refuses `--forget`
+and `--auto` before touching the board, and `unattended.py` never clears the board's bonds: a board with no link
+waits for a person to pair it in the OS's Bluetooth settings. The launchd agent
+(`unattended/install-agent.sh`) and HIL Desktop (`hilgui.py`) are macOS only for now.
 
 ### Three levels of test
 
@@ -568,7 +595,7 @@ Bluetooth as the BLE host. It's the same session as on the rig and the Pi (`host
 paced button / axis / hat input timed to the host, a `STATS?` sample (heap, uptime, link count), a battery level read
 back over GATT, the Output / Feature report round trip on a profile that has them, and an idle wait on the open
 link. It writes the same `session.json` and `soak.csv` ([docs/suite-vs-soak.md](../docs/suite-vs-soak.md): how a
-soak differs from a suite run). `desktop/soak/test_mac_soak.py` is the macOS half:
+soak differs from a suite run). `desktop/soak/test_desktop_soak.py` is the desktop half (so far run on macOS only):
 
 - input is read with hidapi, by the VID/PID the board's profile presents, so latencies are userspace reads, a few ms
   above the rig's evdev timestamps. The board's HID device is the one macOS made for its Bluetooth address

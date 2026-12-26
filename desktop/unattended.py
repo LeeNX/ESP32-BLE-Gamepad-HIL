@@ -1,20 +1,22 @@
 #!/usr/bin/env python3
-"""One unattended desktop run on macOS, for a launchd agent (`unattended/install-agent.sh`) to start every so often.
+"""One unattended desktop run, for a scheduler to start every so often: on macOS a launchd agent
+(`unattended/install-agent.sh`). What differs by OS (idle time, staying awake, Bluetooth, the lock) is hostos's.
 
 Each start decides whether to run, and exits quietly if not:
 
   - another run holds the lock                                -> skip
   - the last run on this port started under --cooldown ago   -> skip
-  - someone used the keyboard/mouse in --idle                 -> skip (ioreg HIDIdleTime)
+  - someone used the keyboard/mouse in --idle                 -> skip (hostos.idle_seconds: ioreg HIDIdleTime)
   - the last run on this port started under --cooldown ago   -> a soak session instead, if this port's last one
                                                                 ended over --soak-gap ago (else skip)
 
 A run then:
-  1. holds the Mac awake (`caffeinate -i` for this process's life) and turns Bluetooth on (blueutil);
-  2. checks the board over serial ($HIL_PORT) and its link: not connected -> `blueutil --connect` by name; still not,
-     and the board has no bond -> `pair-assist.py --auto`; it holds a bond but the last run on this port also had no
-     link while bonded (a half bond, likely) -> `pair-assist.py --clear-bonds --forget --auto` (both need Accessibility for this
-     Python under launchd);
+  1. holds the computer awake for this process's life (hostos.keep_awake: `caffeinate -i` on macOS) and turns
+     Bluetooth on (hostos.bluetooth_on: blueutil);
+  2. checks the board over serial ($HIL_PORT) and its link: not connected -> hostos.connect (`blueutil --connect` by
+     name); still not, and the board has no bond -> `pair-assist.py --auto`; it holds a bond but the last run on this
+     port also had no link while bonded (a half bond, likely) -> `pair-assist.py --clear-bonds --forget --auto` (on
+     macOS both need Accessibility for this Python under launchd);
   3. runs the desktop suite (`pytest --no-flash`, the board's own profile; $HIL_BUNDLE, $HIL_UNITY_PROBE and the
      other conftest variables pass through), with a time limit;
   4. writes results/unattended/<UTC time>/ (pytest.log, junit.xml, observations.json, summary.json), points
@@ -22,7 +24,7 @@ A run then:
   5. ships results, if $HIL_RESULTS_COPY_TO is set (below).
 
 A soak session (the rig's and the Pi's idle soak, host/hil/soakcycle.py, with this Mac as the BLE host;
-desktop/soak/test_mac_soak.py has what a cycle does) needs the board on serial and its link already up: it doesn't
+desktop/soak/test_desktop_soak.py has what a cycle does) needs the board on serial and its link already up: it doesn't
 pair or Forget, the suite runs do that. It runs --soak-min minutes, or until someone uses the Mac, in
 results/unattended/<host>-<board name>-<UTC time>/ (session.json, soak.csv, summary.md, pytest.log), and ships
 like a run. The tester files the sessions it gets into its soak records (`host/hil/soak.py import`), so the soak
@@ -58,7 +60,6 @@ never changes its exit). Standard library only, plus what the suite itself needs
 
 import argparse
 import datetime
-import fcntl
 import json
 import os
 import pathlib
@@ -72,6 +73,8 @@ import time
 
 HERE = pathlib.Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "host"))
+import hostos  # noqa: E402 -- desktop/, beside this script
+
 from hil.serialdev import SerialDev, SerialError  # noqa: E402
 
 RESULTS = HERE / "results" / "unattended"
@@ -252,15 +255,6 @@ def ship_and_log(only_if_pending=False, drain=False):
         return False
 
 
-def idle_seconds():
-    """Seconds since the last keyboard/mouse/trackpad input (IOHIDSystem HIDIdleTime, ns); None if unreadable."""
-    out = subprocess.run(
-        ["ioreg", "-c", "IOHIDSystem", "-d", "4"], capture_output=True, text=True
-    ).stdout
-    m = re.search(r'"HIDIdleTime" = (\d+)', out)
-    return int(m.group(1)) / 1e9 if m else None
-
-
 def force_marker(port):
     """results/unattended/.force-<port's file name>: one start on that port runs as --force, then it's removed."""
     return RESULTS / f".force-{pathlib.Path(port or '').name}"
@@ -280,12 +274,6 @@ def last_start(port):
         except (ValueError, KeyError, AttributeError):
             continue
     return None
-
-
-def blueutil(*args):
-    if not shutil.which("blueutil"):
-        return None
-    return subprocess.run(["blueutil", *args], capture_output=True, text=True)
 
 
 # A whole pair-assist: Forget (System Settings), bleak connect, bond wait (90 s), then up to 3 reconnects (~50 s each)
@@ -341,7 +329,7 @@ def soak(a, lock):
     """One soak session on a.port (`lock`: the run lock, held by the pytest child too, as in main()). Returns the exit code: 0 for a session that ran (or had nothing to soak), 1 if it
     failed (the board restarted, an error), 2 if the board didn't answer."""
     started = datetime.datetime.now(datetime.timezone.utc)
-    awake = subprocess.Popen(["caffeinate", "-i", "-w", str(os.getpid())])
+    awake = hostos.keep_awake()
     out = None
     try:
         try:
@@ -382,7 +370,7 @@ def soak(a, lock):
             sys.executable,
             "-m",
             "pytest",
-            "soak/test_mac_soak.py",
+            "soak/test_desktop_soak.py",
             "--no-flash",
             f"--port={a.port}",
             f"--profile={cfg.get('profile')}",
@@ -407,7 +395,7 @@ def soak(a, lock):
                     env=env,
                     stdout=f,
                     stderr=subprocess.STDOUT,
-                    pass_fds=(lock.fileno(),),
+                    **hostos.lock_child_kwargs(lock),
                     timeout=a.soak_min * 60 + 900,
                 ).returncode
             except subprocess.TimeoutExpired:
@@ -431,7 +419,7 @@ def soak(a, lock):
         log(f"soak: {cycles} cycle(s), ended {meta['ended']}")
         return 0 if rc == 0 else 1
     finally:
-        awake.terminate()
+        awake.stop()
         soak_marker(a.port).touch()
         if out is not None:
             ship_and_log()
@@ -461,14 +449,13 @@ def ensure_link(d, name, summary):
     if up():
         summary["link"] = "connected"
         return True
-    power = blueutil("--power")
-    if power is not None and power.stdout.strip() == "0":
-        blueutil("--power", "1")
-        time.sleep(5)
-    if blueutil("--connect", name) is not None:
+    hostos.bluetooth_on()
+    tool = hostos.connect(name)
+    summary["connect_how"] = tool
+    if tool is not None:
         for _ in range(20):
             if up():
-                summary["link"] = "reconnected (blueutil)"
+                summary["link"] = f"reconnected ({tool})"
                 return True
             time.sleep(1)
     # Still no link. No bond on the board: pair from scratch. The board still holding a bond can be a half bond: the
@@ -479,6 +466,15 @@ def ensure_link(d, name, summary):
     # bonded: one failed connect is left alone, a half bond costs one run.
     # The previous run counts only for the same board, not just the same port: another board plugged in there
     # mustn't inherit its record.
+    if not hostos.CAN_AUTO_PAIR:
+        # No pairing from code here: leave the board's bonds alone (clearing them would only lose the pairing a person
+        # made) and say what to do. Not "bonded": that would make a later run on a host that can pair Forget it.
+        log(
+            f"no BLE link to {name!r}, and {hostos.NAME} can't pair from code: pair it in the OS's Bluetooth settings"
+        )
+        summary["link"] = "down"
+        summary["pair_assist_how"] = "pair by hand in the OS's Bluetooth settings"
+        return False
     prev = last_run(d.port) or {}
     if prev.get("name") != name:
         prev = {}
@@ -488,7 +484,7 @@ def ensure_link(d, name, summary):
         forget = True
     elif not d.bonds():
         forget = False
-    elif prev.get("link") == "down" and prev.get("bonded"):
+    elif prev.get("link") == "down" and prev.get("bonded") and hostos.CAN_FORGET:
         forget = True
     else:
         log(
@@ -498,7 +494,7 @@ def ensure_link(d, name, summary):
         summary["link"] = "down"
         return False
     if up():  # it came back meanwhile: keep it, don't start a Forget
-        summary["link"] = "reconnected (blueutil)"
+        summary["link"] = f"reconnected ({tool or 'by itself'})"
         return True
     how = "pair-assist --clear-bonds --forget --auto" if forget else "pair-assist --auto"
     why = (
@@ -629,9 +625,7 @@ def main(argv=None):
 
     RESULTS.mkdir(parents=True, exist_ok=True)
     lock = open(RESULTS / ".lock", "w")  # noqa: SIM115 -- held for the process's life
-    try:
-        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except BlockingIOError:
+    if not hostos.lock(lock):
         log("another run holds the lock: skip")
         return 0
     if a.ship_only:
@@ -680,9 +674,9 @@ def main(argv=None):
                 return skip(why)
             if not soak_due(a.port, a.soak_gap):
                 return skip(f"{why}, and this port's last soak ended under {a.soak_gap:g} min ago")
-        idle = idle_seconds()
+        idle = hostos.idle_seconds()
         if idle is None or idle < a.idle * 60:
-            return skip(f"Mac in use (idle {idle or 0:.0f} s, need {a.idle:g} min)")
+            return skip(f"{hostos.MACHINE} in use (idle {idle or 0:.0f} s, need {a.idle:g} min)")
     if not a.port:
         log("no port: set HIL_PORT (install-agent.sh --port)")
         return 2
@@ -699,9 +693,9 @@ def main(argv=None):
         "started": started.isoformat(),
         "port": a.port,
         "dir": str(out),
-        "idle_s": idle_seconds(),
+        "idle_s": hostos.idle_seconds(),
     }
-    awake = subprocess.Popen(["caffeinate", "-i", "-w", str(os.getpid())])
+    awake = hostos.keep_awake()
     rc = 2
     try:
         try:
@@ -718,7 +712,8 @@ def main(argv=None):
             return 2
         if not linked:  # the link tests would only skip, and a skip-only run would read as a pass
             summary["error"] = (
-                f"no BLE link to {name!r} (blueutil, then {summary.get('pair_assist_how', 'Forget + re-pair next run')})"
+                f"no BLE link to {name!r} ({summary.get('connect_how') or 'no connect step here'}, then "
+                f"{summary.get('pair_assist_how', 'Forget + re-pair next run')})"
             )
             log(summary["error"])
             return 2
@@ -751,7 +746,7 @@ def main(argv=None):
                     timeout=a.timeout,
                     # The lock goes with pytest: if this process is killed and pytest isn't, the lock stays held
                     # until pytest ends, so no next start takes its results (a soak session) for a killed run's.
-                    pass_fds=(lock.fileno(),),
+                    **hostos.lock_child_kwargs(lock),
                 ).returncode
             except subprocess.TimeoutExpired:
                 rc, summary["error"] = 2, f"pytest ran past {a.timeout:g} s"
@@ -764,15 +759,19 @@ def main(argv=None):
         log(f"pytest exit {rc}: {summary['result']}")
         return 0 if rc in (0, 5) else 1  # 5: nothing collected for the markers
     finally:
-        awake.terminate()
+        awake.stop()
         summary["finished"] = datetime.datetime.now(datetime.timezone.utc).isoformat()
         (out / "summary.json").write_text(json.dumps(summary, indent=2) + "\n")
         with open(RESULTS / "runs.jsonl", "a") as f:
             f.write(json.dumps(summary) + "\n")
         latest = RESULTS / "latest"
-        if latest.is_symlink() or latest.exists():
-            latest.unlink()
-        latest.symlink_to(out.name)
+        try:
+            if latest.is_symlink() or latest.exists():
+                latest.unlink()
+            latest.symlink_to(out.name)
+        # Windows: a symlink needs Developer Mode or admin rights. The run itself stands.
+        except OSError as e:
+            log(f"results/unattended/latest not updated: {e}")
         ship_and_log()
 
 

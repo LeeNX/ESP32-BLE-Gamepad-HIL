@@ -242,6 +242,21 @@ and the SInput lanes cover the SInput-only features. What's left:
   moving a desktop test into `host/tests/` behind a transport fixture over
   keeping a parallel copy, and fold the desktop-only `local` profile into a
   shared one if its only reason to exist is history.
+- [~] **Windows desktop hosts: the suite and the soak on Windows, as on the
+  Mac.** One desktop/, not a Windows copy: what differs by OS is in
+  `desktop/hostos/` (2026-12-26: macOS moved in, Windows has the idle time,
+  staying awake and the run lock; CI's `desktop-collect` imports and collects
+  on Windows). Left, with a Windows host (OpenSSH Server for runs, RustDesk
+  for the screen): the suite by hand after pairing in Settings
+  (`-m serial_only`, then `sdl` / `hid` / `gatt` / `latency`; whether SDL and
+  hidapi see input from an SSH session); the board's hidapi path by its
+  address (`hostos.windows.hid_paths`) so the soak runs; pairing and removal
+  from code (WinRT `DeviceInformation.Pairing`, no dialog to press); results
+  shipped without rsync (none on Windows); a Task Scheduler start in the
+  signed-in session in place of launchd, and the run lock kept while pytest
+  runs (`hostos.lock_child_kwargs` is `{}` on Windows: a killed parent frees
+  it with its child still on the board); then `-m unity`, where the hats'
+  mirroring (ESP32-BLE-Gamepad#364) shows.
 - [~] **Unity lane on the desktop tester (`-m unity`).** What a Unity game
   makes of the descriptor, for
   [ESP32-BLE-Gamepad#364](https://github.com/lemmingDev/ESP32-BLE-Gamepad/pull/364)
@@ -283,19 +298,19 @@ and the SInput lanes cover the SInput-only features. What's left:
 - [x] **A macOS soak session, in line with the rig's and the Pi's.** Done:
   one session for every host (`host/hil/soakcycle.py`), driven through a
   link of each host's own: BlueZ (`host/soak/test_idle_soak.py`) and macOS
-  (`desktop/soak/test_mac_soak.py`, hidapi and bleak). `desktop/unattended.py`
+  (`desktop/soak/test_desktop_soak.py`, hidapi and bleak). `desktop/unattended.py`
   runs one on an idle Mac between the suite runs, and the tester files the
   shipped sessions into its soak records (`soak.py import`, from
   `tester/soak-scheduler.sh`), so the report and the release notes count the
   Mac as a host. Two gaps, below.
 - [x] **A kept-bond reconnect in the macOS soak.** macOS can't drop a BLE HID
-  link short of Forget, so `test_mac_soak.py` drops it from the board's side
+  link short of Forget, so `test_desktop_soak.py` drops it from the board's side
   with the accept list (`ALLOW` that leaves the Mac out, then the board's own
   list back); macOS reconnects a bonded board by itself, about 2 s to the HID
   device. A dedicated `hil_runner` command (`ble_gap_terminate`) would still
   give every host the same board-side drop.
 - [ ] **Soak `sinput` on macOS.** macOS doesn't show the SInput device to
-  hidapi at all, so `test_mac_soak.py` skips it. SDL3 reaches it
+  hidapi at all, so `test_desktop_soak.py` skips it. SDL3 reaches it
   (`tests/test_sinput.py`, sdl3probe): a link that reads input through SDL3
   would bring it in. Seen 2026-12-24: on the esp32dev's sinput build of
   2026-12-17 (library `165dfb3`) macOS made no HID device for it at all, and
