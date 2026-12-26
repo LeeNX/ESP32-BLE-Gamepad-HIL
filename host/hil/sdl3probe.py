@@ -40,6 +40,18 @@ def find_probe(explicit=None):
     return None
 
 
+def probe_release(exe):
+    """The sdl3-sinput-probe release `exe` came from, e.g. "v0.3.0", or None. tester/bootstrap-sdl3.sh installs each
+    release as <root>/sdl3-<SDL version>-<tag>/bin/sdl3probe (behind the `current` link), so the tag is in the
+    folder's name once links are resolved; a probe installed any other way has none."""
+    try:
+        name = pathlib.Path(exe).resolve().parent.parent.name
+    except (OSError, RuntimeError, TypeError):
+        return None
+    m = re.fullmatch(r"sdl3-[0-9][0-9.]*-(v[0-9][\w.+-]*)", name)
+    return m.group(1) if m else None
+
+
 @contextlib.contextmanager
 def _signals_deferred(sigs=(signal.SIGINT, signal.SIGTERM)):
     """Hold SIGINT/SIGTERM until the block ends, then deliver them to the handlers that were set. Python-level, not a
