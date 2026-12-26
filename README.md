@@ -95,8 +95,8 @@ push to the tester, run, pull results). One box can be both roles
 | `tester/slot.py` | list / verify / switch a board's OTA slots over its console |
 | `tester/test-all.sh` | loop `tester/test.sh` over every bundle in `~/hil-bundles`, retrying a failed bundle up to `$HIL_RETRY_COUNT` times (default 3, doubling `$HIL_RETRY_PAUSE`-second pause between each, default 15s — both overridable); a solo/sequential retry (including `--bench`) also restarts the BT adapter first (unsafe during `--by-board`'s parallel phase 2, so that path skips it — see `recover_adapter` in the script); `--by-board` runs the boards as parallel lanes (functional only, what CI runs by default); `--bench` is the sequential sweep (weekly + at release) |
 | `tester/test-matrix.sh` | the observer matrix: rotations of one observer + two gamepads, BlueZ and Bluepad32 lanes, USB health guards per step; writes `results/matrix-verdicts.md` |
-| `tester/sinput_hil.py` `tester/bp32_hil.py` | the `sinput` profile under hid-generic and under the `sinput` kernel driver (`--latency` times every input path); what a Bluepad32 observer parses from a gamepad |
-| `tester/sdl3_compare.py` `tester/bootstrap-sdl3.sh` | what an SDL3 app sees of the `sinput` profile: SDL's HIDAPI driver vs its evdev path, under both kernel drivers (report-only); installs the pinned `sdl3probe` |
+| `tester/sinput_hil.py` `tester/bp32_hil.py` | the `sinput` profile under hid-generic and under the [`hid-sinput`](https://github.com/LeeNX/linux-hid-sinput) kernel driver (`--latency` times every input path); what a Bluepad32 observer parses from a gamepad |
+| `tester/sdl3_compare.py` `tester/bootstrap-sdl3.sh` | what an SDL3 app sees of the `sinput` profile: SDL's HIDAPI driver vs its evdev path, under both kernel drivers (report-only); installs the pinned `sdl3probe` ([LeeNX/sdl3-sinput-probe](https://github.com/LeeNX/sdl3-sinput-probe)) |
 | `tester/rfc2217_serve.py` `tester/remote-host-check.sh` `tester/ci-arm64.sh` | test the rig's boards from a second BLE host: the rig serves the board consoles over RFC2217 through ssh, and the remote host runs the suite plus kept-bond reconnect rounds; by hand, or as CI's arm64 target (`ci-arm64.sh`); see [`docs/remote-ble-host.md`](docs/remote-ble-host.md) |
 | `tester/idle-soak.sh` `tester/soak-scheduler.sh` `host/soak/` `host/hil/soak.py` | idle soak: long runs of one board while the rig is idle (leaks, drift, reconnects), started by a timer (`tester/bootstrap-soak-timer.sh`) and giving the rig up within a minute when a run asks; see [`docs/TODO.md`](docs/TODO.md) "Idle soak" |
 | `tester/rig-lock.sh` `tester/rig-status.sh` `tester/rig-kill.sh` `host/hil/riglock.py` | one-rig `flock` + run-status file — serialise CI and local runs; `rig-status.sh` shows who/what is running, `rig-kill.sh` aborts it (see [CI](docs/ci.md#rig-lock--status)) |
@@ -213,7 +213,7 @@ git add firmware/golden/ && git commit
 Beyond the BlueZ suite:
 
 - **SInput** (`sinput` profile): the raw reports under hid-generic, the
-  `hid-sinput` kernel driver, and what an SDL3 app sees, in
+  [`hid-sinput`](https://github.com/LeeNX/linux-hid-sinput) kernel driver, and what an SDL3 app sees, in
   [`docs/sinput.md`](docs/sinput.md).
 - **Bluepad32 as a second host**: every board is checked by an ESP32 running
   Bluepad32, in [`docs/observer-matrix.md`](docs/observer-matrix.md).
@@ -271,8 +271,10 @@ The Linux rig asserts against `evdev` / BlueZ / `hidraw`. The **portable
 slice** lives in [`desktop/`](desktop/): the checks that ride the `hil_runner`
 USB-serial channel, plus what a game sees through SDL and hidapi. It imports
 the rig's own `hil.serialdev` / `hil.hidraw` and `firmware/golden/`.
-Green on macOS, not yet run on Windows; the first BLE pair is a one-time click
-(`desktop/pair-assist.py`). Setup and status: [`desktop/README.md`](desktop/README.md).
+Green on macOS, not yet run on Windows. The first BLE pairing is done once: on
+macOS `desktop/pair-assist.py --auto` makes it with no clicks, on Windows by hand
+in Settings. Status and a TL;DR per OS: [`desktop/README.md`](desktop/README.md);
+setup pages per OS and the rest in [`docs/desktop/`](docs/desktop/).
 
 ### Linux rig or macOS desktop: what each one tells you
 
