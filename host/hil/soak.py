@@ -458,6 +458,21 @@ def _med(vals):
     return vals[mid] if len(vals) % 2 else (vals[mid - 1] + vals[mid]) / 2
 
 
+def _rescues(meta, rows):
+    """adv_rescue's rise over a session: baseline sample, the rows, the final sample (each where present), summed over
+    the steps where uptime rose. 0 for firmware without the counter."""
+    pts = [
+        (_num(p.get(up)), _num(p.get("adv_rescue")))
+        for p, up in [
+            (meta.get("baseline") or {}, "up"),
+            *((r, "up_ms") for r in rows),
+            (meta.get("final_check") or {}, "up"),
+        ]
+    ]
+    pts = [(u, a) for u, a in pts if u is not None and a is not None]
+    return int(sum(b - a for (ua, a), (ub, b) in zip(pts, pts[1:]) if ub >= ua and b > a))
+
+
 def summary(session_dir):
     """Markdown for one session directory (soak.csv + session.json)."""
     d = pathlib.Path(session_dir)
@@ -594,10 +609,13 @@ def summary(session_dir):
         )
     # The board's count since boot of advertising it restarted after it stopped by itself (hil_runner advRescue()):
     # without it, such a board stays dark -- no host reconnects, no GATT scan finds it -- until it resets.
-    have = [_num(r.get("adv_rescue")) for r in rows if _num(r.get("adv_rescue")) is not None]
-    if len(have) >= 2 and not restarts(rows) and have[-1] > have[0]:
+    # Bounded by the samples before cycle 1 and after the last cycle (session.json), so a rescue during the last
+    # cycle's reconnect counts too. Summed over the steps where the board didn't restart (uptime went up), so a
+    # restart loses only the step it falls in.
+    n = _rescues(meta, rows)
+    if n:
         lines.append(
-            f"- **Advertising the board restarted by itself (adv_rescue):** {int(have[-1] - have[0])} "
+            f"- **Advertising the board restarted by itself (adv_rescue):** {n} "
             "(each one a board that would have gone dark until a reset)"
         )
     # One sample per cycle, after that cycle's reconnect was asked for in the cycle before: so with a reconnect every

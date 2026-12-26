@@ -64,6 +64,9 @@ static String banList;     // "" = nobody banned
 static std::string padName;
 static bool allowPending = false;  // allowList changed (or set at boot) and not yet in NimBLE
 static String allowLoaded;         // the list NimBLE has (its accept list and connect filter): none at boot
+// allowLoaded after a load NimBLE refused part of: no ALLOW list equals it, so the next ALLOW loads again.
+static const char *const ALLOW_PARTIAL = "?";
+static bool advHeld = false;  // allowApply() stopped advertising for a pending list while a host is connected
 
 static void identityLoad()
 {
@@ -146,12 +149,17 @@ static void banCheck()
 // goes in as public and as random: most hosts connect with their public address, some controllers only have a
 // random static one.
 // Loads allowList into NimBLE (accept list and connect filter) and advertises with it. Advertising is stopped for
-// it, since the list can't change while advertising.
-static void allowLoad(NimBLEAdvertising *adv)
+// it, since the list can't change while advertising. Returns whether advertising started.
+static bool allowLoad(NimBLEAdvertising *adv)
 {
     adv->stop();
+    bool whole = true;  // every old address out, every new one in
     for (size_t n = NimBLEDevice::getWhiteListCount(); n > 0; n--)
-        if (!NimBLEDevice::whiteListRemove(NimBLEDevice::getWhiteListAddress(0))) break;
+        if (!NimBLEDevice::whiteListRemove(NimBLEDevice::getWhiteListAddress(0)))
+        {
+            whole = false;
+            break;
+        }
     int from = 0;
     while (from < (int)allowList.length())
     {
@@ -160,16 +168,17 @@ static void allowLoad(NimBLEAdvertising *adv)
         from = comma < 0 ? allowList.length() : comma + 1;
         if (!validAddr(a)) continue;
         std::string sa(a.c_str());
-        NimBLEDevice::whiteListAdd(NimBLEAddress(sa, BLE_ADDR_PUBLIC));
-        NimBLEDevice::whiteListAdd(NimBLEAddress(sa, BLE_ADDR_RANDOM));
+        whole &= NimBLEDevice::whiteListAdd(NimBLEAddress(sa, BLE_ADDR_PUBLIC));
+        whole &= NimBLEDevice::whiteListAdd(NimBLEAddress(sa, BLE_ADDR_RANDOM));
     }
     // Fail closed: with addresses listed but none taken by the controller (its list full or refusing), the connect
     // filter stays on with an empty list -- nobody connects -- rather than off, which would let any host in.
     // IDENT? still shows the stored list.
     adv->setScanFilter(false, allowList.length() > 0);
-    adv->start();
-    allowLoaded = allowList;
+    allowLoaded = whole ? allowList : String(ALLOW_PARTIAL);
     allowPending = false;
+    advHeld = false;
+    return adv->start();
 }
 
 static void allowApply()
@@ -179,7 +188,8 @@ static void allowApply()
     if (bleGamepad.isConnected())
     {
         if (adv->isAdvertising()) adv->stop();  // no new host under the old list meanwhile
-        return;                                 // still pending: applied once nothing is connected
+        advHeld = true;
+        return;  // still pending: applied once nothing is connected
     }
     if (!adv->isAdvertising()) return;  // the library hasn't (re)started advertising yet (advRescue() covers never)
     allowLoad(adv);
@@ -219,10 +229,8 @@ static void advRescue()
         return;
     }
     if (now - offSince < 2000) return;
-    offSince = 0;
-    advRescues++;
-    if (allowPending) allowLoad(adv);
-    else adv->start();
+    offSince = 0;  // a start that fails is tried again 2 s later, and counted only once one works
+    if (allowPending ? allowLoad(adv) : adv->start()) advRescues++;
 }
 
 // Upper bound on BURST iterations -- a tight sendReport() loop past this risks
@@ -940,6 +948,15 @@ static void handle(const String &cmd)
         // Pending only if NimBLE has another list: the soak's reconnect puts the old list back while the host may
         // still be connected, and a pending list keeps advertising off until it disconnects (allowApply()).
         allowPending = allowList != allowLoaded;
+        if (!allowPending && advHeld)
+        {
+            // This list cancels the one allowApply() held advertising off for: advertise again now, as the library
+            // does with a host connected (for more), not 2 s later as a rescue.
+            advHeld = false;
+            NimBLEServer *server = NimBLEDevice::getServer();
+            if (server && server->getConnectedCount() < CONFIG_BT_NIMBLE_MAX_CONNECTIONS)
+                NimBLEDevice::getAdvertising()->start();
+        }
         allowApply();
         Serial.printf("OK allow=%s\n", allowList.length() ? allowList.c_str() : "-");
         return;

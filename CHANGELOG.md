@@ -29,12 +29,15 @@ What a bump means:
   seen" until the board was reset. A loop of that reconnect got it stuck on the third try. Now `advRescue()`
   starts advertising again (loading a waiting list first) after 2 s off when the board has room for another host
   and no list change is holding it off. With the fix, the same loop reconnected 30 of 30 times; the rescue fired
-  3 times, each one a 2.3 s reconnect instead of none. `STATS?` gains `adv_rescue=` (the count since boot), which
-  the MCU log and `soak.csv` record. A soak's `summary.md` says how many a session needed.
+  3 times, each one a 2.3 s reconnect instead of none. `STATS?` gains `adv_rescue=` (the restarts that worked, since boot),
+  which the MCU log and `soak.csv` record. A soak's `summary.md` says how many a session needed, counting from the
+  sample before cycle 1 to the one after the last (`session.json` `baseline` and `final_check`).
 - **`ALLOW` with the list the controller already has changes nothing.** It used to count as a change: with a host
   connected, advertising stayed off until that host disconnected, so a GATT scan couldn't find the board meanwhile.
   The soak's reconnect does this when the link doesn't drop in time and the old list goes back with the host still
-  connected (2026-12-24: that cycle's battery read over GATT failed).
+  connected (2026-12-24: that cycle's battery read over GATT failed). An `ALLOW` that cancels a pending list this way
+  restarts the advertising that list held off at once. A load NimBLE refused part of doesn't count as having the
+  list, so sending the same `ALLOW` again loads it again.
 
 ### Added
 
