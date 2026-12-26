@@ -460,17 +460,25 @@ def _med(vals):
 
 def _rescues(meta, rows):
     """adv_rescue's rise over a session: baseline sample, the rows, the final sample (each where present), summed over
-    the steps where uptime rose. 0 for firmware without the counter."""
+    the steps the board didn't restart in, by restarts()' test (uptime grew by the wall time between the samples, 5 s
+    of slack): its counter starts again at 0 on a restart. A step without both wall times can't show that it didn't,
+    so it isn't counted. 0 for firmware without the counter."""
     pts = [
-        (_num(p.get(up)), _num(p.get("adv_rescue")))
-        for p, up in [
-            (meta.get("baseline") or {}, "up"),
-            *((r, "up_ms") for r in rows),
-            (meta.get("final_check") or {}, "up"),
+        (_num(p.get(up)), _num(p.get(wall)), _num(p.get("adv_rescue")))
+        for p, up, wall in [
+            (meta.get("baseline") or {}, "up", "wall"),
+            *((r, "up_ms", "up_wall") for r in rows),
+            (meta.get("final_check") or {}, "up", "wall"),
         ]
     ]
-    pts = [(u, a) for u, a in pts if u is not None and a is not None]
-    return int(sum(b - a for (ua, a), (ub, b) in zip(pts, pts[1:]) if ub >= ua and b > a))
+    pts = [p for p in pts if p[0] is not None and p[2] is not None]
+    return int(
+        sum(
+            b - a
+            for (ua, wa, a), (ub, wb, b) in zip(pts, pts[1:])
+            if wa is not None and wb is not None and ub >= ua + (wb - wa) * 1000 - 5000 and b > a
+        )
+    )
 
 
 def summary(session_dir):
