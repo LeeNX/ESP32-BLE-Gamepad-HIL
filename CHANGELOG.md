@@ -18,6 +18,30 @@ What a bump means:
 
 ## [Unreleased]
 
+### Fixed
+
+- **A board no longer goes dark after an `ALLOW` change** (`firmware/src/hil_runner.cpp`). Nothing restarted
+  advertising that stopped by itself: NimBLE starts it on a disconnect, the library on a connect and `allowApply()`
+  after a list change, each once, and when that one start was missed the board stayed invisible until it reset. No
+  bonded host could reconnect and a GATT scan found nothing. On the Mac's C3 the soak's kept-bond reconnect (an
+  accept list that drops the Mac, then the old list again) hit it on 2026-12-24 and 12-26. The reconnect failed
+  ("macOS didn't bring it back in 120 s"), and the next suite runs failed `test_gatt` with "no BLE advertisement
+  seen" until the board was reset. A loop of that reconnect got it stuck on the third try. Now `advRescue()`
+  starts advertising again (loading a waiting list first) after 2 s off when the board has room for another host
+  and no list change is holding it off. With the fix, the same loop reconnected 30 of 30 times; the rescue fired
+  3 times, each one a 2.3 s reconnect instead of none. `STATS?` gains `adv_rescue=` (the restarts that worked, since boot),
+  which the MCU log and `soak.csv` record. A soak's `summary.md` says how many a session needed, counting from the
+  sample before cycle 1 to the one after the last (`session.json` `baseline` and `final_check`). Steps where the board
+  restarted are left out, because its counter starts again at 0, so the figure is a lower bound.
+- **`ALLOW` with the list the controller already has changes nothing.** It used to count as a change: with a host
+  connected, advertising stayed off until that host disconnected, so a GATT scan couldn't find the board meanwhile.
+  The soak's reconnect does this when the link doesn't drop in time and the old list goes back with the host still
+  connected (2026-12-24: that cycle's battery read over GATT failed). An `ALLOW` that cancels a pending list this way
+  tries to restart the advertising that list held off at once, when there's room for another host (else the rescue
+  does, 2 s on). A load NimBLE refused part of doesn't count as having the
+  list, so sending the same `ALLOW` again loads it again; one where an old address wouldn't come out leaves advertising
+  off and the change pending, and the rescue tries it again.
+
 ### Added
 
 - **Soak cycles record the connection's parameters** (`host/hil/soakcycle.py`, `host/hil/soak.py`). Each row of

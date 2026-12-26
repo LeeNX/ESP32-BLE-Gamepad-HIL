@@ -106,6 +106,7 @@ FIELDS = (
     "links",  # connections since boot, as the board counts them
     "link_ms",  # age of the current connection when sampled (before this cycle's reconnect)
     "disc",  # the board's reason for the last disconnect
+    "adv_rescue",  # times since boot the board restarted advertising that stopped by itself (blank: older firmware)
     # The live connection's parameters (`PEERINFO?`), sampled with STATS?: the connection this cycle's latency is
     # measured on. A host can hand a board a long peripheral latency, which some controllers (the classic ESP32's)
     # wait out even with a report queued, so one connection's input lags for its whole life.
@@ -457,6 +458,33 @@ def _med(vals):
     return vals[mid] if len(vals) % 2 else (vals[mid - 1] + vals[mid]) / 2
 
 
+def _rescues(meta, rows):
+    """adv_rescue's rise over a session: baseline sample, the rows, the final sample (each where present), summed over
+    the steps the board didn't restart in, by restarts()' test (uptime grew by the wall time between the samples, 5 s
+    of slack): its counter starts again at 0 on a restart. A step without both wall times can't show that it didn't,
+    so it isn't counted. 0 for firmware without the counter."""
+    pts = [
+        (_num(p.get(up)), _num(p.get(wall)), _num(p.get("adv_rescue")))
+        for p, up, wall in [
+            (meta.get("baseline") or {}, "up", "wall"),
+            *((r, "up_ms", "up_wall") for r in rows),
+            (meta.get("final_check") or {}, "up", "wall"),
+        ]
+    ]
+    pts = [p for p in pts if p[0] is not None and p[2] is not None]
+    return int(
+        sum(
+            b - a
+            for (ua, wa, a), (ub, wb, b) in zip(pts, pts[1:])
+            if wa is not None
+            and wb is not None
+            and ub >= ua
+            and ub >= ua + (wb - wa) * 1000 - 5000
+            and b > a
+        )
+    )
+
+
 def summary(session_dir):
     """Markdown for one session directory (soak.csv + session.json)."""
     d = pathlib.Path(session_dir)
@@ -590,6 +618,17 @@ def summary(session_dir):
         lines.append(
             f"- **Connections the board counted:** {counted} "
             f"(asked for {asked}{f', **{extra} unexplained**' if extra > 0 else ''})"
+        )
+    # The board's count since boot of advertising it restarted after it stopped by itself (hil_runner advRescue()):
+    # without it, such a board stays dark -- no host reconnects, no GATT scan finds it -- until it resets.
+    # Bounded by the samples before cycle 1 and after the last cycle (session.json), so a rescue during the last
+    # cycle's reconnect counts too. Summed over the steps where the board didn't restart (uptime went up), so a
+    # restart loses only the step it falls in.
+    n = _rescues(meta, rows)
+    if n:
+        lines.append(
+            f"- **Advertising the board restarted by itself (adv_rescue):** {n} "
+            "(each one a board that would have gone dark until a reset)"
         )
     # One sample per cycle, after that cycle's reconnect was asked for in the cycle before: so with a reconnect every
     # cycle, each sample's reason is one disconnect. 0x13 is the host closing the link (the soak's own disconnect).

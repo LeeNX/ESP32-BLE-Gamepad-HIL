@@ -45,6 +45,7 @@ FIELDS = (
     "links",  # connections since boot (hil_runner STATS? links=)
     "link_ms",  # how long the current connection has been up, ms; empty with none
     "disc",  # the last disconnect's reason as the board saw it: 0x13, 0x08, 0x3e (HCI), hsN (NimBLE host), empty
+    "adv_rescue",  # advertising the board restarted after it stopped by itself, since boot (hil_runner advRescue())
 )
 
 _INT_KEYS = {
@@ -62,6 +63,7 @@ _INT_KEYS = {
     "rssi",
     "links",
     "link_ms",
+    "adv_rescue",
 }
 _FLOAT_KEYS = {"temp", "cpu0", "cpu1", "bt"}
 
@@ -150,6 +152,7 @@ def row_from_stats(stats, board, profile, phase, test=""):
         "links": stats.get("links"),
         "link_ms": stats.get("link_ms"),
         "disc": stats.get("disc"),
+        "adv_rescue": stats.get("adv_rescue"),
     }
 
 

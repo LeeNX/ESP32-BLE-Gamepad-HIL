@@ -181,6 +181,7 @@ STATS_COLUMNS = (
     "links",
     "link_ms",
     "disc",
+    "adv_rescue",
 )
 
 
@@ -220,6 +221,12 @@ def run_session(
     base = stats(dut)
     if base.get("up") is not None:
         prev = (base["up"], time.monotonic())
+    # The counters a session total needs from before cycle 1's sample (soak.summary(): adv_rescue).
+    meta["baseline"] = {
+        "wall": round(time.time(), 3),
+        **{k: base.get(k) for k in ("up", "adv_rescue")},
+    }
+    meta_path.write_text(json.dumps(meta, indent=2) + "\n")
     # The link went mid-cycle: the drop is counted in that cycle's row, the recovery runs at the next cycle's start.
     recover_next = False
     last_check = time.monotonic()
@@ -342,7 +349,10 @@ def run_session(
                     break
                 time.sleep(1)
             # After the last CSV row: kept in session.json, so a restart found here has its reset= on record too.
-            meta["final_check"] = {k: s.get(k) for k in ("up", "reset", "links", "disc")}
+            meta["final_check"] = {
+                "wall": round(time.time(), 3),
+                **{k: s.get(k) for k in ("up", "reset", "links", "disc", "adv_rescue")},
+            }
             if s.get("up") is None:
                 ended = "error: no STATS? reply from the board at the end"
                 failure = f"{name}: couldn't read the board at the end of the soak"
