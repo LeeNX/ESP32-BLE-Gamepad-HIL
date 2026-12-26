@@ -48,14 +48,40 @@ than the actual descriptor. This gap (and the rumble finding below) is the
 concrete case for the SInput profile (`docs/TODO.md`) — a report format
 chosen so a generic OS/SDL consumer doesn't have to guess-map around it.
 
-**Rumble / force-feedback: unsupported on both platforms**, confirmed via
-`sdlgamepad.rumble()` here (pygame `Joystick.rumble()` → `False`) and
-`SDL_JoystickRumble()` on the rig (`rc=-1`, `"That operation is not
-supported"`). Root cause on both: this HID report descriptor has no
-force-feedback usage, and neither platform's SDL backend has a hardcoded
-driver for this custom VID:PID to fall back on. `test_rumble.py` /
-`test_sdl_rumble_unsupported` pin this as a documented limit — they start
-failing (usefully) if the descriptor ever gains real FF support.
+**On macOS it's SDL that reads the gamepad, not macOS.** macOS's own game
+controller support (Apple's GameController framework) claims the board on
+macOS 27 and then shows nothing ([macos-sdl.md](../macos-sdl.md)). SDL reads
+the HID device itself instead: through its IOKit HID backend for a generic
+descriptor such as `default` (with `SDL_JOYSTICK_MFI=0`), and through its
+**HIDAPI** SInput driver for the `sinput` profile, which SDL claims before
+GameController is asked. So what a game gets here depends on the game reading
+the HID device itself, as SDL does. An app that goes through macOS's own
+gamepad API gets nothing of this board, and SInput's extras (IMU, touchpad,
+rumble, RGB and player LEDs, battery) reach only an app with an SInput driver
+of its own, such as SDL 3.4's. That holds until macOS itself supports such a
+gamepad. Linux is the other way round: the
+[`hid-sinput`](https://github.com/LeeNX/linux-hid-sinput) kernel driver gives
+every app those extras through evdev, force feedback, LED class devices and
+`power_supply`, and SDL can also read the board through HIDAPI over hidraw
+([sinput.md](../sinput.md)).
+
+**Rumble / force feedback: none on a generic descriptor, but SInput has it.**
+On `default` and the other generic profiles there is no rumble on either
+platform, confirmed via `sdlgamepad.rumble()` here (pygame `Joystick.rumble()`
+→ `False`) and `SDL_JoystickRumble()` on the rig (`rc=-1`, `"That operation is
+not supported"`). The cause is the same on both: the generic HID report descriptor
+has no force-feedback usage, and neither platform's SDL has a driver for this
+VID:PID to fall back on. `test_rumble.py` / `test_sdl_rumble_unsupported` pin
+this as a documented limit, and they start failing (usefully) if the
+descriptor ever gains real force feedback. The `sinput` profile carries rumble
+in its own output report, and there it works:
+
+| Host and path | Rumble on `sinput` | Checked by |
+|---|---|---|
+| macOS, SDL's HIDAPI SInput driver | reaches the board (`RUMBLE?`) | `-m sinput` (`desktop/tests/test_sinput.py`), first run 2026-12-16 |
+| Linux, SDL over HIDAPI (hidraw), under either kernel driver | reaches the board | `tester/sdl3_compare.py`'s `hidapi` columns |
+| Linux, the `hid-sinput` kernel driver (evdev force feedback), for any app | reaches the board | `tester/sinput_hil.py`; `tester/sdl3_compare.py`'s `evdev@sinput` column |
+| Linux, evdev under hid-generic | none | `tester/sdl3_compare.py`: hid-generic registers no force feedback |
 
 ## Latency — first run (macOS 26, esp32dev, `minimal`, n=100)
 
