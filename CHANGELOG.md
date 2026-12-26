@@ -87,6 +87,13 @@ What a bump means:
   line says "on N board(s) and M host(s) (<names>)", counting a host once it has run a cycle ("and 0 host(s)" when none has). With more than one host, a "By host" section lists each one's sessions,
   time soaked, drops and reconnects, and the session table shows `board @ host`. Facts filed by an older version are
   worked out again from the day CSVs (`FACTS_V` 2).
+- **Commits and pull requests record the AI work that went into them.** [AGENTS.md](AGENTS.md) (imported by
+  `CLAUDE.md`) asks an AI agent for an `AI-Usage:` trailer on each commit, one line per model, and an
+  `### AI usage` section in each pull request. `scripts/ai-usage.py` prints them from the Claude Code session
+  transcript: the API's own token counts (input, cache write, cache read, output and total), subagents included.
+  `--since <commit or ISO time>` counts only the work after the agent's previous commit, `--session` adds sessions
+  up, and `--markdown` prints the PR table. A transcript it can't read, or a last line still being written, gives
+  nothing on stdout, so the trailer says `unknown` rather than a partial count.
 
 ### Fixed
 
@@ -119,6 +126,16 @@ What a bump means:
   and once launchd refused the reload (`Bootstrap failed: 5: Input/output error`), leaving that board's agent not
   installed. A relay that's running, with an unchanged plist, is now left alone. Every reload, of a relay or a board
   agent, waits for the old job to go before loading the new one, and retries a failed load once.
+- **A Mac's SInput board gets its HID device after pairing.** macOS could pair and bond a board on the `sinput`
+  profile through `desktop/pair-assist.py --auto` and keep its BLE link up, yet make no HID device for it, so SDL3
+  saw no gamepad and every `test_sinput` test skipped (the Mac's esp32dev from 2026-12-17, when a re-flash wiped its
+  bonds; `default` boards weren't affected). `pair-assist` now asks the board for its address (`ADDR?`) and looks
+  for a HID device with that address in the IORegistry. Without one it turns Bluetooth off and on and reconnects,
+  up to 3 times, then exits 3 (no HID device) or 4 (the reconnect couldn't run: the board isn't in the Mac's paired
+  list). `--reconnect` finds the board by its address, not its name, and `--check` reports a missing HID device.
+  `desktop/unattended.py` reports both exits as a link with no HID device rather than a failed pairing, and owes no
+  Forget for them; its time limit for `pair-assist` goes from 300 to 480 s to leave room for the reconnects.
+  Only the first pairing (`--forget`, `--auto`) needs the screen unlocked.
 
 ## [0.16.0] — 2026-12-23
 
