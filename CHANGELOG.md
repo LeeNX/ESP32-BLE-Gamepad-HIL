@@ -32,6 +32,15 @@ What a bump means:
 
 ### Added
 
+- **Soak cycles record the connection's parameters** (`host/hil/soakcycle.py`, `host/hil/soak.py`). Each row of
+  `soak.csv` gains `peer_interval_ms`, `peer_latency` and `peer_timeout_ms` from `PEERINFO?`, sampled with `STATS?`
+  (the connection the cycle's latency is measured on; blank when it fails). `summary.md` lists the parameter sets a
+  session saw, with the cycles and the median button p50 of each. On the Mac, the classic ESP32 board gets one of two
+  kinds of connection at random: 30 ms / latency 0 (about 25 ms button p50) or the Mac's 15 ms / latency 22 (about
+  340 ms, 23 connection events of 15 ms: the board waits out the peripheral latency with a report queued). The C3
+  gets the second every time and stays at about 12 ms. Rig, Pi and Mac soaks alike; day files gain the columns at
+  the end of their header.
+
 - **The macOS soak does the kept-bond reconnect.** macOS can't drop a BLE HID link, so `test_mac_soak.py` drops
   it from the board's side: an accept list that leaves the Mac out (`ALLOW`, the bond kept), then the board's own
   list back, and macOS reconnects by itself. Every `HIL_SOAK_RECONNECT_EVERY` cycles, as on the rig, timed to the

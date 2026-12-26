@@ -106,6 +106,12 @@ FIELDS = (
     "links",  # connections since boot, as the board counts them
     "link_ms",  # age of the current connection when sampled (before this cycle's reconnect)
     "disc",  # the board's reason for the last disconnect
+    # The live connection's parameters (`PEERINFO?`), sampled with STATS?: the connection this cycle's latency is
+    # measured on. A host can hand a board a long peripheral latency, which some controllers (the classic ESP32's)
+    # wait out even with a report queued, so one connection's input lags for its whole life.
+    "peer_interval_ms",
+    "peer_latency",  # connection events the board may skip
+    "peer_timeout_ms",
     "button_p50",
     "button_p99",
     "button_drop",
@@ -508,6 +514,24 @@ def summary(session_dir):
         drops = sum(int(_num(r.get(f"{kind}_drop")) or 0) for r in rows)
         fmt = lambda v: "n/a" if v is None else f"{v:.1f}"  # noqa: E731 -- every event lost: no latency
         lines.append(f"| {kind} | {fmt(p50)} | {fmt(p99)} | {drops} |")
+
+    params = {}
+    for r in rows:
+        if r.get("peer_interval_ms") not in (None, ""):
+            key = (r["peer_interval_ms"], r.get("peer_latency"), r.get("peer_timeout_ms"))
+            params.setdefault(key, []).append(_num(r.get("button_p50")))
+    if params:
+        # One line per parameter set: how many cycles ran on it and their median button p50, so a session that mixes
+        # a fast and a slow kind of connection shows which is which.
+        def one(k, v):
+            p50 = _med(v)
+            return f"{k[0]} ms / latency {k[1]} / timeout {k[2]} ms x{len(v)} (button p50 {'n/a' if p50 is None else f'{p50:.1f}'} ms)"
+
+        lines += [
+            "",
+            "- **Connection parameters (PEERINFO?), per cycle:** "
+            + "; ".join(one(k, v) for k, v in sorted(params.items(), key=lambda kv: -len(kv[1]))),
+        ]
 
     rec = [r for r in rows if r.get("reconnect_s") or r.get("reconnect_err")]
     # "OK after N retries (...)": it reconnected, the retries are only noted
