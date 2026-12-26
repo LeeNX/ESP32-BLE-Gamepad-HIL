@@ -276,27 +276,36 @@ macOS `desktop/pair-assist.py --auto` makes it with no clicks, on Windows by han
 in Settings. Status and a TL;DR per OS: [`desktop/README.md`](desktop/README.md);
 setup pages per OS and the rest in [`docs/desktop/`](docs/desktop/).
 
-### Linux rig or macOS desktop: what each one tells you
+### Linux rig, macOS desktop or Windows desktop: what each one tells you
 
-Both drive the board the same way, with `hil_runner` commands over USB serial. They differ in what reads the
-gamepad back. The rig reads what the **Linux kernel** makes of it (BlueZ, evdev, hidraw). The desktop tester reads
-what an **app on macOS** gets (SDL, hidapi, CoreBluetooth, Unity). A firmware bug shows on both. A gap on only one
-is that OS's HID stack.
+All three drive the board the same way, with `hil_runner` commands over USB serial. They differ in what reads the
+gamepad back, and in what the host has to be:
 
-| Area | Linux rig (`host/tests/`) | macOS desktop (`desktop/tests/`) |
-|---|---|---|
-| Buttons, axes, hats | evdev | SDL (what a game sees), plus raw input reports through hidapi |
-| HID descriptor, config | `RMAP?` against the golden, and the copy the kernel received over GATT | `RMAP?` against the golden (serial only) |
-| Device Info, PnP, Battery | GATT through BlueZ / D-Bus, `upower` | GATT through bleak / CoreBluetooth |
-| Feature Report (`specials`) | hidraw ioctls; the last byte is lost (strict xfail) | hidapi; the full length round-trips |
-| Output Report (`specials`) | hidraw `write()` | not tested yet (a GATT client can't reach the HID service; hidapi should) |
-| Special buttons, axis ranges, the 128-button ceiling | ✅ | no |
-| Link and pairing | pairs in the run (`bluetoothctl`), checks the input nodes | bonds once by hand (`pair-assist.py`), checks the link is up |
-| Board diagnostics (`STATS?`, LED, temperature) | ✅ | no |
-| Latency | kernel evdev timestamps: compare across rigs | hidapi reads in userspace, a few ms slower and noisier: compare on the same Mac only |
-| Unity Input System | no (Unity's Linux player reads evdev) | ✅ with a probe build |
-| SInput (`sinput`): IMU, rumble, RGB, player LED, touchpad | `tester/sinput_hil.py`, `tester/sdl3_compare.py`, Bluepad32 ([docs/sinput.md](docs/sinput.md)); they report gaps but don't fail | `-m sinput` (`desktop/tests/test_sinput.py`, the SDL3 probe): the same steps, outputs and known gaps as `sdl3_compare.py`'s `hidapi` column; a known gap is an xfail |
-| Rumble on a generic descriptor | none, and `test_sdl_report.py` checks it stays that way | none (`test_rumble.py`) |
+- **The Linux rig** reads what the **Linux kernel** makes of it (BlueZ, evdev, hidraw). It runs **headless**: no
+  desktop session or display, a service user, the suite started by CI or over ssh, on a small PC or a Raspberry Pi.
+  A second headless host can test the rig's boards over the network ([docs/remote-ble-host.md](docs/remote-ble-host.md)).
+- **The desktop testers** read what an **app** on macOS or Windows gets (SDL, hidapi, the OS's Bluetooth stack,
+  Unity). They need a **signed-in desktop session**, because Bluetooth HID input, permission grants and pairing
+  dialogs live there.
+- **Windows is in progress**: its column says what's expected. CI imports and collects the desktop suite on
+  Windows, but nothing in that column has run on a PC yet ([docs/desktop/setup-windows.md](docs/desktop/setup-windows.md)).
+
+A firmware bug shows on every host. A gap on only one is that OS's HID stack.
+
+| Area | Linux rig (`host/tests/`) | macOS desktop (`desktop/tests/`) | Windows desktop (`desktop/tests/`, in progress) |
+|---|---|---|---|
+| Buttons, axes, hats | evdev | SDL (what a game sees), plus raw input reports through hidapi | the same tests, SDL over RawInput / WGI; not yet run |
+| HID descriptor, config | `RMAP?` against the golden, and the copy the kernel received over GATT | `RMAP?` against the golden (serial only) | the same serial-only tests; not yet run |
+| Device Info, PnP, Battery | GATT through BlueZ / D-Bus, `upower` | GATT through bleak / CoreBluetooth | GATT through bleak / WinRT; not yet run |
+| Feature Report (`specials`) | hidraw ioctls; the last byte is lost (strict xfail) | hidapi; the full length round-trips | hidapi; unknown |
+| Output Report (`specials`) | hidraw `write()` | not tested yet (a GATT client can't reach the HID service; hidapi should) | not tested yet |
+| Special buttons, axis ranges, the 128-button ceiling | ✅ | no | no |
+| Link and pairing | pairs in the run (`bluetoothctl`), checks the input nodes | bonds once (`pair-assist.py`, `--auto` with no clicks), checks the link is up | bonds once by hand in Settings; no `--auto` or `--forget` yet |
+| Board diagnostics (`STATS?`, LED, temperature) | ✅ | no | no |
+| Latency | kernel evdev timestamps: compare across rigs | hidapi reads in userspace, a few ms slower and noisier: compare on the same Mac only | hidapi reads, as on the Mac; not yet measured |
+| Unity Input System | no (Unity's Linux player reads evdev) | ✅ with a probe build | needs a Windows probe build; the host where hats in one collection mirror ([ESP32-BLE-Gamepad#364](https://github.com/lemmingDev/ESP32-BLE-Gamepad/pull/364)) |
+| SInput (`sinput`): IMU, rumble, RGB, player LED, touchpad | `tester/sinput_hil.py`, `tester/sdl3_compare.py`, Bluepad32 ([docs/sinput.md](docs/sinput.md)); they report gaps but don't fail | `-m sinput` (`desktop/tests/test_sinput.py`, the SDL3 probe): the same steps, outputs and known gaps as `sdl3_compare.py`'s `hidapi` column; a known gap is an xfail | needs a Windows build of the SDL3 probe |
+| Rumble on a generic descriptor | none, and `test_sdl_report.py` checks it stays that way | none (`test_rumble.py`) | unknown (`test_rumble.py`, not yet run) |
 
 **How much of `default` each OS shows** (64 buttons, 8 axes, 4 hats in the descriptor):
 
@@ -305,27 +314,28 @@ is that OS's HID stack.
 | Linux evdev | 64 (the ceiling is ~79) | 7 (`s2` gets no code) | 1 (`ABS_HAT0`, driven by the last hat) |
 | SDL on Linux (built on evdev, with a guessed mapping) | 22 | 2 | 0 |
 | SDL on macOS (IOKit, `SDL_JOYSTICK_MFI=0`) | 64 | 8 | 4, in reverse order |
+| SDL on Windows | not yet run | not yet run | not yet run |
 
 So a game on macOS can get everything in the descriptor, and a Linux game through SDL gets a fraction of it.
 
 #### Pros and cons
 
-| | Linux rig | macOS desktop |
-|---|---|---|
-| Good for | gating a library change: every profile and board, flashed and paired fresh, in CI | the app's view on the OS most players use; a developer's own board |
-| Firmware | flashed in the run, the whole profile × board matrix | `--no-flash`: whatever is on the board; re-flash by hand |
-| Repeatable | yes: a clean bond each run, a rig lock, the same hosts | a kept bond; a profile change needs a re-pair |
-| Needs | a dedicated Linux host, root once (`tester/bootstrap-host.sh`) | a Mac with Accessibility, Input Monitoring and Bluetooth granted to the venv's Python |
-| Misses | what macOS/Windows apps see; Unity | the kernel-level checks, Output Report, SInput through a kernel driver |
+| | Linux rig | macOS desktop | Windows desktop (in progress) |
+|---|---|---|---|
+| Good for | gating a library change: every profile and board, flashed and paired fresh, in CI | what an app on macOS sees; a developer's own board | what an app on Windows, where most PC games run, sees; a developer's own board |
+| Firmware | flashed in the run, the whole profile × board matrix | `--no-flash`: whatever is on the board; re-flash by hand | as on the Mac (`tester/flash.py` loads on Windows; not yet run) |
+| Repeatable | yes: a clean bond each run, a rig lock, the same hosts | a kept bond; a profile change needs a re-pair | a kept bond, as on the Mac; a re-pair is by hand |
+| Needs | a headless Linux host, root once (`tester/bootstrap-host.sh`) | a Mac with Accessibility, Input Monitoring and Bluetooth granted to the venv's Python | a Windows 10/11 PC with Python 3.13, signed in; OpenSSH Server and RustDesk to work on it remotely |
+| Misses | what macOS/Windows apps see; Unity | the kernel-level checks, Output Report, SInput through a kernel driver | what the Mac misses, and for now unattended runs, the soak and SInput |
 
 #### Long runs and quick checks
 
-| | Linux rig | macOS desktop |
-|---|---|---|
-| Quick check | `tester/test.sh`, or `pytest` on a hand-flashed board | `.venv/bin/pytest --no-flash tests` (about 1-3 min a board) |
-| On every change | CI on each push ([docs/ci.md](docs/ci.md)) | none |
-| Long term | idle soak (`tester/idle-soak.sh` on a timer): paced cycles that record heap, latency and kept-bond reconnects, and stop if the board restarts | launchd agents (`desktop/unattended.py`): the whole suite every few hours when the Mac is idle, and between those the same idle soak session on the Mac's own Bluetooth (its kept-bond reconnect dropped from the board's side); results copied off the Mac (`HIL_RESULTS_COPY_TO`) |
-| What a long run catches | leaks, drift, reconnect bugs, a restart, by the hour | intermittent failures, as pass/fail per run; from the soak, heap and latency trends, link drops, reconnects and restarts on macOS |
+| | Linux rig | macOS desktop | Windows desktop (in progress) |
+|---|---|---|---|
+| Quick check | `tester/test.sh`, or `pytest` on a hand-flashed board | `.venv/bin/pytest --no-flash tests` (about 1-3 min a board) | `.venv\Scripts\pytest --no-flash tests`; not yet timed |
+| On every change | CI on each push ([docs/ci.md](docs/ci.md)) | none | none on hardware; CI imports and collects `desktop/` on Windows |
+| Long term | idle soak (`tester/idle-soak.sh` on a timer): paced cycles that record heap, latency and kept-bond reconnects, and stop if the board restarts | launchd agents (`desktop/unattended.py`): the whole suite every few hours when the Mac is idle, and between those the same idle soak session on the Mac's own Bluetooth (its kept-bond reconnect dropped from the board's side); results copied off the Mac (`HIL_RESULTS_COPY_TO`) | none yet: no scheduler set up (Task Scheduler, in the signed-in session), no soak (it needs the board's HID device by address), no results shipping (no rsync) |
+| What a long run catches | leaks, drift, reconnect bugs, a restart, by the hour | intermittent failures, as pass/fail per run; from the soak, heap and latency trends, link drops, reconnects and restarts on macOS | — |
 
 An idle soak's trend is the better guard against a slow leak, and many desktop runs catch what fails once in a
 hundred. On 2026-12-15, eight hours of back-to-back desktop runs (126 a board, an ESP32-C3 and an esp32dev) had one
