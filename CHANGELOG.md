@@ -155,8 +155,10 @@ What a bump means:
   saw no gamepad and every `test_sinput` test skipped (the Mac's esp32dev from 2026-12-17, when a re-flash wiped its
   bonds; `default` boards weren't affected). `pair-assist` now asks the board for its address (`ADDR?`) and looks
   for a HID device with that address in the IORegistry. Without one it turns Bluetooth off and on and reconnects,
-  up to 3 times, then exits 3 (no HID device) or 4 (the reconnect couldn't run: the board isn't in the Mac's paired
-  list). `--reconnect` finds the board by its address, not its name, and `--check` reports a missing HID device.
+  up to 3 times, then exits 3 (no HID device) or 4 (the reconnect couldn't run: no `blueutil`, the board's address
+  isn't in the Mac's paired list, or Bluetooth wouldn't turn off; so 4 alone doesn't mean the board is unpaired).
+  `--reconnect` finds the board by its address; a board that gives none (no `ADDR?`) falls back to the paired entry
+  with its name, which can be another board of the same name. `--check` reports a missing HID device.
   `desktop/unattended.py` reports both exits as a link with no HID device rather than a failed pairing, and owes no
   Forget for them; its time limit for `pair-assist` goes from 300 to 480 s to leave room for the reconnects.
   Only the first pairing (`--forget`, `--auto`) needs the screen unlocked.
