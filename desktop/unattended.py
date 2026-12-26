@@ -296,6 +296,35 @@ PAIR_ASSIST_NO_HID = 3
 PAIR_ASSIST_NO_RECONNECT = 4
 
 
+def sdl3_opens(path):
+    """Each SDL3 probe start of a run (tests/test_sinput.py's sdl3.open.* observations), in a line: whether it
+    opened the gamepad, in how long, after how many tries, and why not. {} for a run without the probe."""
+    try:
+        obs = json.loads(path.read_text()).get("observations", {})
+    except (OSError, ValueError, AttributeError):
+        return {}
+    out = {}
+    for k, v in obs.items():
+        if not k.startswith("sdl3.open.") or not isinstance(v, dict):
+            continue
+        last = (v.get("failed") or [{}])[-1]
+        out[k.removeprefix("sdl3.open.")] = {
+            "ok": v.get("ok"),
+            "attempts": v.get("attempts"),
+            **({"ready_s": v.get("ready_s")} if v.get("ok") else {}),
+            **(
+                {
+                    "error": last.get("error") or "; ".join(last.get("output", [])[-2:]),
+                    "link": last.get("link"),
+                    "hid_devices": len((last.get("hid") or {}).get("devices") or []),
+                }
+                if v.get("failed")
+                else {}
+            ),
+        }
+    return out
+
+
 def soak_marker(port):
     """results/unattended/.soak-<port's file name>: touched when a soak attempt on that port ends (--soak-gap)."""
     return RESULTS / f".soak-{pathlib.Path(port or '').name}"
@@ -359,6 +388,7 @@ def soak(a, lock):
             "no:cacheprovider",
             "-q",
             "-rs",
+            "-s",  # the [soak] lines (the HID device, each cycle, what a drop read instead) go to pytest.log
         ]
         env = dict(
             os.environ,
@@ -726,6 +756,9 @@ def main(argv=None):
         tail = (out / "pytest.log").read_text().strip().splitlines()[-1:]
         summary["result"] = tail[0] if tail else ""
         summary["pytest_rc"] = rc
+        sdl3 = sdl3_opens(out / "observations.json")
+        if sdl3:
+            summary["sdl3"] = sdl3
         log(f"pytest exit {rc}: {summary['result']}")
         return 0 if rc in (0, 5) else 1  # 5: nothing collected for the markers
     finally:

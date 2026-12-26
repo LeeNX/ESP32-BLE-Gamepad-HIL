@@ -78,6 +78,9 @@ class Probe:
         if not hidapi:
             argv.append("--no-hidapi")
         self.argv = argv
+        self.wait = wait
+        self.t_start = time.monotonic()
+        self.ready_s = None  # seconds from the start to the "listening" fact: how long SDL took to open the gamepad
         # Start and register as one step: a Ctrl-C / SIGTERM in between would leave a process no cleanup knows of.
         with _signals_deferred():
             self.proc = subprocess.Popen(
@@ -99,6 +102,8 @@ class Probe:
                     self.events.append(obj)
                 elif "fact" in obj:
                     self.facts[obj["fact"]] = obj.get("value")
+                    if obj["fact"] == "listening" and self.ready_s is None:
+                        self.ready_s = round(time.monotonic() - self.t_start, 2)
                     if obj["fact"] in ("listening", "error"):
                         self.listening.set()
         self.listening.set()
@@ -112,6 +117,21 @@ class Probe:
         """True once the probe has the gamepad open and streams events."""
         self.listening.wait(timeout)
         return bool(self.facts.get("listening"))
+
+    def diagnose(self, lines=12):
+        """What this probe did, for a report when it opened no gamepad: its command line, how long it ran and how it
+        ended (exit code, None while running), its facts so far and its last non-JSON output (SDL's log, a crash)."""
+        with self._lock:
+            return {
+                "argv": self.argv,
+                "ran_s": round(time.monotonic() - self.t_start, 2),
+                "ready_s": self.ready_s,
+                "exit": self.proc.poll(),
+                "error": self.error,
+                "facts": dict(self.facts),
+                "events": len(self.events),
+                "output": self.other[-lines:],
+            }
 
     def events_between(self, t0, t1):
         with self._lock:

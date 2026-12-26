@@ -299,6 +299,14 @@ Nothing to build. Without the script, download `sdl3-3.4.22-macos-universal.tar.
 v0.3.0 are Linux-only, and on macOS they timestamp events on a clock that counts time asleep, so the run fails at
 the start.
 
+Each probe start (`inputs`, `outputs`, `battery_at_open`) is in `observations.json` as `sdl3.open.<what>`: how long
+SDL took to open the gamepad (about 1.5-2.5 s on the M1 Pro), or, when it opened none within the probe's `--wait`
+(`$HIL_SDL3_WAIT`, default 10 s), what the probe printed and how it ended, the board's link, and the HID devices this
+Python's hidapi sees for the board's VID/PID. A probe that timed out with the board's HID device there gets one more
+try; without the device it doesn't (a second wait would see the same nothing), and the skip says to re-pair: the Mac
+holds the link but made no HID device for it. An unattended run's `summary.json` (and `runs.jsonl`) carries the same
+in one line per probe start, as `sdl3`.
+
 The tests skip on another profile and without a probe. After flashing
 `sinput` over another profile, pair again (`pair-assist.py --reconnect`): until then the Mac keeps the old HID
 descriptor and SDL treats the board as a plain joystick.
@@ -559,7 +567,14 @@ soak differs from a suite run). `desktop/soak/test_mac_soak.py` is the macOS hal
   (blueutil's `--disconnect` doesn't see BLE links), so the board gets an accept list that leaves the Mac out
   (`ALLOW`, which disconnects it and keeps the bond), then its own list back. macOS brings the bonded link back by
   itself: about 2 s to the HID device open again. A link that drops by itself is counted, and waited for too;
-- `sinput` isn't soaked: macOS doesn't show its HID device to hidapi at all (the suite reaches it through SDL3).
+- `sinput` is read in SInput's own report layout (Input Report 0x01, button 1 at byte 3, the IMU timestamp that
+  every report renews left out of the change check), not the library's (`CONFIG?`'s reportId 3), which would count
+  every input as dropped. A board whose press doesn't read as button 1 down in its layout isn't soaked: the skip
+  names the report IDs and bytes that did arrive;
+- `session.json` adds `hid` (the device opened, the layout and report ID read, the press report seen at the start)
+  and `input_diag` (per input kind: samples, drops, and for the drops the report IDs read meanwhile and the last
+  report seen), and the soak runs with `-s`, so `pytest.log` has its `[soak]` lines (one per cycle, one per kind
+  with drops).
 
 A session needs the board on serial and its link already up; it doesn't pair or Forget (the suite runs do). It runs
 `--soak-min` minutes (default 30; 0 turns soak sessions off), and a port waits `--soak-gap` minutes after its last

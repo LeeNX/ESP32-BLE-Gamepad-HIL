@@ -24,10 +24,16 @@ The macOS half of a cycle:
     from the list put back to the HID device open again.
     Firmware without `IDENT?` doesn't reconnect. A link that drops by itself is counted, and waited for too.
 
+What a session's session.json adds on the Mac: `hid` (the HID device it opened, and the report format it reads:
+the library's layout, or SInput's own) and `input_diag` (per input kind: samples, drops, and for the drops the
+report IDs read meanwhile and the last report seen), so a session full of drops shows whether the board sent nothing
+or the reports didn't match. pytest runs it with -s, so the [soak] lines land in pytest.log too.
+
 The session gives way when someone uses the Mac (keyboard, mouse or trackpad input within HIL_SOAK_USER_IDLE_S,
 default 30 s; a gamepad's input doesn't count) or a rig-style yield request appears, and ends "preempted".
 """
 
+import json
 import os
 import pathlib
 import re
@@ -85,6 +91,32 @@ def _stim(kind, cfg):
     return lambda i: f"HAT {cfg['hats']} {1 if i % 2 else 5}"
 
 
+def report_format(cfg):
+    """Where this profile's gamepad input sits in a hidapi input report (byte 0 is the report ID):
+    rid       the gamepad input report's ID
+    button    (byte, mask) of button 1
+    ignore    bytes that change on every report, so a change there isn't a sign of the stimulus
+    The library's own layout uses CONFIG?'s reportId, button 1 at byte 1 bit 0. SInput has its own (the library's
+    BleSInput.h, whose payload indices are hidapi's minus 1): Input Report 0x01 whatever CONFIG? says, buttons_0 at
+    byte 3 with South (button 1) at bit 0, and a 4-byte IMU timestamp at bytes 19-22 that every report renews."""
+    if cfg.get("profile") == "sinput":
+        return {"layout": "sinput", "rid": 1, "button": (3, 0x01), "ignore": (19, 20, 21, 22)}
+    rid = int(cfg["_raw"].split("reportId=")[1].split(" ")[0])
+    return {"layout": "library", "rid": rid, "button": (1, 0x01), "ignore": ()}
+
+
+def _masked(fmt, r):
+    return None if r is None else bytes(b for i, b in enumerate(r) if i not in fmt["ignore"])
+
+
+def button_down(fmt, r):
+    """True if `r` is the gamepad report with button 1 down, False if up, None if it isn't the gamepad report."""
+    byte, mask = fmt["button"]
+    if not r or r[0] != fmt["rid"] or len(r) <= byte:
+        return None
+    return bool(r[byte] & mask)
+
+
 def open_mine(hid, ids, name):
     """The board's own HID device (usage page 1, usage 5), by its product string, which is its advertised name. No
     fallback to "the one device with this VID/PID" (hidgamepad.open_dut has it): after a drop that could be another
@@ -98,14 +130,17 @@ def open_mine(hid, ids, name):
         raise OSError(f"{len(mine)} HID devices named {name!r} with this VID/PID")
     h = hid.device()
     h.open_path(mine[0]["path"])
-    return h
+    return h, mine[0]
 
 
 class MacLink:
     """hil/soakcycle.py's link on macOS: hidapi for input and reports, the board's CONN? for the link, bleak for GATT."""
 
-    def __init__(self, dut, hid, h, name, ids, preempt=preempt):
+    def __init__(self, dut, hid, h, name, ids, preempt=preempt, fmt=None):
         self.dut, self.hid, self.h, self.name, self.ids = dut, hid, h, name, ids
+        self.fmt = fmt or report_format(dut.config())
+        # Per input kind, over the session: samples, drops, and for the drops what was read instead (session.json).
+        self.diag = {}
         # IDENT? and ALLOW: firmware that has the accept list can drop the link from its side.
         self.can_reconnect = dut.ident() is not None
         # Checked before each burst of input too, not only in the idle wait: someone back at the Mac gets no more
@@ -163,8 +198,12 @@ class MacLink:
 
     def latency(self, dut, kind, cfg, n, settle=0.03, timeout_s=1.5):
         line = _stim(kind, cfg)
-        rid = int(cfg["_raw"].split("reportId=")[1].split(" ")[0])
+        fmt = self.fmt
         e2e, dropped = [], 0
+        d = self.diag.setdefault(
+            kind, {"samples": 0, "dropped": 0, "read_while_dropped": {}, "last_report": None}
+        )
+        d["samples"] += n
         self.preempt()
         self.quiet()
         for i in range(n):
@@ -173,19 +212,20 @@ class MacLink:
             t0 = time.perf_counter()
             dut.send(line(i), flush=False)  # no flush: it blocks on the bridge, past the event
             deadline = time.perf_counter() + timeout_s
-            got = None
+            got, read = None, []
             while got is None:
                 budget = int((deadline - time.perf_counter()) * 1000)
                 if budget <= 0:
                     break
                 r = self._read(budget)
-                if r is None or r == before.get(r[0]):
+                if r is None:
                     continue
-                # The gamepad report with the change asked for. A button is checked bit by bit (byte 1, bit 0 is
-                # button 1 in every profile's layout); an axis or hat by a change in the report.
-                if r[0] == rid and (
-                    kind != "button" or len(r) > 1 and bool(r[1] & 1) == (i % 2 == 0)
-                ):
+                read.append(r)
+                if _masked(fmt, r) == _masked(fmt, before.get(r[0])):
+                    continue
+                # The gamepad report with the change asked for. A button is checked bit by bit (report_format's
+                # button 1); an axis or hat by a change in the report outside the bytes every report renews.
+                if r[0] == fmt["rid"] and (kind != "button" or button_down(fmt, r) == (i % 2 == 0)):
                     got = time.perf_counter()
             try:
                 dut.reply(line(i))  # after the timing: a bridge can hold the reply back
@@ -193,9 +233,21 @@ class MacLink:
                 dut.command("PING", prefixes=("PONG",), retries=0)  # resync past a late reply
             if got is None:
                 dropped += 1
+                seen = d["read_while_dropped"]
+                for r in read:
+                    seen[str(r[0])] = seen.get(str(r[0]), 0) + 1
+                if read:
+                    d["last_report"] = read[-1][:24].hex(" ")
                 continue
             e2e.append((got - t0) * 1000)
             time.sleep(settle)
+        d["dropped"] += dropped
+        if dropped:
+            print(
+                f"[soak] {kind}: {dropped}/{n} dropped; read meanwhile, by report ID: "
+                f"{d['read_while_dropped'] or 'nothing'}; last {d['last_report']}; looking for ID "
+                f"{fmt['rid']} ({fmt['layout']} layout)"
+            )
         s = sorted(e2e)
         pct = (lambda p: round(s[min(len(s) - 1, round(p / 100 * (len(s) - 1)))], 3)) if s else None
         return {
@@ -226,7 +278,7 @@ class MacLink:
         )
 
     def _open_mine(self):
-        return open_mine(self.hid, self.ids, self.name)
+        return open_mine(self.hid, self.ids, self.name)[0]
 
     def reconnect(self):
         """The kept-bond reconnect, dropped from the board's side: an accept list that leaves this Mac out disconnects
@@ -333,32 +385,69 @@ class MacLink:
 
 
 def _open(hid, dut, name):
-    """The board's HID device by the VID/PID its profile presents (CONFIG?), with input reports shown to flow; skips
-    if not. Not conftest's `hidgamepad`, which looks for the default VID/PID: `sinput` presents its own, and macOS
-    doesn't show that one to hidapi at all (the desktop suite reaches it through SDL3, tests/test_sinput.py). By name
-    only, as recovery opens it (open_mine): a Mac whose HID stack reports another product string isn't soaked."""
+    """The board's HID device by the VID/PID its profile presents (CONFIG?), with a press shown to arrive as
+    report_format says; skips if not, naming what did arrive. Not conftest's `hidgamepad`, which looks for the
+    default VID/PID: `sinput` presents its own. By name only, as recovery opens it (open_mine): a Mac whose HID stack
+    reports another product string isn't soaked. Returns (handle, ids, format, what was opened, for session.json)."""
     if not dut.connected():
         pytest.skip(f"no BLE link to {name!r}")
     cfg = dut.config()
     ids = (int(cfg["vid"], 16), int(cfg["pid"], 16))
+    fmt = report_format(cfg)
     try:
-        h = open_mine(hid, ids, name)
+        h, entry = open_mine(hid, ids, name)
     except OSError as e:
         pytest.skip(
             f"hidapi can't open {name!r} ({cfg.get('profile')}, {cfg['vid']}:{cfg['pid']}): {e}"
         )
+    path = entry.get("path")
+    info = {
+        "vid_pid": f"{cfg['vid']}:{cfg['pid']}",
+        "product": entry.get("product_string"),
+        "usage": f"{entry.get('usage_page', 0):#x}/{entry.get('usage', 0):#x}",
+        "path": path.decode(errors="replace") if isinstance(path, bytes) else path,
+        "layout": fmt["layout"],
+        "report_id": fmt["rid"],
+        "button1": list(fmt["button"]),
+        "ignored_bytes": list(fmt["ignore"]),
+    }
     h.set_nonblocking(True)
-    dut.reset()
-    drain(h)
-    dut.press(1)
-    got = read_after(h)
-    dut.release(1)
-    drain(h)
+    got, down = [], []
+    for _ in range(2):  # a second try: the first press after an open can be lost
+        dut.reset()
+        drain(h)
+        dut.press(1)
+        got = read_after(h)
+        dut.release(1)
+        drain(h)
+        down = [r for r in got if button_down(fmt, r)]
+        if down:
+            break
     h.set_nonblocking(False)
     if not got:
         h.close()
         pytest.skip(f"no input reports from {name!r}: Input Monitoring granted to this Python?")
-    return h, ids
+    if not down:
+        h.close()
+        ids_seen = sorted({r[0] for r in got})
+        pytest.skip(
+            f"PRESS 1 sent {len(got)} report(s) from {name!r} (IDs {ids_seen}, last {got[-1][:24].hex(' ')}), none "
+            f"with button 1 down as the {fmt['layout']} layout reads it (ID {fmt['rid']}, byte/mask "
+            f"{fmt['button']}): the soak would count every input as dropped"
+        )
+    info["press_report"] = down[0][:24].hex(" ")
+    print(f"[soak] HID device: {info}")
+    return h, ids, fmt, info
+
+
+def _add_to_session(session, **fields):
+    path = session / "session.json"
+    try:
+        meta = json.loads(path.read_text())
+    except (OSError, ValueError):
+        meta = {}
+    meta.update(fields)
+    path.write_text(json.dumps(meta, indent=2) + "\n")
 
 
 def test_mac_soak(dut, device_name):
@@ -367,25 +456,29 @@ def test_mac_soak(dut, device_name):
     if not os.environ.get("HIL_SOAK_DIR"):
         pytest.skip("HIL_SOAK_DIR not set: run this through desktop/unattended.py")
     hid = pytest.importorskip("hid", reason="pip install hidapi")
-    h, ids = _open(hid, dut, device_name)
-    link = MacLink(dut, hid, h, device_name, ids, preempt)
+    h, ids, fmt, info = _open(hid, dut, device_name)
+    link = MacLink(dut, hid, h, device_name, ids, preempt, fmt=fmt)
 
     session = pathlib.Path(os.environ["HIL_SOAK_DIR"])
     host = socket.gethostname().split(".")[0]
     # The board by its advertised name: the Mac's boards are its own, not the rig's esp32dev / esp32c3 / esp32s3, so
     # the report mustn't fold their heap and uptime into the rig boards'.
-    failure = soakcycle.run_session(
-        session,
-        dut,
-        link,
-        lane=f"{host}/macos/{device_name}",
-        board=device_name,
-        profile=dut.config().get("profile"),
-        mac="",
-        name=device_name,
-        preempt=preempt,
-        meta_extra={"desktop": True},
-    )
+    try:
+        failure = soakcycle.run_session(
+            session,
+            dut,
+            link,
+            lane=f"{host}/macos/{device_name}",
+            board=device_name,
+            profile=dut.config().get("profile"),
+            mac="",
+            name=device_name,
+            preempt=preempt,
+            meta_extra={"desktop": True, "hid": info},
+        )
+    finally:
+        # However the session ended: run_session has written its last session.json by now.
+        _add_to_session(session, input_diag=link.diag)
     try:
         link.h.close()
     except Exception:  # noqa: BLE001 -- closing is best effort

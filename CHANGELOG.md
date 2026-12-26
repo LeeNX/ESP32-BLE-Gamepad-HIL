@@ -88,6 +88,22 @@ What a bump means:
 
 ### Fixed
 
+- **The Mac's soak reads `sinput` in SInput's own report layout** (`desktop/soak/test_mac_soak.py`). It matched the
+  library's: report ID 3 (`CONFIG?`'s reportId), button 1 at byte 1. SInput's input report is ID 0x01, with button 1
+  (South) at byte 3, so a sinput session counted every input as dropped (150 of 150 a session) while the board sent
+  them. It also leaves out the IMU timestamp that every SInput report renews, which would otherwise make any report
+  look like an axis or hat change. A board whose press doesn't read as button 1 down in its layout is no longer
+  soaked: the skip names the report IDs and bytes that arrived. Sessions from before this, on a sinput board, carry
+  no input latency.
+- **An SDL3 probe that opens no gamepad says why** (`desktop/tests/test_sinput.py`, `host/hil/sdl3probe.py`). The
+  skip was "no gamepad within 10.0s" alone. It now gives what the probe printed and how it ended, the board's link,
+  and the HID devices hidapi sees for the board's VID/PID, with a hint: no device with the link up means re-pair. With
+  the device there, the probe gets one more try. Every start (inputs, outputs, battery at open) is recorded as
+  `sdl3.open.<what>` in `observations.json`, with SDL's time to open on success, and in an unattended run's
+  `summary.json` as `sdl3`. `$HIL_SDL3_WAIT` sets the probe's `--wait`. The Mac's soak records its HID device and
+  per-kind drop diagnostics in `session.json` (`hid`, `input_diag`), and runs with `-s`, so `pytest.log` has its
+  `[soak]` lines.
+
 - **A remote soak gives the board back to the rig.** The Pi's soak puts the board's accept list on the Pi (through
   the served console), and `tester/remote-soak.sh` forgot the board on the Pi but left the list there: the board
   then accepted only a host that no longer knew it, until the rig's next run set it again. Once the console server
