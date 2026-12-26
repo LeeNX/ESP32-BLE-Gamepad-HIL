@@ -113,8 +113,8 @@ and the SInput lanes cover the SInput-only features. What's left:
   and by the Bluepad32 observer lane (`tester/bp32_hil.py`), all from
   `tester/test-matrix.sh`. There's no `firmware/golden/sinput.hiddesc`.
   What SDL sees of the *default* (non-SInput) descriptor:
-  `host/hil/sdlreport.py` and `desktop/README.md` "What macOS/SDL does
-  differently from the Linux rig" (Linux/SDL sees 22 of 64 buttons and 2 of
+  `host/hil/sdlreport.py` and `docs/desktop/findings-macos.md` "What
+  macOS/SDL does differently from the Linux rig" (Linux/SDL sees 22 of 64 buttons and 2 of
   8 axes, the hid-generic mapping ceiling; no force feedback, which
   `test_sdl_rumble_unsupported` checks stays absent).
 - [x] **Motion controls** (IMU), **rumble** and **player LED**, in SInput
@@ -226,7 +226,7 @@ and the SInput lanes cover the SInput-only features. What's left:
   `conftest.py` and `pair-assist.py`); the rig
   side has moved on since: `sinput` profile + observer matrix, multi-slot
   flashing, power-state (0x2A1A) required by default, `CONFIG?` libsha
-  mismatch check, retry/backoff, rig health. Walk `desktop/README.md` end to
+  mismatch check, retry/backoff, rig health. Walk the desktop docs (`docs/desktop/`) end to
   end on real hardware and sync it up: does `builder/build.sh --profiles local`
   still produce what the desktop suite expects; do the shared
   `hil.serialdev` / `hil.hidraw` helpers still match the firmware's serial
@@ -274,15 +274,15 @@ and the SInput lanes cover the SInput-only features. What's left:
   "Connection Request" dialog, and an AppleScript presses Connect
   through the Accessibility API, for our board names only (worked
   2026-12-15; reconnects after reboot, slot switch and Bluetooth off/on
-  needed nothing). Findings and the host checklist: `desktop/README.md`
-  "Unattended macOS runs"; the clicker is `pair-assist.py --auto` (#128). SDL on macOS 27
+  needed nothing). Findings and the host checklist: `docs/desktop/findings-macos.md`
+  and `docs/desktop/setup-macos.md`; the clicker is `pair-assist.py --auto` (#128). SDL on macOS 27
   sees the board with `SDL_JOYSTICK_MFI=0` and pygame-ce (GameController
   claims it, then never surfaces it; `docs/macos-sdl.md`).
   `desktop/unattended.py` + `unattended/install-agent.sh` ran under launchd
   on 2026-12-15 (29 passed, 20 skipped before the SDL fix; one Bluetooth
   prompt for Python), and with the screen locked (4 runs, 41 passed / 8
   skipped each). Runs now record `observations.json` and ship to
-  `$HIL_RESULTS_COPY_TO` (`desktop/README.md` "What a run records"). Left: a
+  `$HIL_RESULTS_COPY_TO` (`docs/desktop/unattended.md` "What a run records"). Left: a
   macOS soak cycle, and a report across hosts from the shipped results.
 - [~] **The Mac's unattended runs in the release notes, next to the soak
   totals.** Decided 2026-12-24: a desktop run (or soak) counts only once its

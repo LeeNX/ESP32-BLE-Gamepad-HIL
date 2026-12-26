@@ -1,7 +1,7 @@
 """macOS: blueutil for Bluetooth power and connects, ioreg for the HID devices and the idle time, caffeinate to stay
 awake, and for pairing with no one at the screen bleak plus press-connect.applescript (Connect on macOS's dialog) and
-forget-device.swift (Forget This Device in System Settings). The last two need Accessibility; see desktop/README.md
-"Unattended macOS runs"."""
+forget-device.swift (Forget This Device in System Settings). The last two need Accessibility; see
+docs/desktop/setup-macos.md, "Host checklist"."""
 
 import pathlib
 import plistlib

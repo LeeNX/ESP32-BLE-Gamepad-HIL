@@ -13,7 +13,7 @@
 #
 # A LaunchAgent (not a LaunchDaemon): it runs in your logged-in session, which Bluetooth HID and the privacy grants
 # need. It starts the venv Python directly, so grant Bluetooth, Input Monitoring and (for pair-assist --auto)
-# Accessibility to that Python, not to a shell -- see desktop/README.md "Unattended macOS runs".
+# Accessibility to that Python, not to a shell -- see docs/desktop/setup-macos.md "Host checklist".
 #
 # --copy-to / --copy-key / --host-id (default: $HIL_RESULTS_COPY_TO / _KEY / $HIL_RESULTS_HOST_ID) ship each run's
 # results off the Mac (unattended.py, "Shipping"). They're kept in the agent's plist only, never in the repo.

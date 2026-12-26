@@ -25,7 +25,13 @@ $HIL_FLASH_LOG: append the same record as one JSON line (results/flash-log.jsonl
 """
 
 import argparse
-import fcntl
+
+# Windows (desktop/ flashes with this script too): msvcrt's byte-range lock in place of flock.
+try:
+    import fcntl
+except ImportError:
+    fcntl = None
+    import msvcrt
 import hashlib
 import json
 import os
@@ -76,6 +82,17 @@ def flash_lock():
     """Block until this process holds the rig-wide flash lock; released when the process exits."""
     FLASH_LOCK.parent.mkdir(parents=True, exist_ok=True)
     fd = os.open(FLASH_LOCK, os.O_RDWR | os.O_CREAT, 0o644)
+    if fcntl is None:
+        waiting = False
+        while True:
+            try:
+                msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
+                return fd
+            except OSError:
+                if not waiting:
+                    print(f"flash: waiting for the flash lock ({FLASH_LOCK})", flush=True)
+                    waiting = True
+                time.sleep(1)
     try:
         fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except BlockingIOError:
