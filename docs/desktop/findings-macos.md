@@ -55,8 +55,9 @@ the HID device itself instead: through its IOKit HID backend for a generic
 descriptor such as `default` (with `SDL_JOYSTICK_MFI=0`), and through its
 **HIDAPI** SInput driver for the `sinput` profile, which SDL claims before
 GameController is asked. So what a game gets here depends on the game reading
-the HID device itself, as SDL does. An app that goes through macOS's own
-gamepad API gets no input from this board, and SInput's extras (IMU, touchpad,
+the HID device itself, as SDL does. A command-line client of macOS's own
+gamepad API (GameController) got no input from this board on macOS 27; whether a
+foreground `.app` does is untested ([macos-sdl.md](../macos-sdl.md)). SInput's extras (IMU, touchpad,
 rumble, RGB and player LEDs, and the battery and charging state in its input
 report) reach only an app with an SInput driver of its own, such as SDL 3.4's.
 That holds until macOS itself supports such a gamepad. The battery *level* is
@@ -64,10 +65,14 @@ the exception: the board also reports it over GATT, in the standard Battery
 Service, on every profile, and macOS reads that itself. It shows in the Mac's
 Bluetooth menu (the battery sweep in [hardware.md](hardware.md) makes it move),
 and `-m gatt` reads it back through CoreBluetooth (`test_gatt.py`). Linux is the other way round: the
-[`hid-sinput`](https://github.com/LeeNX/linux-hid-sinput) kernel driver gives
-every app those extras through evdev, force feedback, LED class devices and
-`power_supply`, and SDL can also read the board through HIDAPI over hidraw
-([sinput.md](../sinput.md)).
+[`hid-sinput`](https://github.com/LeeNX/linux-hid-sinput) kernel driver exposes
+those extras through Linux's own interfaces (evdev input devices, force
+feedback, LED class devices and `power_supply`), so an app can use them with no
+SInput driver of its own. What an app actually picks up still depends on the
+app: SDL's evdev backend gets the IMU (driver 0.4.6 and later) but not the
+touchpad, and the LEDs and battery only with a patched SDL. SDL can also read
+the board through HIDAPI over hidraw, its SInput driver decoding the reports
+itself, with the known gaps [sinput.md](../sinput.md) lists.
 
 **Rumble / force feedback: none on a generic descriptor, but SInput has it.**
 On `default` and the other generic profiles there is no rumble on either
@@ -84,7 +89,7 @@ in its own output report, and there it works:
 |---|---|---|
 | macOS, SDL's HIDAPI SInput driver | reaches the board (`RUMBLE?`) | `-m sinput` (`desktop/tests/test_sinput.py`), first run 2026-12-16 |
 | Linux, SDL over HIDAPI (hidraw), under either kernel driver | reaches the board | `tester/sdl3_compare.py`'s `hidapi` columns |
-| Linux, the `hid-sinput` kernel driver (evdev force feedback), for any app | reaches the board | `tester/sinput_hil.py`; `tester/sdl3_compare.py`'s `evdev@sinput` column |
+| Linux, the `hid-sinput` kernel driver (evdev force feedback), for an app that uses it | reaches the board | `tester/sinput_hil.py`; `tester/sdl3_compare.py`'s `evdev@sinput` column |
 | Linux, evdev under hid-generic | none | `tester/sdl3_compare.py`: hid-generic registers no force feedback |
 
 ## Latency — first run (macOS 26, esp32dev, `minimal`, n=100)

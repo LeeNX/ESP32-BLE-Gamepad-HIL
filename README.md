@@ -332,7 +332,7 @@ So a game on macOS can get everything in the descriptor, and a Linux game throug
 
 | | Linux rig | macOS desktop | Windows desktop (in progress) |
 |---|---|---|---|
-| Quick check | `tester/test.sh`, or `pytest` on a hand-flashed board | `.venv/bin/pytest --no-flash tests` (about 1-3 min a board) | `.venv\Scripts\pytest --no-flash tests`; not yet timed |
+| Quick check | `tester/test.sh`, or `pytest` on a hand-flashed board | `.venv/bin/pytest --no-flash --port=<port> --profile=<the board's profile> tests` (about 1-3 min a board) | `.venv\Scripts\pytest --no-flash --port=COM5 --profile=<the board's profile> tests`; not yet timed |
 | On every change | CI on each push ([docs/ci.md](docs/ci.md)) | none | none on hardware; CI imports and collects `desktop/` on Windows |
 | Long term | idle soak (`tester/idle-soak.sh` on a timer): paced cycles that record heap, latency and kept-bond reconnects, and stop if the board restarts | launchd agents (`desktop/unattended.py`): the whole suite every few hours when the Mac is idle, and between those the same idle soak session on the Mac's own Bluetooth (its kept-bond reconnect dropped from the board's side); results copied off the Mac (`HIL_RESULTS_COPY_TO`) | none yet: no scheduler set up (Task Scheduler, in the signed-in session), no soak (it needs the board's HID device by address), no results shipping (no rsync) |
 | What a long run catches | leaks, drift, reconnect bugs, a restart, by the hour | intermittent failures, as pass/fail per run; from the soak, heap and latency trends, link drops, reconnects and restarts on macOS | — |
