@@ -315,6 +315,8 @@ def sdl3_opens(path):
             **(
                 {
                     "error": last.get("error") or "; ".join(last.get("output", [])[-2:]),
+                    "exit": last.get("exit"),
+                    "killed": last.get("killed"),
                     "link": last.get("link"),
                     "hid_devices": len((last.get("hid") or {}).get("devices") or []),
                 }

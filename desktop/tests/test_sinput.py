@@ -104,12 +104,13 @@ def _why(d):
     return f"{said}; after {d['ran_s']} s; link {d['link']}; {seen}{hint}"
 
 
-def open_probe(exe, dut, device_name, what, **kw):
+def open_probe(exe, dut, device_name, what, retry=True, **kw):
     """A running probe with the gamepad open, or a skip that says what was seen. One more try when the board's HID
     device is there after a timeout (SDL slow to open it, the device late after a reconnect); none without it, as a
-    second wait would only see the same nothing. Recorded as observations' sdl3.open.<what>."""
+    second wait would only see the same nothing, and none with retry=False (a caller timed from before the first
+    try). Recorded as observations' sdl3.open.<what>."""
     tries = []
-    for attempt in (1, 2):
+    for attempt in (1, 2) if retry else (1,):
         p = sp.Probe(exe, LABEL, hidapi=True, wait=WAIT_S, **kw)
         if p.wait_ready(timeout=WAIT_S + 10):
             f = p.facts
@@ -126,9 +127,8 @@ def open_probe(exe, dut, device_name, what, **kw):
                 },
             )
             return p
-        p.done.wait(
-            2
-        )  # a probe that gave up exits right after its error line: let it, for its exit code
+        # A probe that gave up exits right after its error line: let it, for its exit code.
+        p.done.wait(2)
         killed = p.proc.poll() is None
         p.stop()
         d = p.diagnose()
@@ -428,7 +428,8 @@ def battery_at_open(sdl3_exe, sdl3_outputs, dut, device_name):
         dut.battery(55)
         t_set = time.monotonic_ns()
         time.sleep(0.3)
-        p = open_probe(sdl3_exe, dut, device_name, "battery_at_open")
+        # No retry: the checks are timed from the BATTERY report, and a second try would open past the heartbeat.
+        p = open_probe(sdl3_exe, dut, device_name, "battery_at_open", retry=False)
         try:
             t_open = time.monotonic_ns()
             at_open = (p.facts.get("power"), p.facts.get("battery"))

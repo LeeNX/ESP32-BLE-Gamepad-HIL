@@ -33,7 +33,6 @@ The session gives way when someone uses the Mac (keyboard, mouse or trackpad inp
 default 30 s; a gamepad's input doesn't count) or a rig-style yield request appears, and ends "preempted".
 """
 
-import json
 import os
 import pathlib
 import re
@@ -203,13 +202,15 @@ class MacLink:
         d = self.diag.setdefault(
             kind, {"samples": 0, "dropped": 0, "read_while_dropped": {}, "last_report": None}
         )
-        d["samples"] += n
         self.preempt()
         self.quiet()
+        # Counted as each sample is sent and each drop as it is confirmed, so a burst cut short (someone at the Mac,
+        # a failed HID read) leaves counts for what actually ran.
         for i in range(n):
             self.drain()
             before = dict(self.last)
             t0 = time.perf_counter()
+            d["samples"] += 1
             dut.send(line(i), flush=False)  # no flush: it blocks on the bridge, past the event
             deadline = time.perf_counter() + timeout_s
             got, read = None, []
@@ -233,6 +234,7 @@ class MacLink:
                 dut.command("PING", prefixes=("PONG",), retries=0)  # resync past a late reply
             if got is None:
                 dropped += 1
+                d["dropped"] += 1
                 seen = d["read_while_dropped"]
                 for r in read:
                     seen[str(r[0])] = seen.get(str(r[0]), 0) + 1
@@ -241,7 +243,6 @@ class MacLink:
                 continue
             e2e.append((got - t0) * 1000)
             time.sleep(settle)
-        d["dropped"] += dropped
         if dropped:
             print(
                 f"[soak] {kind}: {dropped}/{n} dropped; read meanwhile, by report ID: "
@@ -413,7 +414,13 @@ def _open(hid, dut, name):
     }
     h.set_nonblocking(True)
     got, down = [], []
-    for _ in range(2):  # a second try: the first press after an open can be lost
+    for attempt in range(2):  # a second try: the first press after an open can be lost
+        if attempt:
+            try:
+                preempt()  # no second press for someone back at the Mac (or a yield request)
+            except soakcycle.Preempted as e:
+                h.close()
+                pytest.skip(f"no second start-up press: {e}")
         dut.reset()
         drain(h)
         dut.press(1)
@@ -440,16 +447,6 @@ def _open(hid, dut, name):
     return h, ids, fmt, info
 
 
-def _add_to_session(session, **fields):
-    path = session / "session.json"
-    try:
-        meta = json.loads(path.read_text())
-    except (OSError, ValueError):
-        meta = {}
-    meta.update(fields)
-    path.write_text(json.dumps(meta, indent=2) + "\n")
-
-
 def test_mac_soak(dut, device_name):
     if sys.platform != "darwin":
         pytest.skip("the macOS soak runs on macOS")
@@ -463,22 +460,20 @@ def test_mac_soak(dut, device_name):
     host = socket.gethostname().split(".")[0]
     # The board by its advertised name: the Mac's boards are its own, not the rig's esp32dev / esp32c3 / esp32s3, so
     # the report mustn't fold their heap and uptime into the rig boards'.
-    try:
-        failure = soakcycle.run_session(
-            session,
-            dut,
-            link,
-            lane=f"{host}/macos/{device_name}",
-            board=device_name,
-            profile=dut.config().get("profile"),
-            mac="",
-            name=device_name,
-            preempt=preempt,
-            meta_extra={"desktop": True, "hid": info},
-        )
-    finally:
-        # However the session ended: run_session has written its last session.json by now.
-        _add_to_session(session, input_diag=link.diag)
+    # input_diag is link.diag itself, which fills in as the session runs: run_session's last session.json write
+    # (however the session ends) and its copy carry it as it is by then.
+    failure = soakcycle.run_session(
+        session,
+        dut,
+        link,
+        lane=f"{host}/macos/{device_name}",
+        board=device_name,
+        profile=dut.config().get("profile"),
+        mac="",
+        name=device_name,
+        preempt=preempt,
+        meta_extra={"desktop": True, "hid": info, "input_diag": link.diag},
+    )
     try:
         link.h.close()
     except Exception:  # noqa: BLE001 -- closing is best effort
