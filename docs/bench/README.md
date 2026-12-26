@@ -64,7 +64,7 @@ esp32s3's p50 is ~3 ms above its Intel figure. Its tail is much tighter
 though: p99 **~7.7–8.1 ms** on four of its five profiles (`maxfeat` 10.5 this run), against
 ~13.6–13.8 ms on the Intel, so nearly every press lands inside one interval. The esp32dev's p99 is
 ~14.6–14.7 ms on three profiles and 7.8 and 9.5 ms on `maxfeat` and `default` (Intel ~20.5–22.6); the esp32c3's
-~12.5–16.2 ms overlaps the Intel's ~17.8–26.7.
+~12.5–16.2 ms is below the Intel's ~17.8–26.7 this run.
 
 **Against the 2026-12-22 snapshot:** same library, NimBLE-Arduino, kernel and BlueZ; the rig changes since are host
 side (soak, release notes, desktop hosts), not firmware. Apart from the esp32dev `maxbtn` outlier (7.6 to 14.6 ms,
