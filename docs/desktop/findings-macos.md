@@ -59,8 +59,12 @@ the HID device itself, as SDL does. A command-line client of macOS's own
 gamepad API (GameController) got no input from this board on macOS 27; whether a
 foreground `.app` does is untested ([macos-sdl.md](../macos-sdl.md)). SInput's extras (IMU, touchpad,
 rumble, RGB and player LEDs, and the battery and charging state in its input
-report) reach only an app with an SInput driver of its own, such as SDL 3.4's.
-That holds until macOS itself supports such a gamepad. The battery *level* is
+report) live in SInput's own reports. The one client seen to get them here
+decodes those reports itself: SDL 3.4's SInput driver (`-m sinput`). macOS
+showed no SInput support of its own in what was tested (the GameController
+client above got nothing at all), so an app that wants the extras should
+expect to read the reports itself, as SDL does, until macOS supports such a
+gamepad. The battery *level* is
 the exception: the board also reports it over GATT, in the standard Battery
 Service, on every profile, and macOS reads that itself. It shows in the Mac's
 Bluetooth menu (the battery sweep in [hardware.md](hardware.md) makes it move),
