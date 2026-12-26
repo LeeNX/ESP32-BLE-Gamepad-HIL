@@ -9,7 +9,9 @@ writing one JSON file:
      "observations": {key: value}, "outcomes": {nodeid: {"outcome": ..., "reason": ...}}}
 
 `host` is host_facts(): OS and version, machine model, Bluetooth controller, Python and the input libraries'
-versions. No user names or addresses. The file sits beside junit.xml; unattended.py ships both (see its docstring).
+versions. A test adds a library it ran outside this process with `OBS.lib(...)`: tests/test_sinput.py records the
+SDL3 of its sdl3probe (`sdl3`) and the probe's release (`sdl3probe`). No user names or addresses. The file
+sits beside junit.xml; unattended.py ships both (see its docstring).
 """
 
 import datetime
@@ -27,9 +29,16 @@ class Observations:
         self.board = {}
         self.values = {}
         self.outcomes = {}
+        self.libs = {}  # versions a test learned at run time, merged into host["libs"]
 
     def add(self, key, value):
         self.values[key] = value
+
+    def lib(self, name, version):
+        """A library this run used that host_facts() can't see from here (a separate binary): `version` None
+        leaves it out."""
+        if version:
+            self.libs[name] = str(version)
 
     def outcome(self, nodeid, outcome, reason=""):
         self.outcomes[nodeid] = {"outcome": outcome, **({"reason": reason} if reason else {})}
@@ -38,7 +47,7 @@ class Observations:
         doc = {
             "schema": SCHEMA,
             "written": datetime.datetime.now(datetime.timezone.utc).isoformat(),
-            "host": host_facts(),
+            "host": host_facts(self.libs),
             "board": self.board,
             "observations": self.values,
             "outcomes": self.outcomes,
@@ -91,8 +100,12 @@ def _mac_bluetooth():
     return {k.removeprefix("controller_"): ctl[k] for k in keep if k in ctl}
 
 
-def host_facts():
-    facts = {"system": platform.system(), "machine": platform.machine(), "libs": _versions()}
+def host_facts(extra_libs=None):
+    facts = {
+        "system": platform.system(),
+        "machine": platform.machine(),
+        "libs": {**_versions(), **(extra_libs or {})},
+    }
     if sys.platform == "darwin":
         facts["os"] = f"macOS {platform.mac_ver()[0]}"
         build = _run(["sw_vers", "-buildVersion"])

@@ -90,10 +90,18 @@ def _tests(r):
     return counts
 
 
-def _host_line(host_id, obs):
-    """host id · machine model · OS · Bluetooth chipset · SDL, from a run's observations.json "host"."""
+def _host_line(host_id, obs, sdl3=None):
+    """host id · machine model · OS · Bluetooth chipset · SDL, from a run's observations.json "host". The SDL is
+    pygame-ce's SDL2, for the SDL tests on the library's profiles; `sdl3` (a run's "host" libs, the newest run that
+    has them) adds the SDL3 of the sdl3probe that tests/test_sinput.py tested `sinput` with, and the probe's release."""
     h = (obs or {}).get("host") or {}
     libs = h.get("libs") or {}
+    sdl3 = sdl3 or {}
+    sdl2 = f"SDL {libs['sdl']}" if libs.get("sdl") else ""
+    if sdl2 and (libs.get("pygame-ce") or libs.get("pygame")):
+        sdl2 += " (pygame-ce)" if libs.get("pygame-ce") else " (pygame)"
+    probe = f"sdl3probe {sdl3['sdl3probe']}, `sinput`" if sdl3.get("sdl3probe") else "`sinput`"
+    sdl3_part = f"SDL3 {sdl3['sdl3']} ({probe})" if sdl3.get("sdl3") else ""
     bt = (h.get("bluetooth") or {}).get("chipset")
     os_ = h.get("os")
     if os_ and h.get("os_build"):
@@ -103,7 +111,8 @@ def _host_line(host_id, obs):
         " ".join(x for x in (h.get("machine"), h.get("model")) if x),
         os_,
         f"Bluetooth {bt}" if bt else "",
-        f"SDL {libs['sdl']}" if libs.get("sdl") else "",
+        sdl2,
+        sdl3_part,
     ]
     return " · ".join(p for p in parts if p)
 
@@ -188,15 +197,20 @@ def report(root, since=None):
     for host_id, d, runs in hosts:
         counted_runs = [r for r in runs if classify(r) in ("passed", "failed", "errored")]
         # the host as the newest counted run saw it (else the newest run): a Mac's OS moves between releases
-        obs = None
+        # SDL3 only from a run that tested `sinput`: the newest such one, which needn't be the newest run
+        obs = sdl3 = None
         for r in reversed(counted_runs or runs):
             run_dir = d / Path(str(r.get("dir") or "")).name
             try:
-                obs = json.loads((run_dir / "observations.json").read_text())
-                break
+                o = json.loads((run_dir / "observations.json").read_text())
             except (OSError, ValueError):
                 continue
-        out += [f"### {host_id}", "", f"> {_host_line(host_id, obs)}", ""]
+            obs = obs or o
+            libs = ((o.get("host") or {}).get("libs") or {}) if isinstance(o, dict) else {}
+            if libs.get("sdl3"):
+                sdl3 = libs
+                break
+        out += [f"### {host_id}", "", f"> {_host_line(host_id, obs, sdl3)}", ""]
         # a run that found no board has no ID line: it goes under the board other runs on its port found
         on_port = {r.get("port"): _board(r)[:2] for r in runs if r.get("board")}
         per = {}

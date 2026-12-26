@@ -130,7 +130,11 @@ def open_probe(exe, dut, what, retry=True, **kw):
     tries = []
     for attempt in (1, 2) if retry else (1,):
         p = sp.Probe(exe, LABEL, hidapi=True, wait=WAIT_S, **kw)
-        if p.wait_ready(timeout=WAIT_S + 10):
+        ready = p.wait_ready(timeout=WAIT_S + 10)
+        # The SDL3 this run tested SInput with, for the host line: the probe says its SDL as it starts, gamepad or not.
+        OBS.lib("sdl3", p.facts.get("sdl_version"))
+        OBS.lib("sdl3probe", sp.probe_release(exe))
+        if ready:
             f = p.facts
             OBS.add(
                 f"sdl3.open.{what}",

@@ -285,7 +285,8 @@ gamepads through SDL, not the HID descriptor.
 A gap the rig already knows (`KNOWN` in `host/hil/sdl3probe.py`) is an xfail with its reason. Install the probe
 with `../tester/bootstrap-sdl3.sh`. It downloads sdl3-sinput-probe's pinned macOS release (v0.4.0-rc1, a universal
 build with its own SDL 3.4.22, the version the rig's SDL3 lane uses), checks its sha256 and unpacks it to
-`~/sdl3/current`, where the tests find it with no option. No sudo and no Homebrew:
+`~/sdl3/current`, where the tests find it with no option. The run's `observations.json` records the probe's
+SDL and release (host libs `sdl3`, `sdl3probe`), which the release notes' host line shows. No sudo and no Homebrew:
 
 ```bash
 ../tester/bootstrap-sdl3.sh

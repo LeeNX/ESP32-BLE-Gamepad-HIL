@@ -56,6 +56,14 @@ What a bump means:
   the end of their header, and a session's `soak.csv` left by an older version (an output directory reused, as the
   Mac's manual command does) is rewritten under the widened header rather than appended to under its old one. The
   restart check's times are still the `STATS?` sample's, so a slow `PEERINFO?` can't read as a restart.
+- **The release notes' desktop host line names the SDL3 that tested `sinput`** (`desktop/tests/test_sinput.py`,
+  `desktop/observe.py`, `host/hil/desktopruns.py`, `host/hil/sdl3probe.py`). It said only "SDL 2.32.10": pygame-ce's
+  SDL2, which the SDL tests on the library's profiles use. `test_sinput` drives the separate sdl3probe binary, and
+  nothing recorded its SDL. Now its `observations.json` records the probe's SDL (`sdl3`, the version the probe
+  reports as it starts) and its sdl3-sinput-probe release (`sdl3probe`, from the folder
+  `tester/bootstrap-sdl3.sh` installs it in), and the line reads e.g. "SDL 2.32.10 (pygame-ce) · SDL3 3.4.18
+  (sdl3probe v0.3.0, `sinput`)". The SDL3 part comes from the newest run that tested `sinput`, so a newer `default`
+  run doesn't hide it; a host with none shows only the SDL2 part.
 
 ## [0.17.0] — 2026-12-26
 
