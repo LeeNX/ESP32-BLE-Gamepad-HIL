@@ -1,0 +1,35 @@
+# lint.yml's desktop-collect jobs, on whichever OS the job runs: install desktop/'s requirements, import and collect
+# the suite and the soak, and load the scripts. No hardware. Call it after actions/checkout.
+name: desktop-collect
+description: Import and collect the desktop/ tester and load its scripts, without hardware.
+
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-python@v7
+      with:
+        python-version: "3.13"  # pygame has no 3.14 wheel yet
+
+    - name: Install desktop tester deps
+      shell: bash
+      run: pip install -r desktop/requirements.txt
+
+    - name: Import + collect (no hardware)
+      shell: bash
+      working-directory: desktop
+      env:
+        SDL_VIDEODRIVER: dummy
+      run: python -m pytest --collect-only -q -m ""
+
+    - name: Collect the soak, load the scripts (no hardware)
+      shell: bash  # every line's exit counts (Windows' default pwsh only checks the last one's)
+      working-directory: desktop
+      env:
+        SDL_VIDEODRIVER: dummy
+      run: |
+        set -e
+        python -m pytest --collect-only -q -p no:cacheprovider soak/test_desktop_soak.py
+        python unattended.py --help
+        python pair-assist.py --help
+        python ../tester/flash.py --help
+        python -c "import hilgui, hostos; print('hostos:', hostos.NAME)"

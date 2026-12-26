@@ -6,7 +6,7 @@
 # markdownlint-cli2 (docs), taplo (TOML), actionlint (workflows).
 #
 # Plus `desktop-collect`: import + collect the desktop/ tester on Linux, Windows
-# and macOS. It has no hardware CI (needs a wired board + a BLE bond on the
+# and macOS (macOS outside the required check for now, see its job). It has no hardware CI (needs a wired board + a BLE bond on the
 # desktop host), so this is the only automated guard that a refactor of the
 # shared host/hil.* helpers, or code for one OS (desktop/hostos/), hasn't broken
 # desktop/'s imports or fixtures on another.
@@ -64,45 +64,37 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        os: [ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
+      - uses: ./.github/actions/desktop-collect
 
-      - uses: actions/setup-python@v7
+  # macOS: the same steps, outside the required check while GitHub's macOS (arm64) runners keep stalling -- a job
+  # left queued 15 min with no runner was cancelled and blocked merges (2026-12-26). It still runs and reports, but
+  # its failure doesn't fail the workflow and desktop-collect doesn't wait for it. The Mac's own desktop runs cover
+  # macOS meanwhile. Put macos-latest back in the matrix above once the runners are reliable (docs/TODO.md).
+  desktop-collect-macos:
+    name: desktop-collect (macos-latest, not required)
+    runs-on: macos-latest
+    continue-on-error: true
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
         with:
-          python-version: "3.13"  # pygame has no 3.14 wheel yet
+          persist-credentials: false
+      - uses: ./.github/actions/desktop-collect
 
-      - name: Install desktop tester deps
-        run: pip install -r desktop/requirements.txt
-
-      - name: Import + collect (no hardware)
-        working-directory: desktop
-        env:
-          SDL_VIDEODRIVER: dummy
-        run: python -m pytest --collect-only -q -m ""
-
-      - name: Collect the soak, load the scripts (no hardware)
-        working-directory: desktop
-        shell: bash  # every line's exit counts (Windows' default pwsh only checks the last one's)
-        env:
-          SDL_VIDEODRIVER: dummy
-        run: |
-          python -m pytest --collect-only -q -p no:cacheprovider soak/test_desktop_soak.py
-          python unattended.py --help
-          python pair-assist.py --help
-          python ../tester/flash.py --help
-          python -c "import hilgui, hostos; print('hostos:', hostos.NAME)"
-
-  # The check the branch rules require, under its old name: passes only when every OS's job did.
+  # The check the branch rules require, under its old name: passes only when Linux's and Windows' jobs did
+  # (macOS: desktop-collect-macos, not required for now).
   desktop-collect:
     needs: desktop-collect-os
     if: always()
     runs-on: ubuntu-latest
     steps:
-      - name: Every OS collected
+      - name: Linux and Windows collected
         env:
           RESULT: ${{ needs.desktop-collect-os.result }}
         run: |
