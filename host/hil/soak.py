@@ -36,7 +36,12 @@ on several hosts (or, later, several on one host) can be told apart and put side
 
 import csv
 import datetime as dt
-import fcntl
+
+# Windows: a desktop host's soak (soakcycle) reads no rig lock and files no records.
+try:
+    import fcntl
+except ImportError:
+    fcntl = None
 import json
 import os
 import pathlib
@@ -230,6 +235,8 @@ def soak_holding():
 
 def _lock_held():
     """True if someone holds rig.lock (tester/rig-lock.sh's flock): a non-blocking try that would get it says not."""
+    if fcntl is None:  # no rig here
+        return False
     try:
         fd = os.open(CACHE / "rig.lock", os.O_RDONLY)
     except OSError:
@@ -749,7 +756,7 @@ def _facts_from(sid, rows, meta):
         "restart_at_end": _end_kind(meta.get("ended") or "") == "board restarted"
         and not (rs and rs[-1] is rows[-1]),
         "firmware": meta.get("firmware") or "",
-        # A desktop host's session (desktop/soak/test_mac_soak.py): its own Bluetooth and its own boards, best effort.
+        # A desktop host's session (desktop/soak/test_desktop_soak.py): its own Bluetooth and its own boards, best effort.
         "desktop": bool(meta.get("desktop")),
     }
 

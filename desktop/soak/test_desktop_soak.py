@@ -1,13 +1,15 @@
-"""Idle soak on macOS: one board, short cycles, for as long as the Mac sits idle -- the rig's and the Pi's soak
-session (host/hil/soakcycle.py runs it, with the same rows, session.json and end rules), with the Mac's own Bluetooth
-as the BLE host.
+"""Idle soak on a desktop host: one board, short cycles, for as long as the computer sits idle -- the rig's and the
+Pi's soak session (host/hil/soakcycle.py runs it, with the same rows, session.json and end rules), with the host's
+own Bluetooth as the BLE host. hidapi, bleak and the board's serial channel are the same on every host; what isn't
+(the idle time, which HID device is the board's, the Bluetooth stack's memory) is hostos's. Written on macOS, the
+only host it has run on so far; the lane names the OS (<host>/macos/<board>).
 
 Not part of the desktop suite: pytest.ini's testpaths is tests/, so only a run that names this file collects it.
 desktop/unattended.py does, with the settings in the environment (soakcycle.py lists them), once the board answers
 on serial and its link is up. Run by hand:
 
     cd desktop && HIL_SOAK_DIR=results/soak-try HIL_SOAK_RUN_S=300 .venv/bin/python -m pytest \\
-        soak/test_mac_soak.py --no-flash --port=/dev/cu.usbmodem11101 --profile=default -p no:cacheprovider
+        soak/test_desktop_soak.py --no-flash --port=/dev/cu.usbmodem11101 --profile=default -p no:cacheprovider
 
 The macOS half of a cycle:
 
@@ -35,13 +37,11 @@ default 30 s; a gamepad's input doesn't count) or a rig-style yield request appe
 
 import os
 import pathlib
-import re
 import socket
-import subprocess
-import sys
 import time
 
 import hidgamepad
+import hostos
 import pytest
 from hidgamepad import drain, read_after
 
@@ -54,30 +54,18 @@ RECOVER_S = 120  # how long a dropped link gets to come back before the session 
 NOBODY = "02:00:00:00:00:01"
 
 
-def idle_seconds():
-    """Seconds since the last keyboard/mouse/trackpad input (IOHIDSystem HIDIdleTime, ns); None if unreadable."""
-    try:
-        out = subprocess.run(
-            ["ioreg", "-c", "IOHIDSystem", "-d", "4"], capture_output=True, text=True, timeout=10
-        ).stdout
-    except (OSError, subprocess.TimeoutExpired):
-        return None
-    m = re.search(r'"HIDIdleTime" = (\d+)', out)
-    return int(m.group(1)) / 1e9 if m else None
-
-
 def preempt():
-    """Stop for a yield request (as on the rig) or for someone back at the Mac."""
+    """Stop for a yield request (as on the rig) or for someone back at the computer."""
     soakcycle.yield_check()
     if USER_IDLE_S <= 0:
         return
-    idle = idle_seconds()
+    idle = hostos.idle_seconds()
     if idle is None:
         # Can't tell whether someone is there: stop, rather than send them gamepad input (unattended.py doesn't
         # start a session without a reading either).
-        raise soakcycle.Preempted("the Mac's idle time is unreadable")
+        raise soakcycle.Preempted(f"{hostos.MACHINE}'s idle time is unreadable")
     if idle < USER_IDLE_S:
-        raise soakcycle.Preempted(f"the Mac is in use (input {idle:.0f} s ago)")
+        raise soakcycle.Preempted(f"{hostos.MACHINE} is in use (input {idle:.0f} s ago)")
 
 
 def _stim(kind, cfg):
@@ -194,14 +182,16 @@ def button_down(fmt, r):
 
 
 def open_mine(hid, ids, addr):
-    """The board's own HID device (usage page 1, usage 5), by its Bluetooth address (`ADDR?`): the one macOS made for
-    that address (hidgamepad.hid_paths_for), so no other board can be taken for it, whatever the names. No fallback
+    """The board's own HID device (usage page 1, usage 5), by its Bluetooth address (`ADDR?`): the one the OS made for
+    that address (hostos.hid_paths), so no other board can be taken for it, whatever the names. No fallback
     to its name or to "the one device with this VID/PID" (hidgamepad.open_dut has it): after a drop that could be
     another board, before this one's is back. Used at the start and in recovery alike, so a session that starts can
     recover."""
-    paths = hidgamepad.hid_paths_for(addr)
+    paths = hostos.hid_paths(addr)
     if paths is None:
-        raise OSError(f"can't tell which HID device is the board's (ioreg gave nothing for {addr})")
+        raise OSError(
+            f"can't tell which HID device is the board's (the OS gave no HID devices for {addr})"
+        )
     mine = [
         e
         for e in hid.enumerate(*ids)
@@ -214,8 +204,9 @@ def open_mine(hid, ids, addr):
     return h, mine[0]
 
 
-class MacLink:
-    """hil/soakcycle.py's link on macOS: hidapi for input and reports, the board's CONN? for the link, bleak for GATT."""
+class DesktopLink:
+    """hil/soakcycle.py's link on a desktop host: hidapi for input and reports, the board's CONN? for the link, bleak for
+    GATT."""
 
     def __init__(self, dut, hid, h, name, ids, preempt=preempt, fmt=None, addr=None):
         self.dut, self.hid, self.h, self.name, self.ids = dut, hid, h, name, ids
@@ -458,19 +449,8 @@ class MacLink:
         return ok
 
     def host_rss_kb(self):
-        """macOS's bluetoothd resident memory in KiB (ps reads any process's RSS), or None."""
-        try:
-            pid = subprocess.run(
-                ["pgrep", "-x", "bluetoothd"], capture_output=True, text=True, timeout=5
-            ).stdout.split()
-            if not pid:
-                return None
-            rss = subprocess.run(
-                ["ps", "-o", "rss=", "-p", pid[0]], capture_output=True, text=True, timeout=5
-            ).stdout.strip()
-            return int(rss) if rss else None
-        except (OSError, ValueError, subprocess.TimeoutExpired):
-            return None
+        """The OS Bluetooth stack's resident memory in KiB (macOS: bluetoothd), or None."""
+        return hostos.bt_stack_rss_kb()
 
 
 def _report_size(dut):
@@ -556,14 +536,16 @@ def _open(hid, dut, name):
     return h, ids, fmt, addr, info
 
 
-def test_mac_soak(dut, device_name):
-    if sys.platform != "darwin":
-        pytest.skip("the macOS soak runs on macOS")
+def test_desktop_soak(dut, device_name):
+    if hostos.NAME != "macos":
+        pytest.skip(
+            f"the desktop soak hasn't run on {hostos.NAME} yet (hostos.{hostos.NAME} has no HID lookup)"
+        )
     if not os.environ.get("HIL_SOAK_DIR"):
         pytest.skip("HIL_SOAK_DIR not set: run this through desktop/unattended.py")
     hid = pytest.importorskip("hid", reason="pip install hidapi")
     h, ids, fmt, addr, info = _open(hid, dut, device_name)
-    link = MacLink(dut, hid, h, device_name, ids, preempt, fmt=fmt, addr=addr)
+    link = DesktopLink(dut, hid, h, device_name, ids, preempt, fmt=fmt, addr=addr)
 
     session = pathlib.Path(os.environ["HIL_SOAK_DIR"])
     host = socket.gethostname().split(".")[0]
@@ -575,7 +557,7 @@ def test_mac_soak(dut, device_name):
         session,
         dut,
         link,
-        lane=f"{host}/macos/{device_name}",
+        lane=f"{host}/{hostos.NAME}/{device_name}",
         board=device_name,
         profile=dut.config().get("profile"),
         mac="",

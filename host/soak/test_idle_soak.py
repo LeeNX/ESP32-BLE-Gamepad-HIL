@@ -3,7 +3,7 @@ the rig is idle (docs/TODO.md "Idle soak", hil/soak.py).
 
 Not part of the suite: pytest.ini's testpaths is host/tests, so only a run that names this file collects it.
 tester/idle-soak.sh does, holding the rig lock, with the settings in the environment. hil/soakcycle.py lists them, and
-runs the session: its cycles, rows and end rules are shared with the macOS soak (desktop/soak/test_mac_soak.py).
+runs the session: its cycles, rows and end rules are shared with the macOS soak (desktop/soak/test_desktop_soak.py).
 
 This file is the BlueZ half of a cycle: paced button / axis / hat events timed to evdev, a battery level set and read
 back over GATT (hil.gatt, D-Bus), an Output and Feature report round trip through hidraw (on a profile that has them),

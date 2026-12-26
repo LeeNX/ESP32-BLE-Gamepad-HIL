@@ -25,6 +25,7 @@ import os
 import time
 
 import hidgamepad
+import hostos
 import pytest
 from observe import OBS
 
@@ -60,8 +61,8 @@ def _hid_view(dut):
     board's by its name. `devices` is everything hidapi lists for the VID/PID the profile presents (CONFIG?). The
     probe runs as this process's child, so it sees the same devices (and the same Input Monitoring grant)."""
     addr = hidgamepad.board_addr(dut)
-    entries = hidgamepad.macos_hid_entries(addr) if addr else None
-    paths = hidgamepad.hid_paths_for(addr) if entries is not None else None
+    entries = hostos.hid_entries(addr) if addr else None
+    paths = hostos.hid_paths(addr) if entries is not None else None
     view = {"addr": addr, "macos_devices": None if entries is None else len(entries), "mine": None}
     try:
         import hid

@@ -5,10 +5,11 @@
 # Covers: ruff (Python lint + format), shfmt + shellcheck (shell),
 # markdownlint-cli2 (docs), taplo (TOML), actionlint (workflows).
 #
-# Plus `desktop-collect`: import + collect the desktop/ tester on Linux. It has
-# no hardware CI (needs a wired board + a manual BLE bond on macOS/Windows), so
-# this is the only automated guard that a refactor of the shared host/hil.*
-# helpers hasn't broken desktop/'s imports or fixtures.
+# Plus `desktop-collect`: import + collect the desktop/ tester on Linux, Windows
+# and macOS. It has no hardware CI (needs a wired board + a BLE bond on the
+# desktop host), so this is the only automated guard that a refactor of the
+# shared host/hil.* helpers, or code for one OS (desktop/hostos/), hasn't broken
+# desktop/'s imports or fixtures on another.
 
 name: lint
 
@@ -59,7 +60,11 @@ jobs:
           pre-commit run --all-files --show-diff-on-failure --color always
 
   desktop-collect:
-    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -77,3 +82,14 @@ jobs:
         env:
           SDL_VIDEODRIVER: dummy
         run: python -m pytest --collect-only -q -m ""
+
+      - name: Collect the soak, load the scripts (no hardware)
+        working-directory: desktop
+        shell: bash  # every line's exit counts (Windows' default pwsh only checks the last one's)
+        env:
+          SDL_VIDEODRIVER: dummy
+        run: |
+          python -m pytest --collect-only -q -p no:cacheprovider soak/test_desktop_soak.py
+          python unattended.py --help
+          python pair-assist.py --help
+          python -c "import hilgui, hostos; print('hostos:', hostos.NAME)"
