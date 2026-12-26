@@ -24,6 +24,7 @@ Mac has the link but no HID device: re-pair). $HIL_SDL3_WAIT sets the probe's --
 import os
 import time
 
+import hidgamepad
 import pytest
 from observe import OBS
 
@@ -52,21 +53,29 @@ def _link(dut):
         return f"unknown ({e})"
 
 
-def _hid_view(dut, device_name):
-    """What this process's hidapi sees of the board, by the VID/PID its profile presents (CONFIG?): the probe runs
-    as this process's child, so it sees the same devices (and the same Input Monitoring grant)."""
+def _hid_view(dut):
+    """What macOS and this process's hidapi have of the board. The board's own HID devices are told by its address
+    (`ADDR?`): `macos_devices` counts those macOS made for it (ioreg), `mine` those hidapi lists (its path names the
+    same IORegistry entry). Without an address, or with ioreg failing, both are None: no device is taken for the
+    board's by its name. `devices` is everything hidapi lists for the VID/PID the profile presents (CONFIG?). The
+    probe runs as this process's child, so it sees the same devices (and the same Input Monitoring grant)."""
+    addr = hidgamepad.board_addr(dut)
+    entries = hidgamepad.macos_hid_entries(addr) if addr else None
+    paths = hidgamepad.hid_paths_for(addr) if entries is not None else None
+    view = {"addr": addr, "macos_devices": None if entries is None else len(entries), "mine": None}
     try:
         import hid
     except ImportError:
-        return {"hidapi": "not installed"}
+        return {**view, "hidapi": "not installed"}
     try:
         cfg = dut.config()
         vid, pid = int(cfg["vid"], 16), int(cfg["pid"], 16)
     except (SerialError, KeyError, ValueError) as e:
-        return {"error": f"CONFIG?: {e}"}
-    devs = []
+        return {**view, "error": f"CONFIG?: {e}"}
+    devs, mine = [], 0
     for e in hid.enumerate(vid, pid):
         path = e.get("path")
+        mine += paths is not None and path in paths
         devs.append(
             {
                 "product": e.get("product_string"),
@@ -74,8 +83,9 @@ def _hid_view(dut, device_name):
                 "path": path.decode(errors="replace") if isinstance(path, bytes) else path,
             }
         )
-    mine = [d for d in devs if d["product"] == device_name]
-    return {"vid_pid": f"{cfg['vid']}:{cfg['pid']}", "devices": devs, "mine": len(mine)}
+    if paths is not None:
+        view["mine"] = mine
+    return {**view, "vid_pid": f"{cfg['vid']}:{cfg['pid']}", "devices": devs}
 
 
 def _why(d):
@@ -93,22 +103,30 @@ def _why(d):
         )
     else:
         seen = f"hidapi: {hidv.get('hidapi') or hidv.get('error')}"
+    if hidv["addr"] is None:
+        seen += "; the board gave no address (ADDR?), so which is its HID device isn't told"
+    elif hidv["macos_devices"] is None:
+        seen += "; ioreg failed, so which is its HID device isn't told"
+    else:
+        seen += (
+            f"; macOS has {hidv['macos_devices']} for {hidv['addr']}, hidapi lists {hidv['mine']}"
+        )
     hint = ""
-    if d["link"] == "connected" and hidv.get("devices") == []:
+    if d["link"] == "connected" and hidv["macos_devices"] == 0:
         hint = (
             " -- the Mac has the BLE link but no HID device for it: re-pair "
             "(pair-assist.py --reconnect, or --clear-bonds --forget --auto)"
         )
-    elif hidv.get("mine"):
+    elif hidv["mine"]:
         hint = " -- the HID device is there but SDL opened nothing: Input Monitoring for this Python? SDL hints?"
     return f"{said}; after {d['ran_s']} s; link {d['link']}; {seen}{hint}"
 
 
-def open_probe(exe, dut, device_name, what, retry=True, **kw):
+def open_probe(exe, dut, what, retry=True, **kw):
     """A running probe with the gamepad open, or a skip that says what was seen. One more try when the board's HID
-    device is there after a timeout (SDL slow to open it, the device late after a reconnect); none without it, as a
-    second wait would only see the same nothing, and none with retry=False (a caller timed from before the first
-    try). Recorded as observations' sdl3.open.<what>."""
+    device (by its address, _hid_view) is there after a timeout (SDL slow to open it, the device late after a
+    reconnect); none without it, or when it can't be told, as a second wait would only see the same nothing, and none
+    with retry=False (a caller timed from before the first try). Recorded as observations' sdl3.open.<what>."""
     tries = []
     for attempt in (1, 2) if retry else (1,):
         p = sp.Probe(exe, LABEL, hidapi=True, wait=WAIT_S, **kw)
@@ -132,7 +150,7 @@ def open_probe(exe, dut, device_name, what, retry=True, **kw):
         killed = p.proc.poll() is None
         p.stop()
         d = p.diagnose()
-        d.update(killed=killed, attempt=attempt, link=_link(dut), hid=_hid_view(dut, device_name))
+        d.update(killed=killed, attempt=attempt, link=_link(dut), hid=_hid_view(dut))
         tries.append(d)
         print(f"\n[sdl3] {what}: try {attempt} opened no gamepad: {_why(d)}")
         if not d["hid"].get("mine"):
@@ -180,7 +198,7 @@ def sdl3pad(sdl3_exe, dut, device_name):
     dut.reset()
     dut.battery(77)
     time.sleep(0.3)
-    p = open_probe(sdl3_exe, dut, device_name, "inputs")
+    p = open_probe(sdl3_exe, dut, "inputs")
     # Stopped whatever happens from here on (a skip, a failed check, a serial error): a probe left running holds the
     # gamepad for the rest of the session. stop() on a stopped probe does nothing.
     try:
@@ -354,7 +372,7 @@ def test_battery_level_reaches_sdl(sdl3pad, dut, level):
 
 
 @pytest.fixture(scope="session")
-def sdl3_outputs(sdl3_exe, sdl3pad, dut, device_name):
+def sdl3_outputs(sdl3_exe, sdl3pad, dut):
     """A second probe sends rumble 51200/10240 (2 s), RGB 10/20/30 and player 2; the board's replies are read while
     the rumble still runs (when it ends, SDL sends a stop). The session probe is stopped first: one process at a time
     holds the device. Its final.* facts (the battery) are read then."""
@@ -367,7 +385,6 @@ def sdl3_outputs(sdl3_exe, sdl3pad, dut, device_name):
         op = open_probe(
             sdl3_exe,
             dut,
-            device_name,
             "outputs",
             events=2,
             extra="--rumble 51200 10240 2000 --led 10 20 30 --player 2".split(),
@@ -413,7 +430,7 @@ AT_OPEN_HEARTBEAT_MS = 4000
 
 
 @pytest.fixture(scope="session")
-def battery_at_open(sdl3_exe, sdl3_outputs, dut, device_name):
+def battery_at_open(sdl3_exe, sdl3_outputs, dut):
     """A fresh probe, opened with the battery already set (BATTERY 55, its report sent before the open) and
     HEARTBEAT 4000, left idle. Returns (state at open, state 1 s after the open or None when that reading would come
     too close to the heartbeat to tell the two apart, state once the heartbeat has fired). Times count from the
@@ -429,7 +446,7 @@ def battery_at_open(sdl3_exe, sdl3_outputs, dut, device_name):
         t_set = time.monotonic_ns()
         time.sleep(0.3)
         # No retry: the checks are timed from the BATTERY report, and a second try would open past the heartbeat.
-        p = open_probe(sdl3_exe, dut, device_name, "battery_at_open", retry=False)
+        p = open_probe(sdl3_exe, dut, "battery_at_open", retry=False)
         try:
             t_open = time.monotonic_ns()
             at_open = (p.facts.get("power"), p.facts.get("battery"))

@@ -302,8 +302,8 @@ the start.
 Each probe start (`inputs`, `outputs`, `battery_at_open`) is in `observations.json` as `sdl3.open.<what>`: how long
 SDL took to open the gamepad (about 1.5-2.5 s on the M1 Pro), or, when it opened none within the probe's `--wait`
 (`$HIL_SDL3_WAIT`, default 10 s), what the probe printed and how it ended, the board's link, and the HID devices this
-Python's hidapi sees for the board's VID/PID. A probe that timed out with the board's HID device there gets one more
-try; without the device it doesn't (a second wait would see the same nothing), and the skip says to re-pair: the Mac
+Python's hidapi sees for the board's VID/PID, with the ones macOS made for the board's own address (`ADDR?`). A probe
+that timed out with the board's HID device there gets one more try; without the device it doesn't (a second wait would see the same nothing), and the skip says to re-pair: the Mac
 holds the link but made no HID device for it. An unattended run's `summary.json` (and `runs.jsonl`) carries the same
 in one line per probe start, as `sdl3`.
 
@@ -562,7 +562,9 @@ link. It writes the same `session.json` and `soak.csv` ([docs/suite-vs-soak.md](
 soak differs from a suite run). `desktop/soak/test_mac_soak.py` is the macOS half:
 
 - input is read with hidapi, by the VID/PID the board's profile presents, so latencies are userspace reads, a few ms
-  above the rig's evdev timestamps;
+  above the rig's evdev timestamps. The board's HID device is the one macOS made for its Bluetooth address
+  (`ADDR?`; hidapi's macOS path names that IORegistry entry), at the start and after a reconnect alike, so another
+  board with the same name is never taken for it; a board that gives no address isn't soaked;
 - the **kept-bond reconnect** is dropped from the board's side: macOS can't drop a BLE HID link short of Forget
   (blueutil's `--disconnect` doesn't see BLE links), so the board gets an accept list that leaves the Mac out
   (`ALLOW`, which disconnects it and keeps the bond), then its own list back. macOS brings the bonded link back by

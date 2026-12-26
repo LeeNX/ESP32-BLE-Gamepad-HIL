@@ -41,6 +41,7 @@ import subprocess
 import sys
 import time
 
+import hidgamepad
 import pytest
 from hidgamepad import drain, read_after
 
@@ -116,17 +117,22 @@ def button_down(fmt, r):
     return bool(r[byte] & mask)
 
 
-def open_mine(hid, ids, name):
-    """The board's own HID device (usage page 1, usage 5), by its product string, which is its advertised name. No
-    fallback to "the one device with this VID/PID" (hidgamepad.open_dut has it): after a drop that could be another
-    board, before this one's is back. Used at the start and in recovery alike, so a session that starts can recover."""
+def open_mine(hid, ids, addr):
+    """The board's own HID device (usage page 1, usage 5), by its Bluetooth address (`ADDR?`): the one macOS made for
+    that address (hidgamepad.hid_paths_for), so no other board can be taken for it, whatever the names. No fallback
+    to its name or to "the one device with this VID/PID" (hidgamepad.open_dut has it): after a drop that could be
+    another board, before this one's is back. Used at the start and in recovery alike, so a session that starts can
+    recover."""
+    paths = hidgamepad.hid_paths_for(addr)
+    if paths is None:
+        raise OSError(f"can't tell which HID device is the board's (ioreg gave nothing for {addr})")
     mine = [
         e
         for e in hid.enumerate(*ids)
-        if e.get("product_string") == name and (e["usage_page"], e["usage"]) == (1, 5)
+        if e.get("path") in paths and (e["usage_page"], e["usage"]) == (1, 5)
     ]
     if len({e["path"] for e in mine}) != 1:
-        raise OSError(f"{len(mine)} HID devices named {name!r} with this VID/PID")
+        raise OSError(f"{len(mine)} HID devices for {addr} with this VID/PID")
     h = hid.device()
     h.open_path(mine[0]["path"])
     return h, mine[0]
@@ -135,8 +141,9 @@ def open_mine(hid, ids, name):
 class MacLink:
     """hil/soakcycle.py's link on macOS: hidapi for input and reports, the board's CONN? for the link, bleak for GATT."""
 
-    def __init__(self, dut, hid, h, name, ids, preempt=preempt, fmt=None):
+    def __init__(self, dut, hid, h, name, ids, preempt=preempt, fmt=None, addr=None):
         self.dut, self.hid, self.h, self.name, self.ids = dut, hid, h, name, ids
+        self.addr = addr or hidgamepad.board_addr(dut)
         self.fmt = fmt or report_format(dut.config())
         # Per input kind, over the session: samples, drops, and for the drops what was read instead (session.json).
         self.diag = {}
@@ -279,7 +286,7 @@ class MacLink:
         )
 
     def _open_mine(self):
-        return open_mine(self.hid, self.ids, self.name)[0]
+        return open_mine(self.hid, self.ids, self.addr)[0]
 
     def reconnect(self):
         """The kept-bond reconnect, dropped from the board's side: an accept list that leaves this Mac out disconnects
@@ -388,21 +395,28 @@ class MacLink:
 def _open(hid, dut, name):
     """The board's HID device by the VID/PID its profile presents (CONFIG?), with a press shown to arrive as
     report_format says; skips if not, naming what did arrive. Not conftest's `hidgamepad`, which looks for the
-    default VID/PID: `sinput` presents its own. By name only, as recovery opens it (open_mine): a Mac whose HID stack
-    reports another product string isn't soaked. Returns (handle, ids, format, what was opened, for session.json)."""
+    default VID/PID: `sinput` presents its own. By the board's address only, as recovery opens it (open_mine): a board
+    that gives none (`ADDR?`, hil_runner since v0.10.0) isn't soaked. Returns (handle, ids, format, address, what was
+    opened, for session.json)."""
     if not dut.connected():
         pytest.skip(f"no BLE link to {name!r}")
+    addr = hidgamepad.board_addr(dut)
+    if addr is None:
+        pytest.skip(
+            f"{name!r} gave no address (ADDR?): its HID device can't be told from another board's"
+        )
     cfg = dut.config()
     ids = (int(cfg["vid"], 16), int(cfg["pid"], 16))
     fmt = report_format(cfg)
     try:
-        h, entry = open_mine(hid, ids, name)
+        h, entry = open_mine(hid, ids, addr)
     except OSError as e:
         pytest.skip(
             f"hidapi can't open {name!r} ({cfg.get('profile')}, {cfg['vid']}:{cfg['pid']}): {e}"
         )
     path = entry.get("path")
     info = {
+        "addr": addr,
         "vid_pid": f"{cfg['vid']}:{cfg['pid']}",
         "product": entry.get("product_string"),
         "usage": f"{entry.get('usage_page', 0):#x}/{entry.get('usage', 0):#x}",
@@ -444,7 +458,7 @@ def _open(hid, dut, name):
         )
     info["press_report"] = down[0][:24].hex(" ")
     print(f"[soak] HID device: {info}")
-    return h, ids, fmt, info
+    return h, ids, fmt, addr, info
 
 
 def test_mac_soak(dut, device_name):
@@ -453,8 +467,8 @@ def test_mac_soak(dut, device_name):
     if not os.environ.get("HIL_SOAK_DIR"):
         pytest.skip("HIL_SOAK_DIR not set: run this through desktop/unattended.py")
     hid = pytest.importorskip("hid", reason="pip install hidapi")
-    h, ids, fmt, info = _open(hid, dut, device_name)
-    link = MacLink(dut, hid, h, device_name, ids, preempt, fmt=fmt)
+    h, ids, fmt, addr, info = _open(hid, dut, device_name)
+    link = MacLink(dut, hid, h, device_name, ids, preempt, fmt=fmt, addr=addr)
 
     session = pathlib.Path(os.environ["HIL_SOAK_DIR"])
     host = socket.gethostname().split(".")[0]

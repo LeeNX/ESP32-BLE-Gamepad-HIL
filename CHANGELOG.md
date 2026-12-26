@@ -102,7 +102,9 @@ What a bump means:
   `sdl3.open.<what>` in `observations.json`, with SDL's time to open on success, and in an unattended run's
   `summary.json` as `sdl3`. `$HIL_SDL3_WAIT` sets the probe's `--wait`. The Mac's soak records its HID device and
   per-kind drop diagnostics in `session.json` (`hid`, `input_diag`), and runs with `-s`, so `pytest.log` has its
-  `[soak]` lines.
+  `[soak]` lines. Both tell the board's HID device by its Bluetooth address (`ADDR?`), as `pair-assist.py` does,
+  not by its name: the soak opens the one macOS made for that address (hidapi's macOS path names its IORegistry
+  entry) and doesn't soak a board that gives no address, and the probe's retry and hints go by it.
 
 - **A remote soak gives the board back to the rig.** The Pi's soak puts the board's accept list on the Pi (through
   the served console), and `tester/remote-soak.sh` forgot the board on the Pi but left the list there: the board
