@@ -113,21 +113,36 @@ static String upperAddr(const NimBLEAddress &a)
     return s;
 }
 
+// The links NimBLE's host has, by handle: the server's peers and the board's own link table (onLinkEvent()), each
+// confirmed with ble_gap_conn_find, no handle twice. Fills out (up to max) and returns how many. Defined with STATS?.
+static const int HIL_LINK_SLOTS = 8;  // more than CONFIG_BT_NIMBLE_MAX_CONNECTIONS on any board
+static int liveLinks(uint16_t *out, int max);
+
 // Checked from loop() every 50 ms, by the connection address and by the identity address (a host with private
 // addresses, once it has paired and been resolved):
 // - a banned host connected: disconnect it and drop its bond;
 // - an accept list is set and the connected host isn't on it (it connected before ALLOW): disconnect it. Its bond
 //   stays; the accept list keeps it out from now on.
+// Bans are checked on every live link, paired or not: a banned host that never pairs would otherwise keep a link
+// slot while no other host is connected. The accept list waits for a paired link (bleGamepad.isConnected()), as
+// before: a host with private addresses isn't resolved to its identity until it pairs, and the advertising connect
+// filter already keeps other hosts out.
 static void banCheck()
 {
     static uint32_t last = 0;
     if ((!banList.length() && !allowList.length()) || millis() - last < 50) return;
     last = millis();
-    if (!NimBLEDevice::isInitialized() || !bleGamepad.isConnected()) return;
+    if (!NimBLEDevice::isInitialized()) return;
     NimBLEServer *server = NimBLEDevice::getServer();
     if (!server) return;
-    for (uint16_t handle : server->getPeerDevices())
+    bool paired = bleGamepad.isConnected();
+    // Every live link, not just the server's peer list: a host that connects while that list is full of stale
+    // entries isn't recorded there, and would otherwise stay connected banned.
+    uint16_t handles[HIL_LINK_SLOTS + CONFIG_BT_NIMBLE_MAX_CONNECTIONS];
+    int count = liveLinks(handles, sizeof handles / sizeof handles[0]);
+    for (int i = 0; i < count; i++)
     {
+        uint16_t handle = handles[i];
         NimBLEConnInfo ci = server->getPeerInfoByHandle(handle);
         String a = upperAddr(ci.getAddress()), id = upperAddr(ci.getIdAddress());
         if (inList(banList, a) || inList(banList, id))
@@ -135,7 +150,7 @@ static void banCheck()
             NimBLEDevice::deleteBond(ci.getIdAddress());
             server->disconnect(handle);
         }
-        else if (allowList.length() && !inList(allowList, a) && !inList(allowList, id))
+        else if (paired && allowList.length() && !inList(allowList, a) && !inList(allowList, id))
             server->disconnect(handle);
     }
 }
@@ -196,6 +211,7 @@ static void allowApply()
 // Advertising restarts advRescue() made since boot: STATS? adv_rescue=.
 static uint32_t advRescues = 0;
 
+
 // The board advertises whenever it has room for another host (the library keeps advertising with one connected, for
 // more), but nothing restarts advertising that stopped by itself: NimBLE starts it on a disconnect, the library on a
 // connect, allowApply() after a list change, each once. When that one start is missed or undone, the board stays
@@ -204,6 +220,10 @@ static uint32_t advRescues = 0;
 // 3 such reconnects in a loop -- disconnected, list applied, not advertising, until a reset. So after 2 s off when
 // it should be on, this loads a pending list (allowApply() waits for advertising first) or starts advertising
 // again. Armed only once advertising has been seen since boot: begin()'s server task starts it the first time.
+// Room is counted from the links NimBLE's host still has (liveLinks()), not the server's peer list: an entry whose
+// link has gone (stale, STATS? peers= above live=) would otherwise count against CONFIG_BT_NIMBLE_MAX_CONNECTIONS and
+// keep the board dark. Suspected on the Mac's S3 (2026-12-26): linked to the Mac and dark, adv_rescue=0, after 67
+// connections from a banned host that the board kept dropping.
 static void advRescue()
 {
     static bool armed = false;
@@ -213,7 +233,7 @@ static void advRescue()
     NimBLEAdvertising *adv = NimBLEDevice::getAdvertising();
     bool on = adv->isAdvertising();
     armed = armed || on;
-    bool want = server && server->getConnectedCount() < CONFIG_BT_NIMBLE_MAX_CONNECTIONS &&
+    bool want = server && liveLinks(nullptr, 0) < CONFIG_BT_NIMBLE_MAX_CONNECTIONS &&
                 !(allowPending && bleGamepad.isConnected());  // allowApply() holds it off then, on purpose
     if (!armed || on || !want)
     {
@@ -297,15 +317,21 @@ static uint16_t liveLinkHandle()
     return BLE_HS_CONN_HANDLE_NONE;
 }
 
-// The link as this board sees it, for STATS?: connections since boot, how long the current one has been up, and why
-// the last one ended. From NimBLE's GAP event listener, which sees every connect and disconnect without taking the
-// library's server callbacks. The listener runs on the NimBLE host task and STATS? on the loop task: the 32-bit
-// values are read and written whole; the 64-bit start time goes through linkMux.
+// The links as this board sees them, for STATS?: connections since boot, how long the oldest live one has been up,
+// and why the last one ended. From NimBLE's GAP event listener, which sees every connect and disconnect without
+// taking the library's server callbacks. Each live link is kept by handle, so a second host that comes and goes
+// (a banned one the board drops) leaves the first host's link_ms alone. The listener runs on the NimBLE host task and
+// STATS? on the loop task: the 32-bit values are read and written whole; the link table goes through linkMux.
 static struct ble_gap_event_listener linkListener;
 static bool linkListening = false;
-static volatile uint32_t linkCount = 0;     // connections established since boot
-static volatile bool linkUp = false;        // the latest connection is still up
-static int64_t linkSinceUs = 0;              // esp_timer when it came up (64-bit: no wrap); under linkMux
+static volatile uint32_t linkCount = 0;  // connections established since boot
+struct HilLink
+{
+    uint16_t handle;  // BLE_HS_CONN_HANDLE_NONE: free
+    int64_t sinceUs;  // esp_timer when it came up (64-bit: no wrap)
+};
+static HilLink links[HIL_LINK_SLOTS] = {};
+static bool linksInit = false;
 static portMUX_TYPE linkMux = portMUX_INITIALIZER_UNLOCKED;
 static volatile int32_t linkDiscReason = -1; // why the last link ended or attempt failed: HCI reason (0x13, 0x08,
                                              // 0x3e, ...), or -1 none yet;
@@ -315,15 +341,21 @@ static int onLinkEvent(struct ble_gap_event *ev, void *)
 {
     if (ev->type == BLE_GAP_EVENT_CONNECT && ev->connect.status == 0)
     {
+        int64_t now = esp_timer_get_time();
         portENTER_CRITICAL(&linkMux);
-        linkSinceUs = esp_timer_get_time();
+        int slot = -1;
+        for (int i = 0; i < HIL_LINK_SLOTS; i++)
+        {
+            if (links[i].handle == ev->connect.conn_handle) slot = i;  // a handle reused without its disconnect
+            else if (slot < 0 && links[i].handle == BLE_HS_CONN_HANDLE_NONE) slot = i;
+        }
+        if (slot >= 0) links[slot] = {ev->connect.conn_handle, now};
         portEXIT_CRITICAL(&linkMux);
-        linkUp = true;
         linkCount = linkCount + 1;
     }
     else if (ev->type == BLE_GAP_EVENT_CONNECT)
     {
-        // An attempt that never established (0x3e, ...): its reason, and the latest link stays as it was.
+        // An attempt that never established (0x3e, ...): its reason, and the live links stay as they were.
         int r = ev->connect.status;
         linkDiscReason = r >= BLE_HS_ERR_HCI_BASE ? r - BLE_HS_ERR_HCI_BASE : 0x1000 + r;
     }
@@ -331,20 +363,95 @@ static int onLinkEvent(struct ble_gap_event *ev, void *)
     {
         int r = ev->disconnect.reason;
         linkDiscReason = r >= BLE_HS_ERR_HCI_BASE ? r - BLE_HS_ERR_HCI_BASE : 0x1000 + r;
-        linkUp = false;
+        portENTER_CRITICAL(&linkMux);
+        for (int i = 0; i < HIL_LINK_SLOTS; i++)
+            if (links[i].handle == ev->disconnect.conn.conn_handle) links[i].handle = BLE_HS_CONN_HANDLE_NONE;
+        portEXIT_CRITICAL(&linkMux);
     }
     return 0;
+}
+
+// When the oldest live link came up, or -1 with none: link_ms=.
+static int64_t oldestLinkUs()
+{
+    int64_t since = -1;
+    if (!linksInit) return since;  // before linkWatchStart(): the table's zeroes aren't free slots yet
+    HilLink copy[HIL_LINK_SLOTS];
+    portENTER_CRITICAL(&linkMux);
+    for (int i = 0; i < HIL_LINK_SLOTS; i++) copy[i] = links[i];
+    portEXIT_CRITICAL(&linkMux);
+    // Each entry confirmed (outside the spinlock: ble_gap_conn_find takes the host lock): linkWatchStart()'s backfill
+    // can put back a handle whose disconnect landed between its check and its write.
+    for (const HilLink &l : copy)
+    {
+        struct ble_gap_conn_desc desc;
+        if (l.handle == BLE_HS_CONN_HANDLE_NONE || ble_gap_conn_find(l.handle, &desc) != 0) continue;
+        if (since < 0 || l.sinceUs < since) since = l.sinceUs;
+    }
+    return since;
+}
+
+static int liveLinks(uint16_t *out, int max)
+{
+    uint16_t seen[HIL_LINK_SLOTS + CONFIG_BT_NIMBLE_MAX_CONNECTIONS];
+    int n = 0;
+    auto add = [&](uint16_t h) {
+        if (h == BLE_HS_CONN_HANDLE_NONE || n >= (int)(sizeof seen / sizeof seen[0])) return;
+        for (int i = 0; i < n; i++)
+            if (seen[i] == h) return;
+        struct ble_gap_conn_desc desc;
+        if (ble_gap_conn_find(h, &desc) == 0) seen[n++] = h;
+    };
+    NimBLEServer *server = NimBLEDevice::getServer();
+    if (server)
+        for (uint16_t h : server->getPeerDevices()) add(h);
+    if (linksInit)
+    {
+        uint16_t table[HIL_LINK_SLOTS];
+        portENTER_CRITICAL(&linkMux);  // copied out: ble_gap_conn_find takes the host lock, not under a spinlock
+        for (int i = 0; i < HIL_LINK_SLOTS; i++) table[i] = links[i].handle;
+        portEXIT_CRITICAL(&linkMux);
+        for (uint16_t h : table) add(h);
+    }
+    for (int i = 0; i < n && i < max; i++) out[i] = seen[i];
+    return n;
 }
 
 // Once, as soon as NimBLE is up (BEGIN starts it): from loop(), like allowApply().
 static void linkWatchStart()
 {
     if (linkListening || !NimBLEDevice::isInitialized()) return;
+    if (!linksInit)
+    {
+        for (int i = 0; i < HIL_LINK_SLOTS; i++) links[i].handle = BLE_HS_CONN_HANDLE_NONE;
+        linksInit = true;
+    }
     linkListening = ble_gap_event_listener_register(&linkListener, onLinkEvent, nullptr) == 0;
+    if (!linkListening) return;
+    // A host that connected before the listener (a bonded one reconnects within ms of boot) goes in now, timed from
+    // here: its link_ms starts late rather than reading na.
+    NimBLEServer *server = NimBLEDevice::getServer();
+    if (!server) return;
+    int64_t now = esp_timer_get_time();
+    for (uint16_t h : server->getPeerDevices())
+    {
+        struct ble_gap_conn_desc desc;
+        if (ble_gap_conn_find(h, &desc) != 0) continue;
+        portENTER_CRITICAL(&linkMux);
+        int slot = -1;
+        bool have = false;
+        for (int i = 0; i < HIL_LINK_SLOTS; i++)
+        {
+            if (links[i].handle == h) have = true;
+            else if (slot < 0 && links[i].handle == BLE_HS_CONN_HANDLE_NONE) slot = i;
+        }
+        if (!have && slot >= 0) links[slot] = {h, now};
+        portEXIT_CRITICAL(&linkMux);
+    }
 }
 
 // STATS <shared fields> conn=<0|1> stack_loop=<b> stack_ble=<b|na> reports=<n> rssi=<dBm|na> links=<n>
-//       link_ms=<ms|na> disc=<0xNN|hsN|na> adv_rescue=<n> took_us=<us>
+//       link_ms=<ms|na> disc=<0xNN|hsN|na> adv_rescue=<n> adv=<0|1> peers=<n> live=<n> took_us=<us>
 // The loop task polls serial without sleeping, so its core reads ~100% busy whatever BLE is doing: bt= is the number
 // that tracks BLE load. Takes ~5 ms on the MCU (it walks the task list), so the host samples between tests.
 static void printStats()
@@ -367,15 +474,12 @@ static void printStats()
     }
     if (n < (int)sizeof buf)
     {
-        bool up = linkUp;
-        portENTER_CRITICAL(&linkMux);
-        int64_t since = linkSinceUs;
-        portEXIT_CRITICAL(&linkMux);
+        int64_t since = oldestLinkUs();
         int32_t disc = linkDiscReason;
         n += snprintf(buf + n, sizeof buf - n, " links=%lu", (unsigned long)linkCount);
         if (n < (int)sizeof buf)
         {
-            if (up)
+            if (since >= 0)
                 n += snprintf(buf + n, sizeof buf - n, " link_ms=%llu",
                               (unsigned long long)((esp_timer_get_time() - since) / 1000));
             else n += snprintf(buf + n, sizeof buf - n, " link_ms=na");
@@ -388,6 +492,17 @@ static void printStats()
         }
     }
     if (n < (int)sizeof buf) n += snprintf(buf + n, sizeof buf - n, " adv_rescue=%lu", (unsigned long)advRescues);
+    // Advertising as NimBLE's host sees it, the server's peer count (what the library's room check reads) and the
+    // links NimBLE's host has (liveLinks(), what advRescue(), ALLOW and banCheck() go by): the two ways a board can
+    // stay dark while linked.
+    if (n < (int)sizeof buf && NimBLEDevice::isInitialized())
+    {
+        NimBLEServer *server = NimBLEDevice::getServer();
+        n += snprintf(buf + n, sizeof buf - n, " adv=%d peers=%d live=%d",
+                      NimBLEDevice::getAdvertising()->isAdvertising() ? 1 : 0,
+                      server ? (int)server->getConnectedCount() : 0, liveLinks(nullptr, 0));
+    }
+    else if (n < (int)sizeof buf) n += snprintf(buf + n, sizeof buf - n, " adv=na peers=na live=na");
     if (n < (int)sizeof buf)
         snprintf(buf + n, sizeof buf - n, " took_us=%lu", (unsigned long)(esp_timer_get_time() - t0));
     Serial.println(buf);
@@ -951,9 +1066,7 @@ static void handle(const String &cmd)
             // This list cancels the one allowApply() held advertising off for: advertise again now, as the library
             // does with a host connected (for more), not 2 s later as a rescue.
             advHeld = false;
-            NimBLEServer *server = NimBLEDevice::getServer();
-            if (server && server->getConnectedCount() < CONFIG_BT_NIMBLE_MAX_CONNECTIONS)
-                NimBLEDevice::getAdvertising()->start();
+            if (liveLinks(nullptr, 0) < CONFIG_BT_NIMBLE_MAX_CONNECTIONS) NimBLEDevice::getAdvertising()->start();
         }
         allowApply();
         Serial.printf("OK allow=%s\n", allowList.length() ? allowList.c_str() : "-");

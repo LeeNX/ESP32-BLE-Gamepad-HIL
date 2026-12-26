@@ -182,6 +182,9 @@ STATS_COLUMNS = (
     "link_ms",
     "disc",
     "adv_rescue",
+    "adv",
+    "peers",
+    "live",
 )
 
 
