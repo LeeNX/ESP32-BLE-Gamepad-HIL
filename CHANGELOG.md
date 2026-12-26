@@ -92,8 +92,11 @@ What a bump means:
   library's: report ID 3 (`CONFIG?`'s reportId), button 1 at byte 1. SInput's input report is ID 0x01, with button 1
   (South) at byte 3, so a sinput session counted every input as dropped (150 of 150 a session) while the board sent
   them. It also leaves out the IMU timestamp that every SInput report renews, which would otherwise make any report
-  look like an axis or hat change. A board whose press doesn't read as button 1 down in its layout is no longer
-  soaked: the skip names the report IDs and bytes that arrived. Sessions from before this, on a sinput board, carry
+  look like an axis or hat change. An axis or hat event is now the change of that control's own bytes, not any
+  change in the report (an IMU reading or another control changing with it): the library's layout is worked out
+  from `CONFIG?` and checked against `RSIZE?`, SInput's comes from its fixed offsets, and when the layout doesn't
+  add up any change counts, with the reason in `session.json`. A board whose press doesn't read as button 1 down in
+  its layout is no longer soaked: the skip names the report IDs and bytes that arrived over both start-up presses. Sessions from before this, on a sinput board, carry
   no input latency.
 - **An SDL3 probe that opens no gamepad says why** (`desktop/tests/test_sinput.py`, `host/hil/sdl3probe.py`). The
   skip was "no gamepad within 10.0s" alone. It now gives what the probe printed and how it ended, the board's link,

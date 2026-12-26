@@ -572,7 +572,11 @@ soak differs from a suite run). `desktop/soak/test_mac_soak.py` is the macOS hal
 - `sinput` is read in SInput's own report layout (Input Report 0x01, button 1 at byte 3, the IMU timestamp that
   every report renews left out of the change check), not the library's (`CONFIG?`'s reportId 3), which would count
   every input as dropped. A board whose press doesn't read as button 1 down in its layout isn't soaked: the skip
-  names the report IDs and bytes that did arrive;
+  names the report IDs and bytes that did arrive (over both start-up presses);
+- an axis or hat event is the change of that control's own bytes (the axis `CONFIG?` lists first, hat number
+  `hats`), not any change in the report: in the library's layout worked out from `CONFIG?` and checked against
+  `RSIZE?`, in SInput's from its fixed offsets. When the layout doesn't add up, any change counts, and
+  `session.json`'s `hid.fields_why` says why;
 - `session.json` adds `hid` (the device opened, the layout and report ID read, the press report seen at the start)
   and `input_diag` (per input kind: samples, drops, and for the drops the report IDs read meanwhile and the last
   report seen), and the soak runs with `-s`, so `pytest.log` has its `[soak]` lines (one per cycle, one per kind

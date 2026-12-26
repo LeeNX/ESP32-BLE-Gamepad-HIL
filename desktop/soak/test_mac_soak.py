@@ -91,22 +91,98 @@ def _stim(kind, cfg):
     return lambda i: f"HAT {cfg['hats']} {1 if i % 2 else 5}"
 
 
-def report_format(cfg):
+# The library's generic report (BleGamepad::sendGenericReport), after the report ID: the button bytes, one byte of
+# special buttons if any, the axes in this order (CONFIG? lists them in its own: x,y,z,rx,ry,rz,s1,s2), 2 bytes each,
+# the simulation controls, 2 bytes each, then one byte per hat, the last hat first. hil_runner enables no gyro or
+# accelerometer fields. RSIZE? gives the report's size, which a layout worked out from CONFIG? must match.
+LIBRARY_AXIS_ORDER = ("x", "y", "z", "rz", "rx", "ry", "s1", "s2")
+# SInput's input report (BleSInput.h's SINPUT_IN_IDX_*, +1 for the report ID): left x/y, right x, left trigger, as
+# the suite's SDL steps map them (AXIS x -> leftx, z -> rightx, rx -> lefttrigger); the hat is the d-pad's bits.
+SINPUT_AXIS_AT = {"x": 7, "y": 9, "z": 11, "rx": 15}
+SINPUT_DPAD = (3, 1, 0xF0)
+
+
+def _names(v):
+    return [] if v in (None, "", "none") else v.split(",")
+
+
+def report_format(cfg, report_size=None):
     """Where this profile's gamepad input sits in a hidapi input report (byte 0 is the report ID):
     rid       the gamepad input report's ID
     button    (byte, mask) of button 1
     ignore    bytes that change on every report, so a change there isn't a sign of the stimulus
-    The library's own layout uses CONFIG?'s reportId, button 1 at byte 1 bit 0. SInput has its own (the library's
-    BleSInput.h, whose payload indices are hidapi's minus 1): Input Report 0x01 whatever CONFIG? says, buttons_0 at
-    byte 3 with South (button 1) at bit 0, and a 4-byte IMU timestamp at bytes 19-22 that every report renews."""
+    fields    per input kind the soak drives, (first byte, length, mask or None) of the control it stimulates: the
+              axis CONFIG? lists first, and hat number `hats` (as _stim sends them); None when it can't be told,
+              and a change anywhere in the report (outside `ignore`) counts, as `fields_why` says
+    The library's own layout uses CONFIG?'s reportId, button 1 at byte 1 bit 0, its fields worked out from CONFIG?
+    and checked against `report_size` (RSIZE?'s report). SInput has its own (the library's BleSInput.h, whose
+    payload indices are hidapi's minus 1): Input Report 0x01 whatever CONFIG? says, buttons_0 at byte 3 with South
+    (button 1) at bit 0, and a 4-byte IMU timestamp at bytes 19-22 that every report renews."""
+    axis = (cfg.get("axes") or [None])[0]
+    hats = cfg.get("hats") or 0
     if cfg.get("profile") == "sinput":
-        return {"layout": "sinput", "rid": 1, "button": (3, 0x01), "ignore": (19, 20, 21, 22)}
+        fields = {"axis": (SINPUT_AXIS_AT[axis], 2, None) if axis in SINPUT_AXIS_AT else None}
+        fields["hat"] = SINPUT_DPAD if hats else None
+        why = (
+            ""
+            if fields["axis"] or not axis
+            else f"axis {axis!r} has no known place in SInput's report"
+        )
+        return {
+            "layout": "sinput",
+            "rid": 1,
+            "button": (3, 0x01),
+            "ignore": (19, 20, 21, 22),
+            "fields": fields,
+            "fields_why": why,
+        }
     rid = int(cfg["_raw"].split("reportId=")[1].split(" ")[0])
-    return {"layout": "library", "rid": rid, "button": (1, 0x01), "ignore": ()}
+    fmt = {"layout": "library", "rid": rid, "button": (1, 0x01), "ignore": ()}
+    off = 1 + (cfg.get("buttons", 0) + 7) // 8 + (1 if _names(cfg.get("special")) else 0)
+    enabled = [a for a in LIBRARY_AXIS_ORDER if a in (cfg.get("axes") or [])]
+    axis_at = {a: off + 2 * i for i, a in enumerate(enabled)}
+    hats_at = off + 2 * len(enabled) + 2 * len(_names(cfg.get("sim")))
+    size = hats_at + hats - 1  # without the report ID, as RSIZE? counts it
+    if report_size is None:
+        fmt.update(
+            fields={"axis": None, "hat": None}, fields_why="no RSIZE? to check the layout against"
+        )
+    elif size != report_size:
+        fmt.update(
+            fields={"axis": None, "hat": None},
+            fields_why=f"the layout from CONFIG? is {size} bytes, RSIZE? says {report_size}",
+        )
+    else:
+        fmt["fields"] = {
+            "axis": (axis_at[axis], 2, None) if axis in axis_at else None,
+            # Hat k is at hats_at + (hats - k), the last hat first; _stim drives hat number `hats`.
+            "hat": (hats_at, 1, None) if hats else None,
+        }
+        fmt["fields_why"] = ""
+    return fmt
 
 
 def _masked(fmt, r):
     return None if r is None else bytes(b for i, b in enumerate(r) if i not in fmt["ignore"])
+
+
+def _field(f, r):
+    start, n, mask = f
+    if len(r) < start + n:
+        return None
+    v = r[start : start + n]
+    return v[0] & mask if mask is not None else bytes(v)
+
+
+def changed(fmt, kind, r, prev):
+    """Whether `r` (the gamepad report) shows the stimulated axis or hat changed from `prev`, the last report with its
+    ID; with no known field for the kind, whether anything outside fmt["ignore"] changed. No `prev`: changed."""
+    if prev is None:
+        return True
+    f = (fmt.get("fields") or {}).get(kind)
+    if f is None:
+        return _masked(fmt, r) != _masked(fmt, prev)
+    return _field(f, r) != _field(f, prev)
 
 
 def button_down(fmt, r):
@@ -144,7 +220,7 @@ class MacLink:
     def __init__(self, dut, hid, h, name, ids, preempt=preempt, fmt=None, addr=None):
         self.dut, self.hid, self.h, self.name, self.ids = dut, hid, h, name, ids
         self.addr = addr or hidgamepad.board_addr(dut)
-        self.fmt = fmt or report_format(dut.config())
+        self.fmt = fmt or report_format(dut.config(), _report_size(dut))
         # Per input kind, over the session: samples, drops, and for the drops what was read instead (session.json).
         self.diag = {}
         # IDENT? and ALLOW: firmware that has the accept list can drop the link from its side.
@@ -232,8 +308,13 @@ class MacLink:
                 if _masked(fmt, r) == _masked(fmt, before.get(r[0])):
                     continue
                 # The gamepad report with the change asked for. A button is checked bit by bit (report_format's
-                # button 1); an axis or hat by a change in the report outside the bytes every report renews.
-                if r[0] == fmt["rid"] and (kind != "button" or button_down(fmt, r) == (i % 2 == 0)):
+                # button 1); an axis or hat by a change in its own field (report_format's fields), else by a change
+                # in the report outside the bytes every report renews.
+                if r[0] == fmt["rid"] and (
+                    button_down(fmt, r) == (i % 2 == 0)
+                    if kind == "button"
+                    else changed(fmt, kind, r, before.get(r[0]))
+                ):
                     got = time.perf_counter()
             try:
                 dut.reply(line(i))  # after the timing: a bridge can hold the reply back
@@ -392,6 +473,14 @@ class MacLink:
             return None
 
 
+def _report_size(dut):
+    """RSIZE?'s report size, or None (firmware without it, a serial error)."""
+    try:
+        return dut.report_sizes()["report"]
+    except (SerialError, KeyError, ValueError):
+        return None
+
+
 def _open(hid, dut, name):
     """The board's HID device by the VID/PID its profile presents (CONFIG?), with a press shown to arrive as
     report_format says; skips if not, naming what did arrive. Not conftest's `hidgamepad`, which looks for the
@@ -407,7 +496,7 @@ def _open(hid, dut, name):
         )
     cfg = dut.config()
     ids = (int(cfg["vid"], 16), int(cfg["pid"], 16))
-    fmt = report_format(cfg)
+    fmt = report_format(cfg, _report_size(dut))
     try:
         h, entry = open_mine(hid, ids, addr)
     except OSError as e:
@@ -425,9 +514,11 @@ def _open(hid, dut, name):
         "report_id": fmt["rid"],
         "button1": list(fmt["button"]),
         "ignored_bytes": list(fmt["ignore"]),
+        "fields": {k: list(v) if v else None for k, v in fmt["fields"].items()},
+        **({"fields_why": fmt["fields_why"]} if fmt["fields_why"] else {}),
     }
     h.set_nonblocking(True)
-    got, down = [], []
+    seen, down = [], []  # seen: every attempt's reports, for the skip; down: this attempt's presses
     for attempt in range(2):  # a second try: the first press after an open can be lost
         if attempt:
             try:
@@ -441,18 +532,22 @@ def _open(hid, dut, name):
         got = read_after(h)
         dut.release(1)
         drain(h)
+        seen += got
         down = [r for r in got if button_down(fmt, r)]
         if down:
             break
     h.set_nonblocking(False)
-    if not got:
+    if not seen:
         h.close()
-        pytest.skip(f"no input reports from {name!r}: Input Monitoring granted to this Python?")
+        pytest.skip(
+            f"no input reports from {name!r} over 2 presses: Input Monitoring granted to this Python?"
+        )
     if not down:
         h.close()
-        ids_seen = sorted({r[0] for r in got})
+        ids_seen = sorted({r[0] for r in seen})
         pytest.skip(
-            f"PRESS 1 sent {len(got)} report(s) from {name!r} (IDs {ids_seen}, last {got[-1][:24].hex(' ')}), none "
+            f"2 presses (PRESS 1) brought {len(seen)} report(s) from {name!r} (IDs {ids_seen}, last "
+            f"{seen[-1][:24].hex(' ')}), none "
             f"with button 1 down as the {fmt['layout']} layout reads it (ID {fmt['rid']}, byte/mask "
             f"{fmt['button']}): the soak would count every input as dropped"
         )
