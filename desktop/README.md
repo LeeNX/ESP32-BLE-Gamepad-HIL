@@ -302,10 +302,18 @@ the start.
 Each probe start (`inputs`, `outputs`, `battery_at_open`) is in `observations.json` as `sdl3.open.<what>`: how long
 SDL took to open the gamepad (about 1.5-2.5 s on the M1 Pro), or, when it opened none within the probe's `--wait`
 (`$HIL_SDL3_WAIT`, default 10 s), what the probe printed and how it ended, the board's link, and the HID devices this
-Python's hidapi sees for the board's VID/PID, with the ones macOS made for the board's own address (`ADDR?`). A probe
-that timed out with the board's HID device there gets one more try; without the device it doesn't (a second wait would see the same nothing), and the skip says to re-pair: the Mac
-holds the link but made no HID device for it. An unattended run's `summary.json` (and `runs.jsonl`) carries the same
-in one line per probe start, as `sdl3`.
+Python's hidapi sees for the board's VID/PID, with the ones macOS made for the board's own address (`ADDR?`).
+
+- **A second try:** the `inputs` and `outputs` starts get one when the probe timed out and hidapi lists the board's
+  HID device. Without that device, or when it can't be told (no address, ioreg failed), they don't: a second wait
+  would see the same nothing. `battery_at_open` never does, as its checks are timed from before the first try.
+- **Hints in the skip:** "re-pair" only when the link is up and macOS made no HID device for the board's address;
+  "Input Monitoring? SDL hints?" only when hidapi lists the board's device and SDL still opened nothing. In any other
+  case (no link, a device macOS has and hidapi doesn't list, no address) the skip gives the diagnosis and no hint.
+- **The unattended summary:** an unattended run's `summary.json` (and `runs.jsonl`) carries a condensed record per
+  probe start, as `sdl3`. It gives whether the probe opened the gamepad, the number of tries, and SDL's time to open,
+  or for a failed start its error, exit code, whether it was killed, the link and how many HID devices hidapi listed.
+  The probe's output and the device details are in `observations.json` only.
 
 The tests skip on another profile and without a probe. After flashing
 `sinput` over another profile, pair again (`pair-assist.py --reconnect`): until then the Mac keeps the old HID
