@@ -23,8 +23,8 @@ What a bump means:
 - **A board linked to one host no longer stays dark after another host's connections** (`firmware/src/hil_runner.cpp`).
   On 2026-12-26 the Mac's S3 stayed linked to the Mac but stopped advertising, and its suite run failed all of
   `test_gatt` ("no BLE advertisement seen"). A banned host had connected 67 times since boot, each time dropped by the
-  board, and `advRescue()` never ran (`adv_rescue=0`). It, like the library, counted room for another host from the
-  server's peer list, which keeps an entry until its disconnect event arrives. It now counts the peers NimBLE still has
+  board, and `adv_rescue=0`: no advertising restart had succeeded. `advRescue()`, like the library, counted room for
+  another host from the server's peer list, which keeps an entry until its disconnect event arrives. It now counts the peers NimBLE still has
   a link for (the server's peers and the board's own link table), as does `ALLOW`'s restart of held advertising, and the ban and accept-list check walks every live link: a host that connects while the server's list is full of stale entries isn't recorded there, and a banned one would otherwise stay. Bans are now checked on every link, paired or not; before, the check waited for a paired host, so a banned host that never paired could hold a slot while no other host was connected. `STATS?` gains `adv=` (advertising as NimBLE's host sees it), `peers=` (the server's list) and `live=`
   (those with a link). The next dark board then shows whether stale peers held it (`live` below `peers`); if not,
   `adv=1` while scans keep finding nothing points at advertising stopped below NimBLE's host, without proving it. `link_ms` now times
@@ -77,6 +77,12 @@ What a bump means:
 
 ### Changed
 
+- **CI: macOS no longer holds up `desktop-collect`** (`.github/workflows/lint.yml`). GitHub's macOS (arm64)
+  runners kept stalling on 2026-12-26: a job queued 15 min without a runner was cancelled, the required check failed,
+  and merges were blocked. macOS now runs the same steps as `desktop-collect-macos`, which reports but can't fail the
+  workflow, and the required gate waits only for Linux and Windows. The steps live in
+  `.github/actions/desktop-collect/` so the two jobs can't drift. Put macOS back into the gate once the runners
+  recover (docs/TODO.md).
 - **The desktop tester's docs are split up** (`desktop/README.md`, `docs/desktop/`). The README was 687 lines of
   setup, commands and research notes in one; it's now a status table per OS, a TL;DR per OS and a list of pages,
   and the rest moved, with its wording, into `docs/desktop/`: `setup-macos.md` (TL;DR, the host checklist, HIL

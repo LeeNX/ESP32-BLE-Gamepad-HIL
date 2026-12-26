@@ -242,6 +242,12 @@ and the SInput lanes cover the SInput-only features. What's left:
   moving a desktop test into `host/tests/` behind a transport fixture over
   keeping a parallel copy, and fold the desktop-only `local` profile into a
   shared one if its only reason to exist is history.
+- [ ] **Put macOS back into the required `desktop-collect` check.** Taken out
+  2026-12-26 while GitHub's macOS (arm64) runners kept stalling: a job queued
+  15 min with no runner was cancelled and blocked merges. `lint.yml` runs it as
+  `desktop-collect-macos` (`continue-on-error`, the gate doesn't wait for it).
+  Once those runners are reliable again, add `macos-latest` back to
+  `desktop-collect-os`'s matrix and drop that job.
 - [~] **Windows desktop hosts: the suite and the soak on Windows, as on the
   Mac.** One desktop/, not a Windows copy: what differs by OS is in
   `desktop/hostos/` (2026-12-26: macOS moved in, Windows has the idle time,
