@@ -44,8 +44,12 @@ module per OS (`macos.py`, `windows.py`, and `other.py` for Linux, where only CI
 
 A new host is a new module there; the suite, the soak, `unattended.py` and `pair-assist.py` run no OS tool of their
 own. The OS checks left outside are `observe.py` (it records which OS ran) and `sdlgamepad.py`'s SDL setting for macOS
-27. `—` returns None or False, and the caller treats that as "can't tell" (no HID check, no connect step). The soak
-doesn't run where `hid_paths` gives nothing, because it can't tell which device is the board's. The launchd agent
+27. Where the table has `—`, the lookups (`hid_entries`, `hid_paths`, `bluetooth_on`, `connect`) return None, which
+callers take as "can't tell": no HID check, no connect step. The soak doesn't run where `hid_paths` gives nothing,
+because it can't tell which device is the board's. `forget` and `auto_pair` return False there, which is a failure:
+`hostos.CAN_FORGET` and `CAN_AUTO_PAIR` say whether to try. Where they're False, `pair-assist.py` refuses `--forget`
+and `--auto` before touching the board, and `unattended.py` never clears the board's bonds: a board with no link
+waits for a person to pair it in the OS's Bluetooth settings. The launchd agent
 (`unattended/install-agent.sh`) and HIL Desktop (`hilgui.py`) are macOS only for now.
 
 ### Three levels of test

@@ -15,6 +15,7 @@ from ._posix import lock, lock_child_kwargs  # noqa: F401 -- part of this module
 
 NAME = "macos"
 MACHINE = "the Mac"
+CAN_AUTO_PAIR = CAN_FORGET = True
 
 DESKTOP = pathlib.Path(__file__).resolve().parents[1]
 CLICKER = DESKTOP / "press-connect.applescript"

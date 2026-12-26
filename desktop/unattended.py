@@ -465,6 +465,15 @@ def ensure_link(d, name, summary):
     # bonded: one failed connect is left alone, a half bond costs one run.
     # The previous run counts only for the same board, not just the same port: another board plugged in there
     # mustn't inherit its record.
+    if not hostos.CAN_AUTO_PAIR:
+        # No pairing from code here: leave the board's bonds alone (clearing them would only lose the pairing a person
+        # made) and say what to do. Not "bonded": that would make a later run on a host that can pair Forget it.
+        log(
+            f"no BLE link to {name!r}, and {hostos.NAME} can't pair from code: pair it in the OS's Bluetooth settings"
+        )
+        summary["link"] = "down"
+        summary["pair_assist_how"] = "pair by hand in the OS's Bluetooth settings"
+        return False
     prev = last_run(d.port) or {}
     if prev.get("name") != name:
         prev = {}
@@ -474,7 +483,7 @@ def ensure_link(d, name, summary):
         forget = True
     elif not d.bonds():
         forget = False
-    elif prev.get("link") == "down" and prev.get("bonded"):
+    elif prev.get("link") == "down" and prev.get("bonded") and hostos.CAN_FORGET:
         forget = True
     else:
         log(

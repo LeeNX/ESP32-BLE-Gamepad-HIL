@@ -4,6 +4,9 @@ tests, the soak cycle, the serial protocol, hidapi, SDL, bleak) is the same on e
 
     NAME                 the host OS in a soak lane (<host>/<NAME>/<board>): "macos", "windows", else sys.platform
     MACHINE              how messages name this computer ("the Mac", "this PC")
+    CAN_AUTO_PAIR        auto_pair can pair here (else a person pairs in the OS's Bluetooth settings)
+    CAN_FORGET           forget can remove a pairing here: without it, never clear the board's bonds expecting a
+                         re-pair, because the OS keeps its side
     idle_seconds()       seconds since the last keyboard/mouse input, or None if it can't be read
     keep_awake()         keep the computer from sleeping until .stop() is called on what it returns
     bluetooth_on()       turn Bluetooth on if it's off; True if it had to; None if it can't be told
@@ -21,6 +24,7 @@ tests, the soak cycle, the serial protocol, hidapi, SDL, bleak) is the same on e
     auto_pair(name, d, timeout) pair with no one at the screen: True once bonded
 
 A function a host can't do yet says so (prints why, or returns None/False): the caller decides what that means.
+False from forget or auto_pair is a failure, so check CAN_FORGET / CAN_AUTO_PAIR before choosing that path.
 macos.py is the one in use; windows.py has what is known to work on Windows without a pairing and is otherwise a
 placeholder; other.py (Linux, CI's collect job) does nothing.
 """
@@ -36,6 +40,8 @@ else:
 
 NAME = current.NAME
 MACHINE = current.MACHINE
+CAN_AUTO_PAIR = current.CAN_AUTO_PAIR
+CAN_FORGET = current.CAN_FORGET
 idle_seconds = current.idle_seconds
 keep_awake = current.keep_awake
 bluetooth_on = current.bluetooth_on

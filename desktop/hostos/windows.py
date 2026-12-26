@@ -28,6 +28,7 @@ from ._unsupported import (  # noqa: F401 -- part of this module's API
 
 NAME = "windows"
 MACHINE = "this PC"
+CAN_AUTO_PAIR = CAN_FORGET = False  # WinRT pairing: to do
 
 ES_CONTINUOUS = 0x80000000
 ES_SYSTEM_REQUIRED = 0x00000001

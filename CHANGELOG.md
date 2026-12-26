@@ -74,7 +74,9 @@ What a bump means:
   `hostos/macos.py` holds the macOS code that was spread over those files (blueutil, ioreg, caffeinate, the
   AppleScript and Swift helpers, which stay where they are), unchanged in what it does. `hostos/windows.py` has the
   idle time, staying awake and the lock. It hasn't run on a Windows host yet, and the rest (HID lookup, pairing)
-  waits for one. The macOS soak is now `desktop/soak/test_desktop_soak.py` (its link `DesktopLink`); a Mac's lane
+  waits for one. Where a host can't pair or Forget from code (`hostos.CAN_AUTO_PAIR` / `CAN_FORGET`; Windows so
+  far), `pair-assist.py` refuses `--auto` and `--forget` before touching the board, and `unattended.py` never clears
+  the board's bonds: a board with no link waits for a person to pair it. The macOS soak is now `desktop/soak/test_desktop_soak.py` (its link `DesktopLink`); a Mac's lane
   is `<host>/macos/<board>` as before. `host/hil/hidraw.py` and `host/hil/soak.py` import `fcntl` only where it
   exists, so desktop/ imports on Windows, and lint's `desktop-collect` job now collects the suite and the soak and
   loads the scripts on Linux, Windows and macOS.

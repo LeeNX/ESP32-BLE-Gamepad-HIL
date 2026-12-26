@@ -88,10 +88,12 @@ def ensure_hid_device(name, d):
     if wait_hid_device(addr) != 0:
         return 0
     for i in range(1, HID_RECONNECTS + 1):
-        print(f"\nmacOS made no HID device for {name!r} ({addr}): reconnect {i}/{HID_RECONNECTS}")
+        print(
+            f"\n{hostos.MACHINE} made no HID device for {name!r} ({addr}): reconnect {i}/{HID_RECONNECTS}"
+        )
         if not hostos.reconnect(name, addr):
             print(
-                f"!! bonded, but macOS has no HID device for {name!r} and the reconnect couldn't run (see above): "
+                f"!! bonded, but {hostos.MACHINE} has no HID device for {name!r} and the reconnect couldn't run (see above): "
                 "fix that, then --reconnect"
             )
             return EXIT_NO_RECONNECT
@@ -110,7 +112,7 @@ def ensure_hid_device(name, d):
 
 def hid_missing(name):
     print(
-        f"!! bonded, but macOS has no HID device for {name!r}: SDL and hidapi won't see it. "
+        f"!! bonded, but {hostos.MACHINE} has no HID device for {name!r}: SDL and hidapi won't see it. "
         "Run --reconnect again, or --forget --auto"
     )
     return EXIT_NO_HID
@@ -148,6 +150,17 @@ def main(argv=None):
     if not args.port:
         ap.error(
             "no --port (and $HIL_PORT unset). macOS: ls /dev/cu.usbserial-*  Windows: Get-PnpDevice -Class Ports"
+        )
+
+    # Before anything touches the board: --forget after --clear-bonds on a host that can't Forget would drop the
+    # board's side of the bond and leave the OS's.
+    if args.forget and not hostos.CAN_FORGET:
+        ap.error(
+            f"--forget isn't done on {hostos.NAME} yet: remove the board in the OS's Bluetooth settings"
+        )
+    if args.auto and not hostos.CAN_AUTO_PAIR:
+        ap.error(
+            f"--auto isn't done on {hostos.NAME} yet: pair the board in the OS's Bluetooth settings"
         )
 
     d = SerialDev(args.port)
@@ -214,7 +227,9 @@ def main(argv=None):
             )  # before: a blip during the attempt mustn't hide a failure
             if not hostos.reconnect(name, board_addr(d)) and linked:
                 # Linked and bonded, so the wait below would call it paired: nothing was refreshed.
-                print("reconnect: no power-cycle, so the Mac still has the old HID descriptor")
+                print(
+                    f"reconnect: no power-cycle, so {hostos.MACHINE} still has the old HID descriptor"
+                )
                 return 1
 
         auto_ok = False

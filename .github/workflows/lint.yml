@@ -59,7 +59,8 @@ jobs:
           python -m pip install --upgrade pre-commit
           pre-commit run --all-files --show-diff-on-failure --color always
 
-  desktop-collect:
+  desktop-collect-os:
+    name: desktop-collect (${{ matrix.os }})
     strategy:
       fail-fast: false
       matrix:
@@ -93,3 +94,16 @@ jobs:
           python unattended.py --help
           python pair-assist.py --help
           python -c "import hilgui, hostos; print('hostos:', hostos.NAME)"
+
+  # The check the branch rules require, under its old name: passes only when every OS's job did.
+  desktop-collect:
+    needs: desktop-collect-os
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Every OS collected
+        env:
+          RESULT: ${{ needs.desktop-collect-os.result }}
+        run: |
+          echo "desktop-collect-os: $RESULT"
+          [ "$RESULT" = success ]
