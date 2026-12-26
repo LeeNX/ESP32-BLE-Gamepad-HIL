@@ -16,9 +16,57 @@ Only the button field is decoded here for now; axes/hats join when their tests
 land.
 """
 
+import platform
+import plistlib
+import re
+import shutil
+import subprocess
 import time
 
 BUTTON_BYTE = 1
+
+
+def board_addr(d):
+    """The board's own BLE address as macOS's IORegistry and blueutil write it (aa-bb-cc-dd-ee-ff), from `ADDR?`
+    (hil_runner since v0.10.0); None when the board doesn't give it, for whatever reason."""
+    from hil.serialdev import SerialError
+
+    try:
+        r = d.command("ADDR?", prefixes=("ADDR", "ERR"))
+    except SerialError:
+        return None
+    m = re.fullmatch(r"ADDR ([0-9a-fA-F:]{17})", r.strip())
+    return m.group(1).lower().replace(":", "-") if m else None
+
+
+def macos_hid_entries(addr):
+    """macOS: the IORegistry entry IDs of the HID devices macOS made for the Bluetooth address `addr`
+    (IOHIDUserDevice's DeviceAddress): what SDL, hidapi and GameController open. By address, so no other board
+    counts, whatever it's named. None off macOS, or when ioreg can't be run or fails."""
+    if platform.system() != "Darwin" or not shutil.which("ioreg"):
+        return None
+    r = subprocess.run(
+        ["ioreg", "-r", "-c", "IOHIDUserDevice", "-a"], capture_output=True, check=False
+    )
+    try:
+        roots = plistlib.loads(r.stdout) if not r.returncode else None
+    except Exception:  # noqa: BLE001 -- not a plist: as a failed ioreg
+        roots = None
+    if roots is None:
+        return None
+    return [
+        n.get("IORegistryEntryID")
+        for n in roots
+        if isinstance(n, dict) and n.get("DeviceAddress") == addr
+    ]
+
+
+def hid_paths_for(addr):
+    """The hidapi paths of the board's HID devices on macOS, by its address: hidapi's macOS path is
+    DevSrvsID:<IORegistry entry ID>. A set of bytes, as hid.enumerate gives paths; None when it can't be told (no
+    address, not macOS, ioreg failed)."""
+    ids = macos_hid_entries(addr) if addr else None
+    return None if ids is None else {f"DevSrvsID:{i}".encode() for i in ids}
 
 
 def open_dut(hid, vid, pid, name):
