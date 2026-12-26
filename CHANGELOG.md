@@ -20,6 +20,12 @@ What a bump means:
 
 ## [0.17.0] — 2026-12-26
 
+Validated by the full HIL run [51905261479](https://github.com/LeeNX/ESP32-BLE-Gamepad-HIL/actions/runs/51905261479)
+on `c0d7481`. #195 merged after it: on the rig it changes only `host/hil/sdl3probe.py` (timing fields and a
+`diagnose()` that only the desktop tests call), and the rest is `desktop/`, which no HIL run exercises. Its push run
+[51912884994](https://github.com/LeeNX/ESP32-BLE-Gamepad-HIL/actions/runs/51912884994) covers the rig's side, so this
+tag was cut with `--skip-hil-check`. The bench snapshot is refreshed from the validation run.
+
 ### Changed
 
 - **The release notes' soak section says where the soak ran.** The tester prints its host ahead of the report:
