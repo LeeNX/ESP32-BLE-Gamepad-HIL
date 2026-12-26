@@ -108,7 +108,9 @@ What a bump means:
   per-kind drop diagnostics in `session.json` (`hid`, `input_diag`), and runs with `-s`, so `pytest.log` has its
   `[soak]` lines. Both tell the board's HID device by its Bluetooth address (`ADDR?`), as `pair-assist.py` does,
   not by its name: the soak opens the one macOS made for that address (hidapi's macOS path names its IORegistry
-  entry) and doesn't soak a board that gives no address, and the probe's retry and hints go by it.
+  entry) and doesn't soak a board that gives no address. The probe's retry and hints count only the devices hidapi
+  lists (for the profile's VID/PID) whose IORegistry entry macOS made for that address; with no address, or ioreg
+  failing, none counts as the board's, so there is no retry and no hint.
 
 - **A remote soak gives the board back to the rig.** The Pi's soak puts the board's accept list on the Pi (through
   the served console), and `tester/remote-soak.sh` forgot the board on the Pi but left the list there: the board
