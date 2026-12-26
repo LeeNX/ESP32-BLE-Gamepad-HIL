@@ -63,6 +63,7 @@ static String allowList;   // "" = any host
 static String banList;     // "" = nobody banned
 static std::string padName;
 static bool allowPending = false;  // allowList changed (or set at boot) and not yet in NimBLE
+static String allowLoaded;         // the list NimBLE has (its accept list and connect filter): none at boot
 
 static void identityLoad()
 {
@@ -144,16 +145,10 @@ static void banCheck()
 // leaves out, and once nothing is connected and NimBLE advertises again, the list is applied here. Each address
 // goes in as public and as random: most hosts connect with their public address, some controllers only have a
 // random static one.
-static void allowApply()
+// Loads allowList into NimBLE (accept list and connect filter) and advertises with it. Advertising is stopped for
+// it, since the list can't change while advertising.
+static void allowLoad(NimBLEAdvertising *adv)
 {
-    if (!allowPending || !NimBLEDevice::isInitialized()) return;
-    NimBLEAdvertising *adv = NimBLEDevice::getAdvertising();
-    if (bleGamepad.isConnected())
-    {
-        if (adv->isAdvertising()) adv->stop();  // no new host under the old list meanwhile
-        return;                                 // still pending: applied once nothing is connected
-    }
-    if (!adv->isAdvertising()) return;  // the library hasn't (re)started advertising yet
     adv->stop();
     for (size_t n = NimBLEDevice::getWhiteListCount(); n > 0; n--)
         if (!NimBLEDevice::whiteListRemove(NimBLEDevice::getWhiteListAddress(0))) break;
@@ -173,7 +168,61 @@ static void allowApply()
     // IDENT? still shows the stored list.
     adv->setScanFilter(false, allowList.length() > 0);
     adv->start();
+    allowLoaded = allowList;
     allowPending = false;
+}
+
+static void allowApply()
+{
+    if (!allowPending || !NimBLEDevice::isInitialized()) return;
+    NimBLEAdvertising *adv = NimBLEDevice::getAdvertising();
+    if (bleGamepad.isConnected())
+    {
+        if (adv->isAdvertising()) adv->stop();  // no new host under the old list meanwhile
+        return;                                 // still pending: applied once nothing is connected
+    }
+    if (!adv->isAdvertising()) return;  // the library hasn't (re)started advertising yet (advRescue() covers never)
+    allowLoad(adv);
+}
+
+// Advertising restarts advRescue() made since boot: STATS? adv_rescue=.
+static uint32_t advRescues = 0;
+
+// The board advertises whenever it has room for another host (the library keeps advertising with one connected, for
+// more), but nothing restarts advertising that stopped by itself: NimBLE starts it on a disconnect, the library on a
+// connect, allowApply() after a list change, each once. When that one start is missed or undone, the board stays
+// dark until it resets: a bonded host can't reconnect and a GATT scan finds nothing. Seen on the Mac's C3 after the
+// soak's kept-bond reconnect (an ALLOW that drops the host, then the old list again): 2026-12-24 and 12-26, and 1 in
+// 3 such reconnects in a loop -- disconnected, list applied, not advertising, until a reset. So after 2 s off when
+// it should be on, this loads a pending list (allowApply() waits for advertising first) or starts advertising
+// again. Armed only once advertising has been seen since boot: begin()'s server task starts it the first time.
+static void advRescue()
+{
+    static bool armed = false;
+    static uint32_t offSince = 0;
+    if (!NimBLEDevice::isInitialized()) return;
+    NimBLEServer *server = NimBLEDevice::getServer();
+    NimBLEAdvertising *adv = NimBLEDevice::getAdvertising();
+    bool on = adv->isAdvertising();
+    armed = armed || on;
+    bool want = server && server->getConnectedCount() < CONFIG_BT_NIMBLE_MAX_CONNECTIONS &&
+                !(allowPending && bleGamepad.isConnected());  // allowApply() holds it off then, on purpose
+    if (!armed || on || !want)
+    {
+        offSince = 0;
+        return;
+    }
+    uint32_t now = millis();
+    if (!offSince)
+    {
+        offSince = now ? now : 1;
+        return;
+    }
+    if (now - offSince < 2000) return;
+    offSince = 0;
+    advRescues++;
+    if (allowPending) allowLoad(adv);
+    else adv->start();
 }
 
 // Upper bound on BURST iterations -- a tight sendReport() loop past this risks
@@ -289,7 +338,7 @@ static void linkWatchStart()
 }
 
 // STATS <shared fields> conn=<0|1> stack_loop=<b> stack_ble=<b|na> reports=<n> rssi=<dBm|na> links=<n>
-//       link_ms=<ms|na> disc=<0xNN|hsN|na> took_us=<us>
+//       link_ms=<ms|na> disc=<0xNN|hsN|na> adv_rescue=<n> took_us=<us>
 // The loop task polls serial without sleeping, so its core reads ~100% busy whatever BLE is doing: bt= is the number
 // that tracks BLE load. Takes ~5 ms on the MCU (it walks the task list), so the host samples between tests.
 static void printStats()
@@ -332,6 +381,7 @@ static void printStats()
             else n += snprintf(buf + n, sizeof buf - n, " disc=0x%02lx", (unsigned long)disc);
         }
     }
+    if (n < (int)sizeof buf) n += snprintf(buf + n, sizeof buf - n, " adv_rescue=%lu", (unsigned long)advRescues);
     if (n < (int)sizeof buf)
         snprintf(buf + n, sizeof buf - n, " took_us=%lu", (unsigned long)(esp_timer_get_time() - t0));
     Serial.println(buf);
@@ -887,7 +937,9 @@ static void handle(const String &cmd)
         }
         if (!identityStore("allow", v)) { reply("ERR nvs"); return; }
         allowList = v;
-        allowPending = true;
+        // Pending only if NimBLE has another list: the soak's reconnect puts the old list back while the host may
+        // still be connected, and a pending list keeps advertising off until it disconnects (allowApply()).
+        allowPending = allowList != allowLoaded;
         allowApply();
         Serial.printf("OK allow=%s\n", allowList.length() ? allowList.c_str() : "-");
         return;
@@ -1476,5 +1528,6 @@ void loop()
     batterySweepService();
     linkWatchStart();
     allowApply();
+    advRescue();
     banCheck();
 }

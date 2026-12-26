@@ -106,6 +106,7 @@ FIELDS = (
     "links",  # connections since boot, as the board counts them
     "link_ms",  # age of the current connection when sampled (before this cycle's reconnect)
     "disc",  # the board's reason for the last disconnect
+    "adv_rescue",  # times since boot the board restarted advertising that stopped by itself (blank: older firmware)
     # The live connection's parameters (`PEERINFO?`), sampled with STATS?: the connection this cycle's latency is
     # measured on. A host can hand a board a long peripheral latency, which some controllers (the classic ESP32's)
     # wait out even with a report queued, so one connection's input lags for its whole life.
@@ -590,6 +591,14 @@ def summary(session_dir):
         lines.append(
             f"- **Connections the board counted:** {counted} "
             f"(asked for {asked}{f', **{extra} unexplained**' if extra > 0 else ''})"
+        )
+    # The board's count since boot of advertising it restarted after it stopped by itself (hil_runner advRescue()):
+    # without it, such a board stays dark -- no host reconnects, no GATT scan finds it -- until it resets.
+    have = [_num(r.get("adv_rescue")) for r in rows if _num(r.get("adv_rescue")) is not None]
+    if len(have) >= 2 and not restarts(rows) and have[-1] > have[0]:
+        lines.append(
+            f"- **Advertising the board restarted by itself (adv_rescue):** {int(have[-1] - have[0])} "
+            "(each one a board that would have gone dark until a reset)"
         )
     # One sample per cycle, after that cycle's reconnect was asked for in the cycle before: so with a reconnect every
     # cycle, each sample's reason is one disconnect. 0x13 is the host closing the link (the soak's own disconnect).

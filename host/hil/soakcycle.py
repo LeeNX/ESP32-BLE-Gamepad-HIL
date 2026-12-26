@@ -181,6 +181,7 @@ STATS_COLUMNS = (
     "links",
     "link_ms",
     "disc",
+    "adv_rescue",
 )
 
 
