@@ -55,10 +55,11 @@ def _link(dut):
 
 
 def _hid_view(dut):
-    """What macOS and this process's hidapi have of the board. The board's own HID devices are told by its address
-    (`ADDR?`): `macos_devices` counts those macOS made for it (ioreg), `mine` those hidapi lists (its path names the
-    same IORegistry entry). Without an address, or with ioreg failing, both are None: no device is taken for the
-    board's by its name. `devices` is everything hidapi lists for the VID/PID the profile presents (CONFIG?). The
+    """What the OS and this process's hidapi have of the board. The board's own HID devices are told by its address
+    (`ADDR?`): `macos_devices` counts those the OS made for it (hostos.hid_entries: ioreg on macOS; the key keeps its
+    old name, as shipped observations have it), `mine` those hidapi lists (hostos.hid_paths). Both are None without an
+    address, when the lookup fails (ioreg on macOS), or on a host with no lookup by address yet (Windows, Linux): no
+    device is taken for the board's by its name. `devices` is everything hidapi lists for the VID/PID the profile presents (CONFIG?). The
     probe runs as this process's child, so it sees the same devices (and the same Input Monitoring grant)."""
     addr = hidgamepad.board_addr(dut)
     entries = hostos.hid_entries(addr) if addr else None

@@ -253,7 +253,9 @@ and the SInput lanes cover the SInput-only features. What's left:
   address (`hostos.windows.hid_paths`) so the soak runs; pairing and removal
   from code (WinRT `DeviceInformation.Pairing`, no dialog to press); results
   shipped without rsync (none on Windows); a Task Scheduler start in the
-  signed-in session in place of launchd; then `-m unity`, where the hats'
+  signed-in session in place of launchd, and the run lock kept while pytest
+  runs (`hostos.lock_child_kwargs` is `{}` on Windows: a killed parent frees
+  it with its child still on the board); then `-m unity`, where the hats'
   mirroring (ESP32-BLE-Gamepad#364) shows.
 - [~] **Unity lane on the desktop tester (`-m unity`).** What a Unity game
   makes of the descriptor, for
