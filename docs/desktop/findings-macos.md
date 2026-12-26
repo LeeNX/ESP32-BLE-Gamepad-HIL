@@ -56,10 +56,14 @@ descriptor such as `default` (with `SDL_JOYSTICK_MFI=0`), and through its
 **HIDAPI** SInput driver for the `sinput` profile, which SDL claims before
 GameController is asked. So what a game gets here depends on the game reading
 the HID device itself, as SDL does. An app that goes through macOS's own
-gamepad API gets nothing of this board, and SInput's extras (IMU, touchpad,
-rumble, RGB and player LEDs, battery) reach only an app with an SInput driver
-of its own, such as SDL 3.4's. That holds until macOS itself supports such a
-gamepad. Linux is the other way round: the
+gamepad API gets no input from this board, and SInput's extras (IMU, touchpad,
+rumble, RGB and player LEDs, and the battery and charging state in its input
+report) reach only an app with an SInput driver of its own, such as SDL 3.4's.
+That holds until macOS itself supports such a gamepad. The battery *level* is
+the exception: the board also reports it over GATT, in the standard Battery
+Service, on every profile, and macOS reads that itself. It shows in the Mac's
+Bluetooth menu (the battery sweep in [hardware.md](hardware.md) makes it move),
+and `-m gatt` reads it back through CoreBluetooth (`test_gatt.py`). Linux is the other way round: the
 [`hid-sinput`](https://github.com/LeeNX/linux-hid-sinput) kernel driver gives
 every app those extras through evdev, force feedback, LED class devices and
 `power_supply`, and SDL can also read the board through HIDAPI over hidraw
