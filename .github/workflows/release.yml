@@ -482,7 +482,7 @@ jobs:
           echo "has_soak=true" >> "$GITHUB_OUTPUT"
 
       # The desktop hosts' unattended suite runs (desktop/unattended.py), as they ship them to the tester
-      # (desktop/README.md "Unattended macOS runs"): host/hil/desktopruns.py counts a run only once its board answered
+      # (docs/desktop/unattended.md): host/hil/desktopruns.py counts a run only once its board answered
       # and its BLE link came up. Best effort, like the soak section: the tester's user needs read access there.
       - name: Assemble desktop notes
         id: desktop

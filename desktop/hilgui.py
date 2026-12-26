@@ -308,7 +308,7 @@ _setup_cache = {"at": 0.0, "checks": []}
 
 
 def setup_checks(fresh=False):
-    """The host checklist from README "Unattended macOS runs", as far as a program can check it."""
+    """The host checklist (docs/desktop/setup-macos.md), as far as a program can check it."""
     if not fresh and time.time() - _setup_cache["at"] < 20:
         return _setup_cache["checks"]
     c = []
@@ -1032,7 +1032,7 @@ def act(a):
         if "usbmodem" in p and b["board"] in ("esp32c3", "esp32s3") and not b["usb_console"]:
             raise ValueError(
                 "this bundle talks on UART0 pins, not USB: over a USB-C cable alone the board would go silent. "
-                "Build a USB-console bundle (desktop/README.md, 'The C3 needs a USB-console build')."
+                "Build a USB-console bundle (docs/desktop/hardware.md, 'A C3 or S3 on its USB-C port')."
             )
         slot = a.get("slot")
         if slot is not None and (not isinstance(slot, int) or not 0 <= slot <= 9):

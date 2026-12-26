@@ -8,7 +8,7 @@
 - the battery level SDL reports
 
 `-m sinput`. Needs the board flashed with `sinput` and bonded to this host after the flash (the Mac keeps the old HID
-descriptor until its Bluetooth is power-cycled: README "Re-flashing a board on the Mac"), and a probe:
+descriptor until its Bluetooth is power-cycled: docs/desktop/unattended.md "Re-flashing a board on the Mac"), and a probe:
 `../tester/bootstrap-sdl3.sh` installs sdl3-sinput-probe's pinned release build to ~/sdl3/current, found with no
 option; or `--sdl3-probe=<sdl3probe>` / $HIL_SDL3_PROBE for a probe downloaded from a release. On macOS it must be
 v0.3.0 or later: older probes timestamp with CLOCK_MONOTONIC, which counts time asleep there, and the session

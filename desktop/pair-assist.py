@@ -16,7 +16,7 @@ link. No host BLE API, no permissions.
 
 --auto (macOS) pairs unattended: bleak connects to the board, which makes macOS show its "Connection Request from:
 <name>" dialog, and press-connect.applescript presses Connect on that dialog only. Needs bleak, Bluetooth access
-for this Python and Accessibility for the program running osascript (see README "Unattended macOS runs").
+for this Python and Accessibility for the program running osascript (see docs/desktop/setup-macos.md, "Host checklist").
 
 --forget (macOS) removes the board from this Mac with forget-device.swift (System Settings > Bluetooth > (i) >
 Forget This Device, pressed through Accessibility -- blueutil --unpair does nothing on current macOS). The board
