@@ -304,8 +304,8 @@ SDL took to open the gamepad (about 1.5-2.5 s on the M1 Pro), or, when it opened
 (`$HIL_SDL3_WAIT`, default 10 s), what the probe printed and how it ended, the board's link, and the HID devices this
 Python's hidapi sees for the board's VID/PID, with the ones macOS made for the board's own address (`ADDR?`).
 
-- **A second try:** the `inputs` and `outputs` starts get one when the probe timed out and hidapi lists the board's
-  HID device. Without that device, or when it can't be told (no address, ioreg failed), they don't: a second wait
+- **A second try:** the `inputs` and `outputs` starts get one after any failed start (a timeout, or the probe
+  exiting or reporting an error without opening a gamepad) when hidapi lists the board's HID device. Without that device, or when it can't be told (no address, ioreg failed), they don't: a second wait
   would see the same nothing. `battery_at_open` never does, as its checks are timed from before the first try.
 - **Hints in the skip:** "re-pair" only when the link is up and macOS made no HID device for the board's address;
   "Input Monitoring? SDL hints?" only when hidapi lists the board's device and SDL still opened nothing. In any other

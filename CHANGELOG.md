@@ -102,7 +102,7 @@ What a bump means:
   skip was "no gamepad within 10.0s" alone. It now gives what the probe printed and how it ended, the board's link,
   and the HID devices hidapi sees for the board's VID/PID. It hints "re-pair" when the link is up and macOS made no HID
   device for the board, and "Input Monitoring?" when hidapi lists the device and SDL still opened nothing. With the
-  device there, the inputs and outputs probes get one more try (battery at open, timed from before its first try,
+  device there, a failed inputs or outputs start (a timeout, an early exit or an error) gets one more try (battery at open, timed from before its first try,
   doesn't). Every start (inputs, outputs, battery at open) is recorded as `sdl3.open.<what>` in `observations.json`,
   with SDL's time to open on success, and condensed in an unattended run's `summary.json` as `sdl3`. `$HIL_SDL3_WAIT` sets the probe's `--wait`. The Mac's soak records its HID device and
   per-kind drop diagnostics in `session.json` (`hid`, `input_diag`), and runs with `-s`, so `pytest.log` has its
