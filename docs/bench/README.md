@@ -94,10 +94,10 @@ its serial bridge, not BLE: paced commands wait for their replies (~16 ms PING
 round trip, against ~1.6–3.6 ms on the CH340 boards; ~2.6–3.9 ms on the Pi).
 
 **Clean rate vs the interval:** the red bar is one report per connection
-interval (1000 ÷ interval, ~133 Hz at 7.5 ms). The esp32s3's 381–391 Hz
+interval (1000 ÷ interval, ~133 Hz at 7.5 ms). The esp32s3's 376–381 Hz
 (389–398 Hz on the Intel) is well above it: NimBLE sends several notifications
 per connection event, so the interval bounds latency, not paced rate. The
-esp32dev's 216–224 Hz (221–226 Hz on the Intel) is above it too. The esp32c3
+esp32dev's 212–217 Hz (221–226 Hz on the Intel) is above it too. The esp32c3
 is unchanged at ~63 Hz, still set by its bridge.
 
 **C3 / S3 `--bench` reliability:** the cheap external USB-UART bridges drop a
