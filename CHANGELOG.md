@@ -25,7 +25,7 @@ What a bump means:
   `test_gatt` ("no BLE advertisement seen"). A banned host had connected 67 times since boot, each time dropped by the
   board, and `advRescue()` never ran (`adv_rescue=0`). It, like the library, counted room for another host from the
   server's peer list, which keeps an entry until its disconnect event arrives. It now counts the peers NimBLE still has
-  a link for (the server's peers and the board's own link table), as does `ALLOW`'s restart of held advertising, and the ban and accept-list check walks every live link: a host that connects while the server's list is full of stale entries isn't recorded there, and a banned one would otherwise stay. `STATS?` gains `adv=` (advertising as NimBLE's host sees it), `peers=` (the server's list) and `live=`
+  a link for (the server's peers and the board's own link table), as does `ALLOW`'s restart of held advertising, and the ban and accept-list check walks every live link: a host that connects while the server's list is full of stale entries isn't recorded there, and a banned one would otherwise stay. Bans are now checked on every link, paired or not; before, the check waited for a paired host, so a banned host that never paired could hold a slot while no other host was connected. `STATS?` gains `adv=` (advertising as NimBLE's host sees it), `peers=` (the server's list) and `live=`
   (those with a link), so the next dark board shows which of the two causes it was: stale peers (`live` below
   `peers`), or a controller that stopped advertising while the host thinks it still is (`adv=1`). `link_ms` now times
   the oldest live link: it read `na` while the Mac's link was up, because the dropped host's disconnect cleared it.

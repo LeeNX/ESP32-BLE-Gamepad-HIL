@@ -123,14 +123,19 @@ static int liveLinks(uint16_t *out, int max);
 // - a banned host connected: disconnect it and drop its bond;
 // - an accept list is set and the connected host isn't on it (it connected before ALLOW): disconnect it. Its bond
 //   stays; the accept list keeps it out from now on.
+// Bans are checked on every live link, paired or not: a banned host that never pairs would otherwise keep a link
+// slot while no other host is connected. The accept list waits for a paired link (bleGamepad.isConnected()), as
+// before: a host with private addresses isn't resolved to its identity until it pairs, and the advertising connect
+// filter already keeps other hosts out.
 static void banCheck()
 {
     static uint32_t last = 0;
     if ((!banList.length() && !allowList.length()) || millis() - last < 50) return;
     last = millis();
-    if (!NimBLEDevice::isInitialized() || !bleGamepad.isConnected()) return;
+    if (!NimBLEDevice::isInitialized()) return;
     NimBLEServer *server = NimBLEDevice::getServer();
     if (!server) return;
+    bool paired = bleGamepad.isConnected();
     // Every live link, not just the server's peer list: a host that connects while that list is full of stale
     // entries isn't recorded there, and would otherwise stay connected banned.
     uint16_t handles[HIL_LINK_SLOTS + CONFIG_BT_NIMBLE_MAX_CONNECTIONS];
@@ -145,7 +150,7 @@ static void banCheck()
             NimBLEDevice::deleteBond(ci.getIdAddress());
             server->disconnect(handle);
         }
-        else if (allowList.length() && !inList(allowList, a) && !inList(allowList, id))
+        else if (paired && allowList.length() && !inList(allowList, a) && !inList(allowList, id))
             server->disconnect(handle);
     }
 }
@@ -415,6 +420,27 @@ static void linkWatchStart()
         linksInit = true;
     }
     linkListening = ble_gap_event_listener_register(&linkListener, onLinkEvent, nullptr) == 0;
+    if (!linkListening) return;
+    // A host that connected before the listener (a bonded one reconnects within ms of boot) goes in now, timed from
+    // here: its link_ms starts late rather than reading na.
+    NimBLEServer *server = NimBLEDevice::getServer();
+    if (!server) return;
+    int64_t now = esp_timer_get_time();
+    for (uint16_t h : server->getPeerDevices())
+    {
+        struct ble_gap_conn_desc desc;
+        if (ble_gap_conn_find(h, &desc) != 0) continue;
+        portENTER_CRITICAL(&linkMux);
+        int slot = -1;
+        bool have = false;
+        for (int i = 0; i < HIL_LINK_SLOTS; i++)
+        {
+            if (links[i].handle == h) have = true;
+            else if (slot < 0 && links[i].handle == BLE_HS_CONN_HANDLE_NONE) slot = i;
+        }
+        if (!have && slot >= 0) links[slot] = {h, now};
+        portEXIT_CRITICAL(&linkMux);
+    }
 }
 
 // STATS <shared fields> conn=<0|1> stack_loop=<b> stack_ble=<b|na> reports=<n> rssi=<dBm|na> links=<n>
