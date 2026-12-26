@@ -24,6 +24,11 @@ The macOS half of a cycle:
     from the list put back to the HID device open again.
     Firmware without `IDENT?` doesn't reconnect. A link that drops by itself is counted, and waited for too.
 
+What a session's session.json adds on the Mac: `hid` (the HID device it opened, and the report format it reads:
+the library's layout, or SInput's own) and `input_diag` (per input kind: samples, drops, and for the drops the
+report IDs read meanwhile and the last report seen), so a session full of drops shows whether the board sent nothing
+or the reports didn't match. pytest runs it with -s, so the [soak] lines land in pytest.log too.
+
 The session gives way when someone uses the Mac (keyboard, mouse or trackpad input within HIL_SOAK_USER_IDLE_S,
 default 30 s; a gamepad's input doesn't count) or a rig-style yield request appears, and ends "preempted".
 """
@@ -36,6 +41,7 @@ import subprocess
 import sys
 import time
 
+import hidgamepad
 import pytest
 from hidgamepad import drain, read_after
 
@@ -85,27 +91,138 @@ def _stim(kind, cfg):
     return lambda i: f"HAT {cfg['hats']} {1 if i % 2 else 5}"
 
 
-def open_mine(hid, ids, name):
-    """The board's own HID device (usage page 1, usage 5), by its product string, which is its advertised name. No
-    fallback to "the one device with this VID/PID" (hidgamepad.open_dut has it): after a drop that could be another
-    board, before this one's is back. Used at the start and in recovery alike, so a session that starts can recover."""
+# The library's generic report (BleGamepad::sendGenericReport), after the report ID: the button bytes, one byte of
+# special buttons if any, the axes in this order (CONFIG? lists them in its own: x,y,z,rx,ry,rz,s1,s2), 2 bytes each,
+# the simulation controls, 2 bytes each, then one byte per hat, the last hat first. hil_runner enables no gyro or
+# accelerometer fields. RSIZE? gives the report's size, which a layout worked out from CONFIG? must match.
+LIBRARY_AXIS_ORDER = ("x", "y", "z", "rz", "rx", "ry", "s1", "s2")
+# SInput's input report (BleSInput.h's SINPUT_IN_IDX_*, +1 for the report ID): left x/y, right x, left trigger, as
+# the suite's SDL steps map them (AXIS x -> leftx, z -> rightx, rx -> lefttrigger); the hat is the d-pad's bits.
+SINPUT_AXIS_AT = {"x": 7, "y": 9, "z": 11, "rx": 15}
+SINPUT_DPAD = (3, 1, 0xF0)
+
+
+def _names(v):
+    return [] if v in (None, "", "none") else v.split(",")
+
+
+def report_format(cfg, report_size=None):
+    """Where this profile's gamepad input sits in a hidapi input report (byte 0 is the report ID):
+    rid       the gamepad input report's ID
+    button    (byte, mask) of button 1
+    ignore    bytes that change on every report, so a change there isn't a sign of the stimulus
+    fields    per input kind the soak drives, (first byte, length, mask or None) of the control it stimulates: the
+              axis CONFIG? lists first, and hat number `hats` (as _stim sends them); None when it can't be told,
+              and a change anywhere in the report (outside `ignore`) counts, as `fields_why` says
+    The library's own layout uses CONFIG?'s reportId, button 1 at byte 1 bit 0, its fields worked out from CONFIG?
+    and checked against `report_size` (RSIZE?'s report). SInput has its own (the library's BleSInput.h, whose
+    payload indices are hidapi's minus 1): Input Report 0x01 whatever CONFIG? says, buttons_0 at byte 3 with South
+    (button 1) at bit 0, and a 4-byte IMU timestamp at bytes 19-22 that every report renews."""
+    axis = (cfg.get("axes") or [None])[0]
+    hats = cfg.get("hats") or 0
+    if cfg.get("profile") == "sinput":
+        fields = {"axis": (SINPUT_AXIS_AT[axis], 2, None) if axis in SINPUT_AXIS_AT else None}
+        fields["hat"] = SINPUT_DPAD if hats else None
+        why = (
+            ""
+            if fields["axis"] or not axis
+            else f"axis {axis!r} has no known place in SInput's report"
+        )
+        return {
+            "layout": "sinput",
+            "rid": 1,
+            "button": (3, 0x01),
+            "ignore": (19, 20, 21, 22),
+            "fields": fields,
+            "fields_why": why,
+        }
+    rid = int(cfg["_raw"].split("reportId=")[1].split(" ")[0])
+    fmt = {"layout": "library", "rid": rid, "button": (1, 0x01), "ignore": ()}
+    off = 1 + (cfg.get("buttons", 0) + 7) // 8 + (1 if _names(cfg.get("special")) else 0)
+    enabled = [a for a in LIBRARY_AXIS_ORDER if a in (cfg.get("axes") or [])]
+    axis_at = {a: off + 2 * i for i, a in enumerate(enabled)}
+    hats_at = off + 2 * len(enabled) + 2 * len(_names(cfg.get("sim")))
+    size = hats_at + hats - 1  # without the report ID, as RSIZE? counts it
+    if report_size is None:
+        fmt.update(
+            fields={"axis": None, "hat": None}, fields_why="no RSIZE? to check the layout against"
+        )
+    elif size != report_size:
+        fmt.update(
+            fields={"axis": None, "hat": None},
+            fields_why=f"the layout from CONFIG? is {size} bytes, RSIZE? says {report_size}",
+        )
+    else:
+        fmt["fields"] = {
+            "axis": (axis_at[axis], 2, None) if axis in axis_at else None,
+            # Hat k is at hats_at + (hats - k), the last hat first; _stim drives hat number `hats`.
+            "hat": (hats_at, 1, None) if hats else None,
+        }
+        fmt["fields_why"] = ""
+    return fmt
+
+
+def _masked(fmt, r):
+    return None if r is None else bytes(b for i, b in enumerate(r) if i not in fmt["ignore"])
+
+
+def _field(f, r):
+    start, n, mask = f
+    if len(r) < start + n:
+        return None
+    v = r[start : start + n]
+    return v[0] & mask if mask is not None else bytes(v)
+
+
+def changed(fmt, kind, r, prev):
+    """Whether `r` (the gamepad report) shows the stimulated axis or hat changed from `prev`, the last report with its
+    ID; with no known field for the kind, whether anything outside fmt["ignore"] changed. No `prev`: changed."""
+    if prev is None:
+        return True
+    f = (fmt.get("fields") or {}).get(kind)
+    if f is None:
+        return _masked(fmt, r) != _masked(fmt, prev)
+    return _field(f, r) != _field(f, prev)
+
+
+def button_down(fmt, r):
+    """True if `r` is the gamepad report with button 1 down, False if up, None if it isn't the gamepad report."""
+    byte, mask = fmt["button"]
+    if not r or r[0] != fmt["rid"] or len(r) <= byte:
+        return None
+    return bool(r[byte] & mask)
+
+
+def open_mine(hid, ids, addr):
+    """The board's own HID device (usage page 1, usage 5), by its Bluetooth address (`ADDR?`): the one macOS made for
+    that address (hidgamepad.hid_paths_for), so no other board can be taken for it, whatever the names. No fallback
+    to its name or to "the one device with this VID/PID" (hidgamepad.open_dut has it): after a drop that could be
+    another board, before this one's is back. Used at the start and in recovery alike, so a session that starts can
+    recover."""
+    paths = hidgamepad.hid_paths_for(addr)
+    if paths is None:
+        raise OSError(f"can't tell which HID device is the board's (ioreg gave nothing for {addr})")
     mine = [
         e
         for e in hid.enumerate(*ids)
-        if e.get("product_string") == name and (e["usage_page"], e["usage"]) == (1, 5)
+        if e.get("path") in paths and (e["usage_page"], e["usage"]) == (1, 5)
     ]
     if len({e["path"] for e in mine}) != 1:
-        raise OSError(f"{len(mine)} HID devices named {name!r} with this VID/PID")
+        raise OSError(f"{len(mine)} HID devices for {addr} with this VID/PID")
     h = hid.device()
     h.open_path(mine[0]["path"])
-    return h
+    return h, mine[0]
 
 
 class MacLink:
     """hil/soakcycle.py's link on macOS: hidapi for input and reports, the board's CONN? for the link, bleak for GATT."""
 
-    def __init__(self, dut, hid, h, name, ids, preempt=preempt):
+    def __init__(self, dut, hid, h, name, ids, preempt=preempt, fmt=None, addr=None):
         self.dut, self.hid, self.h, self.name, self.ids = dut, hid, h, name, ids
+        self.addr = addr or hidgamepad.board_addr(dut)
+        self.fmt = fmt or report_format(dut.config(), _report_size(dut))
+        # Per input kind, over the session: samples, drops, and for the drops what was read instead (session.json).
+        self.diag = {}
         # IDENT? and ALLOW: firmware that has the accept list can drop the link from its side.
         self.can_reconnect = dut.ident() is not None
         # Checked before each burst of input too, not only in the idle wait: someone back at the Mac gets no more
@@ -163,28 +280,40 @@ class MacLink:
 
     def latency(self, dut, kind, cfg, n, settle=0.03, timeout_s=1.5):
         line = _stim(kind, cfg)
-        rid = int(cfg["_raw"].split("reportId=")[1].split(" ")[0])
+        fmt = self.fmt
         e2e, dropped = [], 0
+        d = self.diag.setdefault(
+            kind, {"samples": 0, "dropped": 0, "read_while_dropped": {}, "last_report": None}
+        )
         self.preempt()
         self.quiet()
+        # Counted as each sample is sent and each drop as it is confirmed, so a burst cut short (someone at the Mac,
+        # a failed HID read) leaves counts for what actually ran.
         for i in range(n):
             self.drain()
             before = dict(self.last)
             t0 = time.perf_counter()
+            d["samples"] += 1
             dut.send(line(i), flush=False)  # no flush: it blocks on the bridge, past the event
             deadline = time.perf_counter() + timeout_s
-            got = None
+            got, read = None, []
             while got is None:
                 budget = int((deadline - time.perf_counter()) * 1000)
                 if budget <= 0:
                     break
                 r = self._read(budget)
-                if r is None or r == before.get(r[0]):
+                if r is None:
                     continue
-                # The gamepad report with the change asked for. A button is checked bit by bit (byte 1, bit 0 is
-                # button 1 in every profile's layout); an axis or hat by a change in the report.
-                if r[0] == rid and (
-                    kind != "button" or len(r) > 1 and bool(r[1] & 1) == (i % 2 == 0)
+                read.append(r)
+                if _masked(fmt, r) == _masked(fmt, before.get(r[0])):
+                    continue
+                # The gamepad report with the change asked for. A button is checked bit by bit (report_format's
+                # button 1); an axis or hat by a change in its own field (report_format's fields), else by a change
+                # in the report outside the bytes every report renews.
+                if r[0] == fmt["rid"] and (
+                    button_down(fmt, r) == (i % 2 == 0)
+                    if kind == "button"
+                    else changed(fmt, kind, r, before.get(r[0]))
                 ):
                     got = time.perf_counter()
             try:
@@ -193,9 +322,21 @@ class MacLink:
                 dut.command("PING", prefixes=("PONG",), retries=0)  # resync past a late reply
             if got is None:
                 dropped += 1
+                d["dropped"] += 1
+                seen = d["read_while_dropped"]
+                for r in read:
+                    seen[str(r[0])] = seen.get(str(r[0]), 0) + 1
+                if read:
+                    d["last_report"] = read[-1][:24].hex(" ")
                 continue
             e2e.append((got - t0) * 1000)
             time.sleep(settle)
+        if dropped:
+            print(
+                f"[soak] {kind}: {dropped}/{n} dropped; read meanwhile, by report ID: "
+                f"{d['read_while_dropped'] or 'nothing'}; last {d['last_report']}; looking for ID "
+                f"{fmt['rid']} ({fmt['layout']} layout)"
+            )
         s = sorted(e2e)
         pct = (lambda p: round(s[min(len(s) - 1, round(p / 100 * (len(s) - 1)))], 3)) if s else None
         return {
@@ -226,7 +367,7 @@ class MacLink:
         )
 
     def _open_mine(self):
-        return open_mine(self.hid, self.ids, self.name)
+        return open_mine(self.hid, self.ids, self.addr)[0]
 
     def reconnect(self):
         """The kept-bond reconnect, dropped from the board's side: an accept list that leaves this Mac out disconnects
@@ -332,33 +473,87 @@ class MacLink:
             return None
 
 
+def _report_size(dut):
+    """RSIZE?'s report size, or None (firmware without it, a serial error)."""
+    try:
+        return dut.report_sizes()["report"]
+    except (SerialError, KeyError, ValueError):
+        return None
+
+
 def _open(hid, dut, name):
-    """The board's HID device by the VID/PID its profile presents (CONFIG?), with input reports shown to flow; skips
-    if not. Not conftest's `hidgamepad`, which looks for the default VID/PID: `sinput` presents its own, and macOS
-    doesn't show that one to hidapi at all (the desktop suite reaches it through SDL3, tests/test_sinput.py). By name
-    only, as recovery opens it (open_mine): a Mac whose HID stack reports another product string isn't soaked."""
+    """The board's HID device by the VID/PID its profile presents (CONFIG?), with a press shown to arrive as
+    report_format says; skips if not, naming what did arrive. Not conftest's `hidgamepad`, which looks for the
+    default VID/PID: `sinput` presents its own. By the board's address only, as recovery opens it (open_mine): a board
+    that gives none (`ADDR?`, hil_runner since v0.10.0) isn't soaked. Returns (handle, ids, format, address, what was
+    opened, for session.json)."""
     if not dut.connected():
         pytest.skip(f"no BLE link to {name!r}")
+    addr = hidgamepad.board_addr(dut)
+    if addr is None:
+        pytest.skip(
+            f"{name!r} gave no address (ADDR?): its HID device can't be told from another board's"
+        )
     cfg = dut.config()
     ids = (int(cfg["vid"], 16), int(cfg["pid"], 16))
+    fmt = report_format(cfg, _report_size(dut))
     try:
-        h = open_mine(hid, ids, name)
+        h, entry = open_mine(hid, ids, addr)
     except OSError as e:
         pytest.skip(
             f"hidapi can't open {name!r} ({cfg.get('profile')}, {cfg['vid']}:{cfg['pid']}): {e}"
         )
+    path = entry.get("path")
+    info = {
+        "addr": addr,
+        "vid_pid": f"{cfg['vid']}:{cfg['pid']}",
+        "product": entry.get("product_string"),
+        "usage": f"{entry.get('usage_page', 0):#x}/{entry.get('usage', 0):#x}",
+        "path": path.decode(errors="replace") if isinstance(path, bytes) else path,
+        "layout": fmt["layout"],
+        "report_id": fmt["rid"],
+        "button1": list(fmt["button"]),
+        "ignored_bytes": list(fmt["ignore"]),
+        "fields": {k: list(v) if v else None for k, v in fmt["fields"].items()},
+        **({"fields_why": fmt["fields_why"]} if fmt["fields_why"] else {}),
+    }
     h.set_nonblocking(True)
-    dut.reset()
-    drain(h)
-    dut.press(1)
-    got = read_after(h)
-    dut.release(1)
-    drain(h)
+    seen, down = [], []  # seen: every attempt's reports, for the skip; down: this attempt's presses
+    for attempt in range(2):  # a second try: the first press after an open can be lost
+        if attempt:
+            try:
+                preempt()  # no second press for someone back at the Mac (or a yield request)
+            except soakcycle.Preempted as e:
+                h.close()
+                pytest.skip(f"no second start-up press: {e}")
+        dut.reset()
+        drain(h)
+        dut.press(1)
+        got = read_after(h)
+        dut.release(1)
+        drain(h)
+        seen += got
+        down = [r for r in got if button_down(fmt, r)]
+        if down:
+            break
     h.set_nonblocking(False)
-    if not got:
+    if not seen:
         h.close()
-        pytest.skip(f"no input reports from {name!r}: Input Monitoring granted to this Python?")
-    return h, ids
+        pytest.skip(
+            f"no input reports from {name!r} over 2 presses: Input Monitoring granted to this Python?"
+        )
+    if not down:
+        h.close()
+        ids_seen = sorted({r[0] for r in seen})
+        pytest.skip(
+            f"2 presses (PRESS 1) brought {len(seen)} report(s) from {name!r} (IDs {ids_seen}, last "
+            f"{seen[-1][:24].hex(' ')}), none "
+            f"with button 1 down as the {fmt['layout']} layout reads it (ID {fmt['rid']}, byte/mask "
+            f"{fmt['button']}): the soak would count every input as dropped"
+        )
+    info["press_report"] = down[0][:24].hex(" ")
+    print(f"[soak] HID device: {info}")
+    return h, ids, fmt, addr, info
 
 
 def test_mac_soak(dut, device_name):
@@ -367,13 +562,15 @@ def test_mac_soak(dut, device_name):
     if not os.environ.get("HIL_SOAK_DIR"):
         pytest.skip("HIL_SOAK_DIR not set: run this through desktop/unattended.py")
     hid = pytest.importorskip("hid", reason="pip install hidapi")
-    h, ids = _open(hid, dut, device_name)
-    link = MacLink(dut, hid, h, device_name, ids, preempt)
+    h, ids, fmt, addr, info = _open(hid, dut, device_name)
+    link = MacLink(dut, hid, h, device_name, ids, preempt, fmt=fmt, addr=addr)
 
     session = pathlib.Path(os.environ["HIL_SOAK_DIR"])
     host = socket.gethostname().split(".")[0]
     # The board by its advertised name: the Mac's boards are its own, not the rig's esp32dev / esp32c3 / esp32s3, so
     # the report mustn't fold their heap and uptime into the rig boards'.
+    # input_diag is link.diag itself, which fills in as the session runs: run_session's last session.json write
+    # (however the session ends) and its copy carry it as it is by then.
     failure = soakcycle.run_session(
         session,
         dut,
@@ -384,7 +581,7 @@ def test_mac_soak(dut, device_name):
         mac="",
         name=device_name,
         preempt=preempt,
-        meta_extra={"desktop": True},
+        meta_extra={"desktop": True, "hid": info, "input_diag": link.diag},
     )
     try:
         link.h.close()

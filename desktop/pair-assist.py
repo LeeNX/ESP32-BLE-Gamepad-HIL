@@ -37,7 +37,6 @@ import argparse
 import os
 import pathlib
 import platform
-import plistlib
 import re
 import shutil
 import subprocess
@@ -45,6 +44,8 @@ import sys
 import time
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "host"))
+from hidgamepad import board_addr, macos_hid_entries  # noqa: E402 -- desktop/, beside this script
+
 from hil.serialdev import SerialDev, SerialError  # noqa: E402
 
 
@@ -92,36 +93,16 @@ def macos_reconnect(name, addr=None):
     return True
 
 
-def board_addr(d):
-    """The board's own BLE address as macOS's IORegistry and blueutil write it (aa-bb-cc-dd-ee-ff), from `ADDR?`
-    (hil_runner since v0.10.0); None when the board doesn't give it, for whatever reason."""
-    try:
-        r = d.command("ADDR?", prefixes=("ADDR", "ERR"))
-    except SerialError:
-        return None
-    m = re.fullmatch(r"ADDR ([0-9a-fA-F:]{17})", r.strip())
-    return m.group(1).lower().replace(":", "-") if m else None
-
-
 def macos_hid_devices(addr):
-    """macOS: how many HID devices macOS made for the Bluetooth address `addr` (IOHIDUserDevice's DeviceAddress):
-    what SDL, hidapi and GameController open. By address, so no other board counts, whatever it's named. None off
-    macOS, or when ioreg can't be run or fails: nothing to check there (no power-cycles on a failed lookup)."""
+    """macOS: how many HID devices macOS made for the Bluetooth address `addr` (hidgamepad.macos_hid_entries). None
+    off macOS, or when ioreg can't be run or fails: nothing to check there (no power-cycles on a failed lookup)."""
     if platform.system() != "Darwin" or not shutil.which("ioreg"):
         return None
-    r = subprocess.run(
-        ["ioreg", "-r", "-c", "IOHIDUserDevice", "-a"], capture_output=True, check=False
-    )
-    try:
-        roots = plistlib.loads(r.stdout) if not r.returncode else None
-    except Exception:  # noqa: BLE001 -- not a plist: as a failed ioreg
-        roots = None
-    if roots is None:
-        print(
-            f"  ioreg gave no device list (rc={r.returncode}): can't check for the HID device, not checking"
-        )
+    ids = macos_hid_entries(addr)
+    if ids is None:
+        print("  ioreg gave no device list: can't check for the HID device, not checking")
         return None
-    return sum(1 for n in roots if isinstance(n, dict) and n.get("DeviceAddress") == addr)
+    return len(ids)
 
 
 def wait_hid_device(addr, timeout=10.0):
