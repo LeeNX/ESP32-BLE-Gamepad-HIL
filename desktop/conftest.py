@@ -310,6 +310,8 @@ def sdlpad(dut, device_name):
     if not dut.connected():
         pytest.skip("board not bonded/connected -- run  python pair-assist.py --port <port>  first")
 
+    # The board's controls at rest when SDL opens it, so sdlgamepad.hats_at_open() is what a game sees untouched.
+    dut.reset()
     sdlgamepad.init()
     j = sdlgamepad.find(HIL_VID, HIL_PID, name=device_name)
     import pygame

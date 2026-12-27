@@ -38,9 +38,38 @@ except Exception as e:
     raise ImportError(f"pygame won't load: {type(e).__name__}: {e}") from e
 
 
+import hostos  # noqa: E402
+
 # The firmware's Device Information manufacturer (HIL_DIS_MANUFACTURER, firmware/include/hil_profile.h): SDL
 # puts it in front of the product name where it reads the HID strings.
 MANUFACTURER = "LeeNX-HIL"
+
+
+# Joystick instance id -> its hats as SDL read them when find() opened it, before any hat event (hats_at_open).
+_AT_OPEN = {}
+
+
+def _opened(j):
+    _AT_OPEN.setdefault(j.get_instance_id(), hats(j))
+    return j
+
+
+def hats_at_open(j):
+    """`j`'s hats as SDL read them when find() opened it: what a game sees before the player touches a hat."""
+    return _AT_OPEN.get(j.get_instance_id())
+
+
+def dinput_pov_bug(j):
+    """SDL2's DirectInput driver, on its polled read when it opens a joystick, reads hat n from rgdwPOV[4 * n]
+    (a byte offset used as an index): right for hat 0, button bytes for hats 1-3, which read 0 = north with no
+    button down. Buffered events set them right once the hat moves. SDL fixed it in 7341f04 (SDL 3.4.12), not in
+    SDL2. True where it applies to `j`: Windows, SDL before 3.4.12, the DirectInput driver (its GUID ends in 00,
+    where SDL's other drivers put a letter). docs/desktop/setup-windows.md, "-m sdl on Windows"."""
+    return (
+        hostos.NAME == "windows"
+        and pygame.get_sdl_version() < (3, 4, 12)
+        and j.get_guid()[28:30] == "00"
+    )
 
 
 def init():
@@ -80,14 +109,14 @@ def find(vid, pid, name=None, timeout=10.0):
                 j for j in matches if j.get_name() == name or j.get_name().endswith(" " + name)
             ]
             if len(named) == 1:
-                return named[0]
+                return _opened(named[0])
             # Windows names a HID gamepad after its layout ("8 axis 64 button device with hat switch"), without the
             # board's strings, so no name can match there. Then, and only then, a lone VID/PID match counts. Where
             # SDL does carry the strings (macOS: "LeeNX-HIL HILmac c3"), a name that doesn't match is another board.
             if not named and len(matches) == 1 and MANUFACTURER not in matches[0].get_name():
-                return matches[0]
+                return _opened(matches[0])
         elif len(matches) == 1:
-            return matches[0]
+            return _opened(matches[0])
         time.sleep(0.3)
     return None
 

@@ -65,7 +65,7 @@ only part done:
 | Battery level | ✅ tried: Settings shows it, and follows the board's battery sweep (`HIL_BATTERY_SWEEP_MS`) |
 | `-m hid` | ✅ tried: passed, over SSH |
 | `-m gatt` | ✅ tried: passed, over SSH (bleak warns that a WinRT call it makes is deprecated) |
-| `-m sdl` | 🟡 tried: 10 passed, 2 hat tests failed, from an SDL2 DirectInput bug (hats 2-4 read "up" until first moved); with pygame-ce 2.5.8 under Smart App Control ([below](#-m-sdl-on-windows)) |
+| `-m sdl` | ✅ tried: passed, and 1 xfail for an SDL2 DirectInput bug (hats 2-4 read "up" until first moved); with pygame-ce 2.5.8 under Smart App Control ([below](#-m-sdl-on-windows)) |
 | `-m latency` | expected to work once paired; not yet tried |
 | Finding the board's HID device by its address | not done: the soak skips, and pair-assist doesn't check for the HID device |
 | `-m sinput` | needs an sdl3-sinput-probe build for Windows (`--sdl3-probe=`) |
@@ -160,7 +160,7 @@ Over SSH, commands run outside the signed-in desktop. Tried on 2026-12-27:
 
 Tried on 2026-12-27 on Windows 11 25H2 (build 26200.10251), Smart App Control on, the C3 paired, `default` profile.
 Three things stood between the PC and `-m sdl`, and a fourth showed up in a full run. The first three are fixed, so
-the full suite gives 39 passed, 2 failed (the hats, item 3: an SDL2 bug), the rest skipped (other profiles, no
+the full suite gives 41 passed, 1 xfailed (the hats, item 3: an SDL2 bug), the rest skipped (other profiles, no
 Unity probe).
 
 ### 1. A pygame-ce that Smart App Control lets load (fixed: pinned)
@@ -205,9 +205,9 @@ another board, as before. **Two boards paired to one PC** are still refused, as 
 that needs a key the HID device has and SDL can see, such as its HID path, through `hostos/windows.py` (the HID
 lookup by address in [What works](#what-works-on-windows-so-far) is the same gap).
 
-### 3. Hats 2-4 read "up" until first moved: an SDL2 bug (open in the suite)
+### 3. Hats 2-4 read "up" until first moved: an SDL2 bug (pinned in the suite)
 
-`test_each_hat_all_directions` and `test_hats_are_one_to_one` fail: "fw hat 1 moved SDL hats {1, 2, 3}". A probe
+`test_each_hat_all_directions` and `test_hats_are_one_to_one` failed: "fw hat 1 moved SDL hats {1, 2, 3}". A probe
 that sets one firmware hat at a time and reads SDL and the raw HID report side by side showed:
 
 - **The firmware and the descriptor are right.** In the HID report, the four hats are the last four nibbles, in
@@ -234,13 +234,15 @@ that sets one firmware hat at a time and reads SDL and the raw HID report side b
 with DirectInput; one on SDL 3.4.12 or later doesn't. It isn't this library's bug, and a one-hat profile
 (`specials`) isn't affected.
 
-**What still needs to change**, to come:
+**In the suite**: `sdlgamepad.find()` keeps the hats as SDL read them when it opened the joystick (the `sdlpad`
+fixture centres the board's hats first), and `test_hats_centred_at_open` checks they were all centred. Where
+`sdlgamepad.dinput_pov_bug()` says this bug applies (Windows, SDL before 3.4.12, the DirectInput driver), that test
+is a strict `xfail` naming it, as the rig pins its reversed hats: it starts failing, usefully, once an SDL with the
+fix is in use. There, the direction tests first move each hat once and back, so they check the mapping, which is
+right. On the PC: 41 passed, 1 xfailed.
 
-- **The suite**: mark the two failures as this known SDL2 bug on Windows (an `xfail` naming it, as the rig pins its
-  reversed hats), and add a check that hats read centred before their first move, expected to fail under SDL2 on
-  Windows. Moving each hat once before the direction checks would let those run there too.
-- **Upstream**: ask SDL for a backport of 7341f04 to `release-2.32.x`. The SInput lane's SDL3 probe (3.4.22) already
-  has the fix, once there is a Windows build of it.
+**Still to do upstream**: ask SDL for a backport of 7341f04 to `release-2.32.x`. The SInput lane's SDL3 probe
+(3.4.22) already has the fix, once there is a Windows build of it.
 
 ### 4. GATT after SDL (fixed: bleak on its own thread)
 

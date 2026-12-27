@@ -92,9 +92,10 @@ What a bump means:
   board that talks on the cable it is on (a release's C3/S3 builds talk on UART0, so a USB-C board needs a
   USB-console build flashed elsewhere, or a USB-serial adapter on its UART pins), PowerShell 7.6 as a machine install
   for sshd's shell (7.7 installs per user), and Python installed machine-wide. With the fixes below, the full suite on
-  the PC: 39 passed, 2 failed, the rest skipped. The 2 are `-m sdl` hat tests, failed by an SDL2 bug: its DirectInput
-  driver reads hats 2-4 from the wrong slot when it opens the joystick, so they read "up" until first moved (fixed in
-  SDL 3.4.12, not in SDL2).
+  the PC: 41 passed, 1 xfailed, the rest skipped. The xfail is an SDL2 bug: its DirectInput driver reads hats 2-4
+  from the wrong slot when it opens the joystick, so they read "up" until first moved (fixed in SDL 3.4.12, not in
+  SDL2). New `test_hats_centred_at_open` pins it (strict `xfail` where `sdlgamepad.dinput_pov_bug()` applies), and
+  there the direction tests move each hat once first.
 
 - **Soak cycles record the connection's parameters** (`host/hil/soakcycle.py`, `host/hil/soak.py`). Each row of
   `soak.csv` gains `peer_interval_ms`, `peer_latency` and `peer_timeout_ms` from `PEERINFO?`, sampled with `STATS?`
