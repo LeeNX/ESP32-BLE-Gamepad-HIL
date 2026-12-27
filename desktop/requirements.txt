@@ -1,7 +1,7 @@
 # Desktop (macOS / Windows) tester deps. Pure-Python / cross-platform wheels.
 pyserial>=3.5
 esptool>=4.7
-pytest>=8.0
+pytest>=8.2  # pytest.importorskip(exc_type=...) is 8.2+
 
 # -m hid: raw HID input reports straight off the bonded device. The
 # "firmware + descriptor + transport" check. Bundles libhidapi in the wheel.

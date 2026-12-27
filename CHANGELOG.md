@@ -24,7 +24,10 @@ What a bump means:
   2.5.9's `color` and `constants` modules (no cloud reputation yet), so on Windows the requirements pin 2.5.8, the
   version the Macs run, which loads. And SDL on Windows names the board after its layout ("8 axis 64 button device
   with hat switch"), without its HID strings, so `sdlgamepad.find()` never matched it by name: where SDL's name
-  lacks the firmware's manufacturer, it now takes a lone VID/PID match. Two boards paired to one PC are still refused.
+  lacks the firmware's manufacturer, it now takes a lone VID/PID match, and only when the board's address (`ADDR?`)
+  shows it's that board: the OS has HID devices for the address, and hidapi lists just one gamepad with the VID/PID.
+  So another board bonded to the PC isn't taken for one linked elsewhere. Two boards paired to one PC are still
+  refused.
 - **GATT after SDL on Windows** (`desktop/hostos/`, `desktop/gatt.py`, `desktop/tests/test_gatt.py`). Once SDL had
   started, every bleak call failed ("Thread is configured for Windows GUI but callbacks are not working"): SDL makes
   the main thread's COM apartment single-threaded, where bleak's WinRT callbacks never arrive. Bleak calls go through
@@ -33,6 +36,14 @@ What a bump means:
   `desktop/conftest.py`). On a Windows PC with Smart App Control on, pygame-ce's DLLs are blocked, and the `-m sdl`
   files failed collection, so even `pytest -m serial_only` stopped with 4 errors (the first an ImportError, the rest a
   misleading "partially initialized module 'pygame'"). They now skip, each with the real reason, and the rest runs.
+  `desktop/requirements.txt` needs pytest 8.2, where `importorskip(exc_type=)` came in.
+- **A desktop soak checks for someone at the computer before its first start-up press**
+  (`desktop/soak/test_desktop_soak.py`), not only before the second.
+- **A soak on a host with no `/sys/block` says its disk writes weren't measured** (`host/hil/soak.py`): macOS and
+  Windows sessions recorded 0 KiB a cycle and summed it as "0 KiB written". The CSV's `disk_write_kb` is now blank
+  there.
+- **`-m sdl`'s hats-at-open xfail applies to profiles with more than one hat** (`desktop/tests/test_hats.py`): SDL2's
+  DirectInput reads hat 1 right, so a one-hat profile passes.
 - **A board whose advertising lost its name and HID service gets them back within 5 s** (`firmware/src/hil_runner.cpp`).
   On 2026-12-27 the Mac's S3 failed `test_gatt` in both overnight suite runs ("no BLE advertisement seen") while
   `STATS?` read `adv=1 peers=1 live=1` and `adv_rescue=0`. It was advertising, but with an empty payload: a scan of
@@ -84,6 +95,9 @@ What a bump means:
 - **`tester/fetch_release.py` gets a release's firmware bundles** for a host that doesn't build, like a Windows PC:
   the latest release (or `--tag`), checked against its SHA256SUMS and unpacked into `bundles/<tag>/`, where
   `flash.py`, the desktop suite's `--bundle` and HIL Desktop find them. Python's standard library only, no `gh`.
+  An install is all or nothing (unpacked beside the destination, then swapped in under `flash.py`'s flash lock, which
+  `flash.py` now takes before it checks a bundle). The destination records its repo and tag, and is reused only for
+  the same ones. A directory it didn't make is never deleted, and `$GITHUB_TOKEN` goes to api.github.com only.
 - **The desktop suite on a Windows PC, first run** (`docs/desktop/setup-windows.md`, `desktop/README.md`). On
   2026-12-27, Windows 11 Pro with an ESP32-C3 on its USB-C port, over SSH: flashing, the serial-only (16 passed),
   `hid` and `gatt` lanes, the BLE scan and pairing by hand in Settings worked, and Settings showed the battery level

@@ -609,6 +609,9 @@ def main():
     if args.retries < 1:
         ap.error("--retries must be at least 1")
 
+    # The lock before the checks, so the bundle can't change between them and esptool's reads: tester/fetch_release.py
+    # swaps a release's tree in under the same lock.
+    flash_lock()
     manifest = json.loads((args.bundle / "manifest.json").read_text())
     chip = manifest["chip"]
     args.baud_eff = baud = args.baud or (115200 if chip in SLOW_CHIPS else 460800)
@@ -628,7 +631,6 @@ def main():
         "bundle": args.bundle.name,
         "port": args.port,
     }
-    flash_lock()
     t0 = time.monotonic()
     use_slots = (
         args.multislot

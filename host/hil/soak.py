@@ -349,7 +349,10 @@ def block_writes():
 
 
 def writes_kb(before, after):
-    """KiB written between two block_writes() readings, over all devices."""
+    """KiB written between two block_writes() readings, over all devices; "" (not measured) when there were none to
+    read: a host with no /sys/block (macOS, Windows) writes nothing it can be held to, not 0 KiB."""
+    if not before:
+        return ""
     return sum(max(0, after.get(d, 0) - n) for d, n in before.items()) // 2
 
 
@@ -677,11 +680,17 @@ def summary(session_dir):
             f"- **Yield checks later than the bound:** {len(meta['late_yield_checks_s'])} "
             f"(longest {max(meta['late_yield_checks_s'])} s)"
         )
-    kb = sum(int(_num(r.get("disk_write_kb")) or 0) for r in rows)
-    lines.append(
-        f"- **Written to persistent storage during the session:** {kb} KiB "
-        f"(whole host, all writers: {', '.join(meta.get('disks', [])) or 'no disks seen'})"
-    )
+    if meta.get("disks"):
+        kb = sum(int(_num(r.get("disk_write_kb")) or 0) for r in rows)
+        lines.append(
+            f"- **Written to persistent storage during the session:** {kb} KiB "
+            f"(whole host, all writers: {', '.join(meta['disks'])})"
+        )
+    else:
+        lines.append(
+            "- **Written to persistent storage during the session:** not measured (no block devices to read here: "
+            "it reads Linux's /sys/block)"
+        )
     return "\n".join(lines) + "\n"
 
 

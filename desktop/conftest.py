@@ -24,7 +24,12 @@ import pytest
 
 REPO = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO / "host"))
-from hidgamepad import drain, open_dut, read_after  # noqa: E402  -- desktop/, on pythonpath
+from hidgamepad import (  # noqa: E402  -- desktop/, on pythonpath
+    board_addr,
+    drain,
+    open_dut,
+    read_after,
+)
 from observe import OBS  # noqa: E402  -- desktop/, on pythonpath
 
 from hil.hidraw import HIL_PID, HIL_VID  # noqa: E402
@@ -313,7 +318,7 @@ def sdlpad(dut, device_name):
     # The board's controls at rest when SDL opens it, so sdlgamepad.hats_at_open() is what a game sees untouched.
     dut.reset()
     sdlgamepad.init()
-    j = sdlgamepad.find(HIL_VID, HIL_PID, name=device_name)
+    j = sdlgamepad.find(HIL_VID, HIL_PID, name=device_name, addr=board_addr(dut))
     import pygame
 
     OBS.add("sdl.version", ".".join(map(str, pygame.get_sdl_version())))

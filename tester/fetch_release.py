@@ -8,7 +8,13 @@
 It downloads the release's firmware tarball and SHA256SUMS, checks the tarball against the sum, and unpacks it into
 bundles/<tag>/ (gitignored), where tester/flash.py, the desktop suite's --bundle and HIL Desktop's Flash list find
 it. Then it prints each bundle's path, board and profile. Python's standard library only, no gh or git: it runs on a
-fresh Windows box. Set $GITHUB_TOKEN if the unauthenticated API rate limit (60 an hour) gets in the way.
+fresh Windows box. Set $GITHUB_TOKEN if the unauthenticated API rate limit (60 an hour) gets in the way: it goes to
+api.github.com only, never to the download hosts.
+
+An install is all or nothing: it unpacks next to the destination, then swaps it in, holding tester/flash.py's flash
+lock so no flash reads a bundle mid-swap. The destination records which release it holds (.fetch_release.json), and
+is reused only for that same repo and tag. A directory fetch_release didn't make is never deleted: pick another
+--dest.
 
 A release bundle is a rig build: it advertises as `HILpad <board>`, and its C3 and S3 builds talk on the UART pins,
 not the USB-C port. On a desk board, rename it after flashing (`NAME HILwin esp32dev` on the serial console: kept
@@ -26,9 +32,14 @@ import sys
 import tarfile
 import tempfile
 import urllib.error
+import urllib.parse
 import urllib.request
 
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+from flash import flash_lock  # noqa: E402  -- tester/, stdlib only
+
 REPO = pathlib.Path(__file__).resolve().parent.parent
+MARK = ".fetch_release.json"  # in the destination: the release it holds, written last
 GITHUB_REPO = "LeeNX/ESP32-BLE-Gamepad-HIL"
 ASSET_PREFIX = "esp32-ble-gamepad-hil-firmware-"
 TOP = "firmware-bundles/"
@@ -37,7 +48,10 @@ TOP = "firmware-bundles/"
 def _request(url, accept):
     headers = {"Accept": accept, "User-Agent": "esp32-ble-gamepad-hil-fetch-release"}
     token = os.environ.get("GITHUB_TOKEN")
-    if token:
+    # The token is for the API's rate limit: only to api.github.com over https, not to the asset URLs (github.com,
+    # then a redirect to a storage host).
+    u = urllib.parse.urlsplit(url)
+    if token and u.scheme == "https" and u.hostname == "api.github.com":
         headers["Authorization"] = f"Bearer {token}"
     return urllib.request.Request(url, headers=headers)
 
@@ -92,6 +106,45 @@ def unpack(tarball, dest):
                 shutil.copyfileobj(src, out)
 
 
+def held(dest):
+    """What fetch_release recorded in `dest` (a dict), {} if dest is empty or missing, None if dest is a directory
+    fetch_release didn't make (or a file)."""
+    if not dest.exists():
+        return {}
+    if not dest.is_dir():
+        return None
+    try:
+        return json.loads((dest / MARK).read_text())
+    except (OSError, ValueError):
+        return {} if not any(dest.iterdir()) else None
+
+
+def install(tarball, dest, mark):
+    """Unpack into a staging directory beside `dest`, record `mark` there, then swap it in for `dest` under the
+    flash lock. Interrupted, it leaves `dest` as it was (a staging directory is removed, or left with no MARK)."""
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    stage = pathlib.Path(tempfile.mkdtemp(prefix=f".{dest.name}.partial-", dir=dest.parent))
+    try:
+        unpack(tarball, stage)
+        (stage / MARK).write_text(json.dumps(mark, indent=2) + "\n")
+        lock = (
+            flash_lock()
+        )  # no flash between its checks and esptool's reads while the tree changes
+        try:
+            old = None
+            if dest.exists():
+                old = dest.with_name(f".{dest.name}.old-{os.getpid()}")
+                dest.rename(old)
+            stage.rename(dest)
+        finally:
+            os.close(lock)
+        if old:
+            shutil.rmtree(old, ignore_errors=True)
+    except BaseException:
+        shutil.rmtree(stage, ignore_errors=True)
+        raise
+
+
 def bundles(root):
     for m in sorted(root.rglob("manifest.json")):
         info = json.loads(m.read_text())
@@ -119,10 +172,22 @@ def main():
     name = f"{ASSET_PREFIX}{tag}.tar.gz"
     if name not in assets or "SHA256SUMS" not in assets:
         sys.exit(f"fetch_release: release {tag} has no {name} and SHA256SUMS")
-    dest = args.dest or REPO / "bundles" / tag
+    dest = (args.dest or REPO / "bundles" / tag).absolute()
+    have = held(dest)
+    if have is None:
+        sys.exit(
+            f"fetch_release: {dest} is there and isn't one fetch_release made (no {MARK}): not touching it; "
+            "remove it yourself or pick another --dest"
+        )
+    same = have.get("repo") == args.repo and have.get("tag") == tag
 
-    if dest.exists() and any(dest.rglob("manifest.json")) and not args.force:
+    if same and not args.force:
         print(f"{tag}: already in {dest} (--force to fetch again)", file=sys.stderr)
+    elif have and not same and not args.force:
+        sys.exit(
+            f"fetch_release: {dest} holds {have.get('repo')} {have.get('tag')}, not {args.repo} {tag}: "
+            "--force to replace it, or pick another --dest"
+        )
     else:
         with tempfile.TemporaryDirectory() as tmp:
             tmp = pathlib.Path(tmp)
@@ -140,9 +205,17 @@ def main():
             got = sha256(tmp / name)
             if got != want:
                 sys.exit(f"fetch_release: {name}: sha256 {got}, SHA256SUMS says {want}")
-            if dest.exists():
-                shutil.rmtree(dest)
-            unpack(tmp / name, dest)
+            install(
+                tmp / name,
+                dest,
+                {
+                    "repo": args.repo,
+                    "tag": tag,
+                    "asset": name,
+                    "sha256": got,
+                    "release_id": rel.get("id"),
+                },
+            )
         print(f"{tag}: checked against SHA256SUMS, unpacked into {dest}", file=sys.stderr)
 
     for path, board, profile in bundles(dest):

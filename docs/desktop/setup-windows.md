@@ -17,8 +17,8 @@ talk to it on the cable you use:
   it to the PC, from a machine that builds ([hardware.md](hardware.md#a-c3-or-s3-on-its-usb-c-port)); copy that
   bundle into `bundles\` too, for re-flashing. A release build flashes fine over USB-C, but then goes silent on it.
 - **A C3 or S3 with a release build** talks on its UART pins instead (UART0; on the C3, GPIO21 TX / GPIO20 RX):
-  wire a 3.3 V USB-serial adapter to them and GND. Flash over USB-C (`flash.py --port <USB-C COM>
-  --console-port <adapter COM>`), then give the suite the adapter's port (`pytest --port=<adapter COM>`), the rig's
+  wire a 3.3 V USB-serial adapter to them and GND. Flash over USB-C (`.venv\Scripts\python ..\tester\flash.py
+  <bundle> --port <USB-C COM> --console-port <adapter COM>`), then give the suite the adapter's port (`pytest --port=<adapter COM>`), the rig's
   layout.
 
 In PowerShell, from nothing to the serial-only tests, then a paired run:
@@ -38,7 +38,7 @@ Get-PnpDevice -Class Ports -PresentOnly            # the board's COM port: look 
 .venv\Scripts\python ..\tester\fetch_release.py --board esp32dev
 .venv\Scripts\python ..\tester\flash.py <bundle> --port COM5
 # a release bundle advertises as "HILpad esp32dev", like the rig's boards: rename yours on the console, then
-# check with NAME? (miniterm: python -m serial.tools.miniterm COM5 115200, then type NAME HILwin esp32dev)
+# check with NAME? (miniterm: .venv\Scripts\python -m serial.tools.miniterm COM5 115200, then type NAME HILwin esp32dev)
 .venv\Scripts\pytest -m serial_only --no-flash --port=COM5 --profile=<the bundle's profile>
 
 # pair once by hand: Settings > Bluetooth & devices > Add device > Bluetooth > the name pair-assist prints
@@ -120,12 +120,16 @@ Two kinds, for two jobs:
       Write-Warning "$pwsh is missing: DefaultShell not set. Is pwsh a per-user install? Check: Get-Command pwsh -All"
   }
 
-  # Confirm the Firewall rule is configured. It should be created automatically by setup. Run the following to verify
-  if (!(Get-NetFirewallRule -Name "OpenSSH-Server-In-TCP" -ErrorAction SilentlyContinue)) {
-      Write-Output "Firewall Rule 'OpenSSH-Server-In-TCP' does not exist, creating it..."
+  # Confirm the Firewall rule is there and on. Setup creates it, but an existing rule can be disabled
+  $rule = Get-NetFirewallRule -Name "OpenSSH-Server-In-TCP" -ErrorAction SilentlyContinue
+  if (!$rule) {
+      Write-Output "Firewall rule 'OpenSSH-Server-In-TCP' does not exist, creating it..."
       New-NetFirewallRule -Name 'OpenSSH-Server-In-TCP' -DisplayName 'OpenSSH Server (sshd)' -Enabled True -Direction Inbound -Protocol TCP -Action Allow -LocalPort 22
+  } elseif ($rule.Enabled -ne 'True' -or $rule.Action -ne 'Allow') {
+      Write-Output "Firewall rule 'OpenSSH-Server-In-TCP' is off or blocks: enabling it as allow..."
+      Set-NetFirewallRule -Name 'OpenSSH-Server-In-TCP' -Enabled True -Action Allow
   } else {
-      Write-Output "Firewall rule 'OpenSSH-Server-In-TCP' has been created and exists."
+      Write-Output "Firewall rule 'OpenSSH-Server-In-TCP' exists and allows port $(($rule | Get-NetFirewallPortFilter).LocalPort)."
   }
   ```
 
@@ -170,7 +174,7 @@ e2e  p50  6.4  p90  7.3  p99 14.3  max 21.9 (ms)
 Windows granted a 7.5 ms connection interval, the shortest BLE allows, so a press reaches the host within about one
 interval, and the tail stays under 22 ms. For comparison: the Mac's first run (esp32dev, 30 ms interval) had p50 23
 ms, p99 173 ms ([findings-macos.md](findings-macos.md)), and the Mac's C3 soaks see 15 or 30 ms intervals, button
-p50 16-22 ms. One run, one board: a soak on the PC (not yet possible, see What works) would show the spread.
+p50 16-22 ms. One run, one board: soaks on the PC show the spread. A soak started by hand works ([An ad-hoc soak](#an-ad-hoc-soak), below); unattended soaks (`unattended.py`, a scheduled task) don't run on Windows yet.
 
 ## An ad-hoc soak
 

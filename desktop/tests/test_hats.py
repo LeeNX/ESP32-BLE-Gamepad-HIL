@@ -63,7 +63,9 @@ def _hatcfg(dut, sdlpad):
 def test_hats_centred_at_open(_hatcfg, sdlpad, request):
     """With the board's hats centred, SDL reads every hat centred from the moment it opens the joystick: what a
     game sees before the player touches a hat."""
-    if sdlgamepad.dinput_pov_bug(sdlpad):
+    if (
+        sdlgamepad.dinput_pov_bug(sdlpad) and _hatcfg["hats"] > 1
+    ):  # hat 1 reads right: a one-hat profile passes
         request.applymarker(
             pytest.mark.xfail(
                 strict=True,

@@ -83,15 +83,34 @@ def _guid_vid_pid(vid, pid):
     return f"{vid & 0xFF:02x}{vid >> 8:02x}", f"{pid & 0xFF:02x}{pid >> 8:02x}"
 
 
-def find(vid, pid, name=None, timeout=10.0):
+def _lone_hid_is(vid, pid, addr):
+    """True if the board at Bluetooth address `addr` is the only HID gamepad with this VID/PID hidapi lists, and the
+    OS has HID devices for that address (hostos.hid_paths): then a lone SDL joystick with the VID/PID is that board,
+    not another one bonded here while the board is linked to some other host. False when it can't be told."""
+    if not addr:
+        return False
+    paths = hostos.hid_paths(addr)
+    if not paths:
+        return False
+    try:
+        import hid
+    except ImportError:
+        return False
+    pads = {e["path"] for e in hid.enumerate(vid, pid) if (e["usage_page"], e["usage"]) == (1, 5)}
+    return len(pads) == 1 and pads <= paths
+
+
+def find(vid, pid, name=None, timeout=10.0, addr=None):
     """The SDL Joystick for VID/PID (open), or None. Retries -- a fresh
     bond can take a moment to enumerate.
 
     Several bonded boards share the VID/PID: with `name` (the advertised name),
     only the one joystick SDL names after it counts -- never another board's.
-    Without a name, a VID/PID match counts only if it's the only one; so does
-    one with a name where SDL names the device without its HID strings (Windows).
-    Two boards paired to a Windows PC: refused, as SDL can't tell them apart."""
+    Without a name, a VID/PID match counts only if it's the only one. Where SDL
+    names the device without its HID strings (Windows), a lone VID/PID match
+    counts only if the board's Bluetooth address `addr` (ADDR?) shows it's the
+    board (_lone_hid_is). Two boards paired to a Windows PC: refused, as SDL
+    can't tell them apart."""
     want_vid, want_pid = _guid_vid_pid(vid, pid)
     end = time.time() + timeout
     while time.time() < end:
@@ -111,9 +130,15 @@ def find(vid, pid, name=None, timeout=10.0):
             if len(named) == 1:
                 return _opened(named[0])
             # Windows names a HID gamepad after its layout ("8 axis 64 button device with hat switch"), without the
-            # board's strings, so no name can match there. Then, and only then, a lone VID/PID match counts. Where
-            # SDL does carry the strings (macOS: "LeeNX-HIL HILmac c3"), a name that doesn't match is another board.
-            if not named and len(matches) == 1 and MANUFACTURER not in matches[0].get_name():
+            # board's strings, so no name can match there. Then, and only then, a lone VID/PID match counts, if the
+            # OS's HID devices say it's this board (by address). Where SDL does carry the strings (macOS: "LeeNX-HIL
+            # HILmac c3"), a name that doesn't match is another board.
+            if (
+                not named
+                and len(matches) == 1
+                and MANUFACTURER not in matches[0].get_name()
+                and _lone_hid_is(vid, pid, addr)
+            ):
                 return _opened(matches[0])
         elif len(matches) == 1:
             return _opened(matches[0])

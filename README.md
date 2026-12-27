@@ -272,7 +272,7 @@ The Linux rig asserts against `evdev` / BlueZ / `hidraw`. The **portable
 slice** lives in [`desktop/`](desktop/): the checks that ride the `hil_runner`
 USB-serial channel, plus what a game sees through SDL and hidapi. It imports
 the rig's own `hil.serialdev` / `hil.hidraw` and `firmware/golden/`.
-Green on macOS, not yet run on Windows. The first BLE pairing is done once: on
+Green on macOS; on Windows, tried on one PC by hand (one C3, `default`). The first BLE pairing is done once: on
 macOS `desktop/pair-assist.py --auto` makes it with no clicks, on Windows by hand
 in Settings. Status and a TL;DR per OS: [`desktop/README.md`](desktop/README.md);
 setup pages per OS and the rest in [`docs/desktop/`](docs/desktop/).
@@ -288,22 +288,23 @@ gamepad back, and in what the host has to be:
 - **The desktop testers** read what an **app** on macOS or Windows gets (SDL, hidapi, the OS's Bluetooth stack,
   Unity). They need a **signed-in desktop session**, because Bluetooth HID input, permission grants and pairing
   dialogs live there.
-- **Windows is in progress**: its column says what's expected. CI imports and collects the desktop suite on
-  Windows, but nothing in that column has run on a PC yet ([docs/desktop/setup-windows.md](docs/desktop/setup-windows.md)).
+- **Windows is in progress**: CI imports and collects the desktop suite on Windows, and one PC has run it by hand
+  (a C3 on `default`: serial-only, `hid`, `gatt`, `sdl`, `latency` and a soak). Where its column says "not yet run",
+  that's what's expected ([docs/desktop/setup-windows.md](docs/desktop/setup-windows.md)).
 
 A firmware bug shows on every host. A gap on only one is that OS's HID stack.
 
 | Area | Linux rig (`host/tests/`) | macOS desktop (`desktop/tests/`) | Windows desktop (`desktop/tests/`, in progress) |
 |---|---|---|---|
-| Buttons, axes, hats | evdev | SDL (what a game sees), plus raw input reports through hidapi | the same tests, SDL over RawInput / WGI; not yet run |
-| HID descriptor, config | `RMAP?` against the golden, and the copy the kernel received over GATT | `RMAP?` against the golden (serial only) | the same serial-only tests; not yet run |
-| Device Info, PnP, Battery | GATT through BlueZ / D-Bus, `upower` | GATT through bleak / CoreBluetooth | GATT through bleak / WinRT; not yet run |
+| Buttons, axes, hats | evdev | SDL (what a game sees), plus raw input reports through hidapi | the same tests; SDL reads it through DirectInput: ✅ on one PC, hats 2-4 "up" until first moved (an SDL2 bug, strict xfail) |
+| HID descriptor, config | `RMAP?` against the golden, and the copy the kernel received over GATT | `RMAP?` against the golden (serial only) | the same serial-only tests: ✅ on one PC |
+| Device Info, PnP, Battery | GATT through BlueZ / D-Bus, `upower` | GATT through bleak / CoreBluetooth | GATT through bleak / WinRT: ✅ on one PC; Settings shows the battery level |
 | Feature Report (`specials`) | hidraw ioctls; the last byte is lost (strict xfail) | hidapi; the full length round-trips | hidapi; unknown |
 | Output Report (`specials`) | hidraw `write()` | not tested yet (a GATT client can't reach the HID service; hidapi should) | not tested yet |
 | Special buttons, axis ranges, the 128-button ceiling | ✅ | no | no |
 | Link and pairing | pairs in the run (`bluetoothctl`), checks the input nodes | bonds once (`pair-assist.py`, `--auto` with no clicks), checks the link is up | bonds once by hand in Settings; no `--auto` or `--forget` yet |
 | Board diagnostics (`STATS?`, LED, temperature) | ✅ | no | no |
-| Latency | kernel evdev timestamps: compare across rigs | hidapi reads in userspace, a few ms slower and noisier: compare on the same Mac only | hidapi reads, as on the Mac; not yet measured |
+| Latency | kernel evdev timestamps: compare across rigs | hidapi reads in userspace, a few ms slower and noisier: compare on the same Mac only | hidapi reads, as on the Mac: one C3 at 7.5 ms, p50 6.4 ms, p99 14.3 ms |
 | Unity Input System | no (Unity's Linux player reads evdev) | ✅ with a probe build | needs a Windows probe build; the host where hats in one collection mirror ([ESP32-BLE-Gamepad#364](https://github.com/lemmingDev/ESP32-BLE-Gamepad/pull/364)) |
 | SInput (`sinput`): IMU, rumble, RGB, player LED, touchpad | `tester/sinput_hil.py`, `tester/sdl3_compare.py`, Bluepad32 ([docs/sinput.md](docs/sinput.md)); they report gaps but don't fail | `-m sinput` (`desktop/tests/test_sinput.py`, the SDL3 probe): the same steps, outputs and known gaps as `sdl3_compare.py`'s `hidapi` column; a known gap is an xfail | needs a Windows build of the SDL3 probe |
 | Rumble on a generic descriptor | none, and `test_sdl_report.py` checks it stays that way | none (`test_rumble.py`) | unknown (`test_rumble.py`, not yet run) |
@@ -315,7 +316,7 @@ A firmware bug shows on every host. A gap on only one is that OS's HID stack.
 | Linux evdev | 64 (the ceiling is ~79) | 7 (`s2` gets no code) | 1 (`ABS_HAT0`, driven by the last hat) |
 | SDL on Linux (built on evdev, with a guessed mapping) | 22 | 2 | 0 |
 | SDL on macOS (IOKit, `SDL_JOYSTICK_MFI=0`) | 64 | 8 | 4, in reverse order |
-| SDL on Windows | not yet run | not yet run | not yet run |
+| SDL on Windows (DirectInput, pygame-ce 2.5.8 / SDL2) | 64 | 8 | 4; hats 2-4 read "up" until first moved (SDL2 bug) |
 
 So a game on macOS can get everything in the descriptor, and a Linux game through SDL gets a fraction of it.
 
@@ -327,7 +328,7 @@ So a game on macOS can get everything in the descriptor, and a Linux game throug
 | Firmware | flashed in the run, the whole profile × board matrix | `--no-flash`: whatever is on the board; re-flash by hand | as on the Mac (`tester/flash.py`, tried on a PC); `tester/fetch_release.py` gets a release's bundles, as the PC can't build |
 | Repeatable | yes: a clean bond each run, a rig lock, the same hosts | a kept bond; a profile change needs a re-pair | a kept bond, as on the Mac; a re-pair is by hand |
 | Needs | a headless Linux host, root once (`tester/bootstrap-host.sh`) | a Mac with Accessibility, Input Monitoring and Bluetooth granted to the venv's Python | a Windows 10/11 PC with Python 3.13, signed in; OpenSSH Server and RustDesk to work on it remotely |
-| Misses | what macOS/Windows apps see; Unity | the kernel-level checks, Output Report, SInput through a kernel driver | what the Mac misses, and for now unattended runs, the soak and SInput |
+| Misses | what macOS/Windows apps see; Unity | the kernel-level checks, Output Report, SInput through a kernel driver | what the Mac misses, and for now unattended runs (a soak runs by hand) and SInput |
 
 #### Long runs and quick checks
 
