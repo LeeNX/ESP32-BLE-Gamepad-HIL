@@ -463,8 +463,8 @@ def _report_size(dut):
 
 def _open(hid, dut, name):
     """The board's HID device by the VID/PID its profile presents (CONFIG?), with a press shown to arrive as
-    report_format says; skips if not, naming what did arrive. Not conftest's `hidgamepad`, which looks for the
-    default VID/PID: `sinput` presents its own. By the board's address only, as recovery opens it (open_mine): a board
+    report_format says; skips if not, naming what did arrive. Not conftest's `hidgamepad`, which goes by
+    name: by the board's address only, as recovery opens it (open_mine): a board
     that gives none (`ADDR?`, hil_runner since v0.10.0) isn't soaked. Returns (handle, ids, format, address, what was
     opened, for session.json)."""
     try:

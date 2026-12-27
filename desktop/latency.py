@@ -25,7 +25,7 @@ Good for regression / same-box comparison, not for absolute air-time.
 import statistics
 import time
 
-from hidgamepad import BUTTON_BYTE, button_bytes
+from hidgamepad import BUTTON_BYTE, button_bytes, sinput_buttons
 
 from hil.serialdev import SerialError  # ../host is on pytest's pythonpath
 
@@ -67,12 +67,17 @@ def _button_down(report, button):
     return bool(field & (1 << (button - 1)))
 
 
+def _sinput_button_down(report, button):
+    return button in sinput_buttons(report)
+
+
 def button_latency(dut, dev, n=100, button=1, settle=0.03, timeout_ms=400):
     """`n` press/release transitions of `button`; for each, wait (blocking
     hidapi read) for the first report that reflects the new state.
 
     Returns {n, dropped, ble: stats, e2e: stats}.
     """
+    down = _sinput_button_down if dut.config().get("profile") == "sinput" else _button_down
     dev.set_nonblocking(True)
     while dev.read(64):  # clear any queued reports
         pass
@@ -95,7 +100,7 @@ def button_latency(dut, dev, n=100, button=1, settle=0.03, timeout_ms=400):
                 dropped += 1
                 break
             r = dev.read(64, budget_ms)
-            if r and _button_down(bytes(r), button) == want_down:
+            if r and down(bytes(r), button) == want_down:
                 t_report = time.perf_counter()
                 ble.append((t_report - t_sent) * 1000)
                 e2e.append((t_report - t0) * 1000)

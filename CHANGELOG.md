@@ -28,6 +28,10 @@ What a bump means:
 
 - **Desktop suite on a `specials` board (macOS).** The Feature Report tests failed when macOS returned the payload
   without the report ID in front, and the SDL shape test didn't count the special buttons SDL adds (23, not 16).
+- **Desktop suite on a `sinput` board: the SDL and raw HID tests run.** They looked for the other profiles' USB ID, so
+  the button, axis and rumble tests skipped, and the raw HID ones could open another board bonded to the same host. The
+  ID now comes from the board (`CONFIG?`), buttons are checked in SInput's order (`-m latency` too), and a new test
+  covers the d-pad.
 
 ## [0.18.0] — 2026-12-27
 

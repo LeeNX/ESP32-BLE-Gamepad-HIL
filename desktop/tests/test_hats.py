@@ -18,6 +18,8 @@ import pytest
 
 pytestmark = pytest.mark.sdl
 
+from hil import sinput_bits  # noqa: E402
+
 sdlgamepad = pytest.importorskip("sdlgamepad", exc_type=ImportError)
 
 # firmware HAT <idx> <v>  ->  SDL get_hat() (x, y)   (v: 0=centre, 1=N, CW to 8=NW)
@@ -50,9 +52,11 @@ def _unstick_hats(dut, sdlpad, n):
     _unstuck.add(sdlpad.get_instance_id())
 
 
-@pytest.fixture(autouse=True)
+@pytest.fixture
 def _hatcfg(dut, sdlpad):
     cfg = dut.config()
+    if cfg["profile"] == "sinput":
+        pytest.skip("SInput's d-pad is buttons, not a hat: test_sinput_dpad_is_buttons")
     if not cfg["hats"]:
         pytest.skip(f"profile {cfg['profile']!r} has no hats (use default / maxfeat)")
     dut.reset()
@@ -125,3 +129,21 @@ def test_hats_are_one_to_one(_hatcfg, dut, sdlpad):
         idx = moved.pop()
         assert idx not in driven.values(), f"fw hats {driven} and {fw_hat} both drive SDL hat {idx}"
         driven[fw_hat] = idx
+
+
+def test_sinput_dpad_is_buttons(dut, sdlpad):
+    """`sinput`: HAT 1 drives SInput's four d-pad buttons, two of them on a diagonal. SDL2, with no SInput driver,
+    shows them as plain buttons and no hat."""
+    cfg = dut.config()
+    if cfg["profile"] != "sinput":
+        pytest.skip(f"profile {cfg['profile']!r} has real hats or none (--profile sinput)")
+    dut.reset()
+    sdlgamepad.settle()
+    assert sdlpad.get_numhats() == 0
+    for direction, (x, y) in DIR_TO_XY.items():
+        names = {1: ["up"], -1: ["down"], 0: []}[y] + {1: ["right"], -1: ["left"], 0: []}[x]
+        want = {sinput_bits.DPAD_BIT[n] + 1 for n in names}
+        dut.hat(1, direction)
+        down = sdlgamepad.wait_until(lambda: sdlgamepad.buttons(sdlpad), want)
+        assert down == want, f"HAT 1 {direction}: SDL saw {down}, want {want} ({names})"
+    dut.hat(1, 0)

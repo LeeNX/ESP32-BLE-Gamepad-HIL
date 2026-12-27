@@ -33,6 +33,10 @@ Dated where it was measured; newer macOS or library versions may differ.
 - **Special buttons**: SDL adds one button per special after the numbered ones, except `menu` (Generic Desktop 0x86,
   System App Menu), which it doesn't show: `specials` is 16 + 7 = 23 buttons (2026-12-27, SDL 2.32.10).
   `test_buttons.py` pins that.
+- **`sinput` through SDL2** (pygame, no SInput driver): SInput's 32-bit button field as 32 plain buttons in SInput's
+  order (`host/hil/sinput_bits.py`), the d-pad among them, 6 axes and no hat. SDL3 is what decodes it (`-m sinput`).
+- **One opener at a time on `sinput`**: while Python's hidapi has the board open, SDL3's SInput driver opens nothing
+  (2026-12-27), so the suite closes its raw HID device before the `-m sinput` tests.
 - SDL normalises any HID logical range to `[−1.0, +1.0]`.
 
 So SDL is a *cleaner* view than evdev here. A raw `pyobjc-IOKit` backend would

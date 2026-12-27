@@ -11,9 +11,8 @@ already a dependency for -m hid -- standing in for the rig's Linux-only
 """
 
 import pytest
-from hidgamepad import open_dut
+from hidgamepad import open_dut, usb_ids
 
-from hil.hidraw import HIL_PID, HIL_VID
 from hil.serialdev import ConnectionTimeoutError
 
 pytestmark = pytest.mark.hid
@@ -47,7 +46,7 @@ def feat(dut, device_name):
 
     hid = pytest.importorskip("hid", reason="pip install hidapi")
     try:
-        h = open_dut(hid, HIL_VID, HIL_PID, device_name)
+        h = open_dut(hid, *usb_ids(cfg), device_name)
     except OSError as e:
         pytest.skip(f"can't open the DUT HID device ({e}) -- bonded?")
     yield h, cfg["feat"], rid

@@ -29,10 +29,10 @@ from hidgamepad import (  # noqa: E402  -- desktop/, on pythonpath
     drain,
     open_dut,
     read_after,
+    usb_ids,
 )
 from observe import OBS  # noqa: E402  -- desktop/, on pythonpath
 
-from hil.hidraw import HIL_PID, HIL_VID  # noqa: E402
 from hil.serialdev import ConnectionTimeoutError, SerialDev, SerialError  # noqa: E402
 
 GOLDEN_DIR = REPO / "firmware" / "golden"
@@ -220,13 +220,16 @@ def _has_sweep(d):
         found = found or ("BATTERY" in line and "SWEEP" in line)
 
 
-@pytest.fixture(scope="session")
+@pytest.fixture(scope="module")
 def hidgamepad(dut, device_name):
     """The DUT's HID device opened for raw input reports (hidapi).
 
     Skips unless the board is bonded to this host (`pair-assist.py`) and its
     reports actually reach us -- on macOS that can need Input Monitoring granted
     to this Python (System Settings > Privacy & Security > Input Monitoring).
+
+    Closed after each test file, not at the end of the session: while hidapi has the device open on macOS, SDL3's
+    SInput driver can't open it, and every `-m sinput` test would skip.
     """
     hid = pytest.importorskip("hid", reason="pip install hidapi")
 
@@ -235,7 +238,7 @@ def hidgamepad(dut, device_name):
         pytest.skip("board not bonded/connected -- run  python pair-assist.py --port <port>  first")
 
     try:
-        h = open_dut(hid, HIL_VID, HIL_PID, device_name)
+        h = open_dut(hid, *usb_ids(dut.config()), device_name)
     except OSError as e:
         OBS.add("hid.open", f"failed: {e}")
         pytest.skip(f"can't open the DUT HID device ({e}) -- bonded? Input Monitoring granted?")
@@ -329,7 +332,7 @@ def sdlpad(dut, device_name):
     # The board's controls at rest when SDL opens it, so sdlgamepad.hats_at_open() is what a game sees untouched.
     dut.reset()
     sdlgamepad.init()
-    j = sdlgamepad.find(HIL_VID, HIL_PID, name=device_name, addr=board_addr(dut))
+    j = sdlgamepad.find(*usb_ids(dut.config()), name=device_name, addr=board_addr(dut))
     import pygame
 
     OBS.add("sdl.version", ".".join(map(str, pygame.get_sdl_version())))
