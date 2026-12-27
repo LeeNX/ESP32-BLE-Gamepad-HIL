@@ -97,6 +97,10 @@ What a bump means:
   from the wrong slot when it opens the joystick, so they read "up" until first moved (fixed in SDL 3.4.12, not in
   SDL2). New `test_hats_centred_at_open` pins it (strict `xfail` where `sdlgamepad.dinput_pov_bug()` applies), and
   there the direction tests move each hat once first.
+- **Soak sessions on Windows** (`desktop/hostos/windows.py`, `desktop/soak/test_desktop_soak.py`). `hostos.hid_paths`
+  and `hid_entries` find the board's HID devices by its address, which Windows puts in the device path, and the soak
+  no longer skips there. The first session, by hand (10 min, over SSH): button / axis / hat p50 6.4 / 6.7 / 6.8 ms,
+  nothing dropped, kept-bond reconnects 2/2 (median 0.8 s), battery read-back 10/10.
 
 - **Soak cycles record the connection's parameters** (`host/hil/soakcycle.py`, `host/hil/soak.py`). Each row of
   `soak.csv` gains `peer_interval_ms`, `peer_latency` and `peer_timeout_ms` from `PEERINFO?`, sampled with `STATS?`

@@ -67,10 +67,10 @@ only part done:
 | `-m gatt` | ✅ tried: passed, over SSH (bleak warns that a WinRT call it makes is deprecated) |
 | `-m sdl` | ✅ tried: passed, and 1 xfail for an SDL2 DirectInput bug (hats 2-4 read "up" until first moved); with pygame-ce 2.5.8 under Smart App Control ([below](#-m-sdl-on-windows)) |
 | `-m latency` | ✅ tried: 3 passed, over SSH; button press to hidapi read p50 6.4 ms, p99 14.3 ms ([below](#latency)) |
-| Finding the board's HID device by its address | not done: the soak skips, and pair-assist doesn't check for the HID device |
+| Finding the board's HID device by its address | ✅ `hostos.windows.hid_paths`: Windows puts the address in the HID device path (`..._983dae522d9a#...`); pair-assist's HID-device check uses it too (not yet tried) |
 | `-m sinput` | needs an sdl3-sinput-probe build for Windows (`--sdl3-probe=`) |
 | `-m unity` | needs a Windows build of the Unity probe; this is the lane where hats mirror on Windows |
-| Soak sessions | not yet (needs the HID lookup above) |
+| Soak sessions | ✅ tried, by hand ([below](#an-ad-hoc-soak)): 10 min, 10 cycles, no input dropped, 2/2 reconnects |
 | Unattended runs | not yet: no Task Scheduler setup, and results shipping uses rsync, which Windows doesn't have |
 | HIL Desktop (`hilgui.py`) | macOS only: it manages launchd agents and macOS settings |
 
@@ -171,6 +171,31 @@ Windows granted a 7.5 ms connection interval, the shortest BLE allows, so a pres
 interval, and the tail stays under 22 ms. For comparison: the Mac's first run (esp32dev, 30 ms interval) had p50 23
 ms, p99 173 ms ([findings-macos.md](findings-macos.md)), and the Mac's C3 soaks see 15 or 30 ms intervals, button
 p50 16-22 ms. One run, one board: a soak on the PC (not yet possible, see What works) would show the spread.
+
+## An ad-hoc soak
+
+`unattended.py` doesn't run on Windows yet, so a soak session is started the way it starts one, by hand. From
+`desktop\`, with the board linked:
+
+```powershell
+$out = "results\unattended\$env:COMPUTERNAME-<board>-adhoc-$(Get-Date -Format yyyyMMddTHHmmss)"
+New-Item -ItemType Directory -Force $out | Out-Null
+$env:HIL_SOAK_DIR = $out; $env:HIL_SOAK_RUNS = "1"; $env:HIL_SOAK_RUN_S = "600"   # one 10-minute run
+$env:HIL_SOAK_USER_IDLE_S = "0"   # don't stop for someone at the PC (over SSH it reads the SSH session anyway)
+.venv\Scripts\python -m pytest soak/test_desktop_soak.py --no-flash --port=COM6 --profile=default -p no:cacheprovider -q -rs -s
+```
+
+`summary.md` in that directory has the session. The first one, on 2026-12-27 over SSH (the C3, `default`):
+
+| input | p50 (ms) | p99 worst (ms) | dropped |
+|---|---|---|---|
+| button | 6.4 | 22.6 | 0 |
+| axis | 6.7 | 27.7 | 0 |
+| hat | 6.8 | 37.2 | 0 |
+
+10 cycles in 10 minutes, at 7.5 ms / latency 0 / timeout 6000 ms in every cycle; kept-bond reconnects 2/2, median
+0.8 s, worst 1.0 s (the board drops the link, Windows brings the bonded link back by itself); battery read-back over
+GATT 10/10; free heap flat. Its `session.json` has no start time or commit, which `unattended.py` writes.
 
 ## `-m sdl` on Windows
 

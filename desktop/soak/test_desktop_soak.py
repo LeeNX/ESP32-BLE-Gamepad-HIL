@@ -537,7 +537,7 @@ def _open(hid, dut, name):
 
 
 def test_desktop_soak(dut, device_name):
-    if hostos.NAME != "macos":
+    if hostos.NAME not in ("macos", "windows"):
         pytest.skip(
             f"the desktop soak hasn't run on {hostos.NAME} yet (hostos.{hostos.NAME} has no HID lookup)"
         )
