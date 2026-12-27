@@ -65,7 +65,7 @@ only part done:
 | Battery level | ✅ tried: Settings shows it, and follows the board's battery sweep (`HIL_BATTERY_SWEEP_MS`) |
 | `-m hid` | ✅ tried: passed, over SSH |
 | `-m gatt` | ✅ tried: passed, over SSH (bleak warns that a WinRT call it makes is deprecated) |
-| `-m sdl` | 🟡 tried: 10 passed, 2 hat tests failed (one firmware hat moves three SDL hats); with pygame-ce 2.5.8 under Smart App Control ([below](#-m-sdl-on-windows)) |
+| `-m sdl` | 🟡 tried: 10 passed, 2 hat tests failed, from an SDL2 DirectInput bug (hats 2-4 read "up" until first moved); with pygame-ce 2.5.8 under Smart App Control ([below](#-m-sdl-on-windows)) |
 | `-m latency` | expected to work once paired; not yet tried |
 | Finding the board's HID device by its address | not done: the soak skips, and pair-assist doesn't check for the HID device |
 | `-m sinput` | needs an sdl3-sinput-probe build for Windows (`--sdl3-probe=`) |
@@ -160,7 +160,8 @@ Over SSH, commands run outside the signed-in desktop. Tried on 2026-12-27:
 
 Tried on 2026-12-27 on Windows 11 25H2 (build 26200.10251), Smart App Control on, the C3 paired, `default` profile.
 Three things stood between the PC and `-m sdl`, and a fourth showed up in a full run. The first three are fixed, so
-the full suite gives 39 passed, 2 failed (the hats, item 3), the rest skipped (other profiles, no Unity probe).
+the full suite gives 39 passed, 2 failed (the hats, item 3: an SDL2 bug), the rest skipped (other profiles, no
+Unity probe).
 
 ### 1. A pygame-ce that Smart App Control lets load (fixed: pinned)
 
@@ -204,13 +205,42 @@ another board, as before. **Two boards paired to one PC** are still refused, as 
 that needs a key the HID device has and SDL can see, such as its HID path, through `hostos/windows.py` (the HID
 lookup by address in [What works](#what-works-on-windows-so-far) is the same gap).
 
-### 3. Hats: one firmware hat moves three SDL hats (open)
+### 3. Hats 2-4 read "up" until first moved: an SDL2 bug (open in the suite)
 
-`test_each_hat_all_directions` and `test_hats_are_one_to_one` fail: "fw hat 1 moved SDL hats {1, 2, 3}". The
-`default` profile has 4 hats, and SDL on Windows reports 4, but setting the first moves the last three, and SDL hat
-0 doesn't move. Buttons, axes and rumble pass. This is a Windows finding to look into, in the same place as the hat
-mirroring the Unity lane was planned for (the table above): which SDL joystick driver (RawInput, WGI or DirectInput)
-SDL picks for the board, and what that driver does with several hat switches.
+`test_each_hat_all_directions` and `test_hats_are_one_to_one` fail: "fw hat 1 moved SDL hats {1, 2, 3}". A probe
+that sets one firmware hat at a time and reads SDL and the raw HID report side by side showed:
+
+- **The firmware and the descriptor are right.** In the HID report, the four hats are the last four nibbles, in
+  reverse order as on macOS (firmware hat h is SDL hat `4 - h`), centre `0`, N `1`, E `3`. Windows' own HID parser
+  (`HidP_GetValueCaps`) reads all four the same: logical 1..8, physical 0..315, Null State set, each in its own
+  collection.
+- **SDL maps every hat one to one** and gets every direction right. What is wrong is the rest state: right after
+  SDL opens the joystick, SDL hat 0 is centred, and SDL hats 1-3 read N `(0, 1)` while the report says centre. A hat
+  reads centred once its firmware hat has been moved and released. So "moved {1, 2, 3}" is the moved hat plus two
+  that were never centred.
+- **SDL's DirectInput driver does it.** SDL picks DirectInput for the board, whatever the RawInput, WGI or HIDAPI
+  hints say (the GUID ends in `00`, not a driver's letter). Turned off (`SDL_DIRECTINPUT_ENABLED=0`), WGI takes the
+  board, and reads all hats centred, but gets no input at all, buttons included, for a process with no window in
+  front.
+- **The cause** is SDL2's polled read of the POVs: `state.rgdwPOV[in->ofs - DIJOFS_POV(0)]`. `ofs` is a byte offset,
+  so hat n reads `rgdwPOV[4 * n]`: right for hat 0, and past the four POV slots into the button bytes for hats 1-3.
+  With no buttons down those are 0, which DirectInput means as 0° (north). Changes after that come as buffered
+  events with the right values, hence "right once moved". SDL fixed it in June 2026
+  ([7341f04](https://github.com/libsdl-org/SDL/commit/7341f04a12aa55ee1f412b0074284a41715b63bd), "Fix DirectInput
+  POV handling for devices with extra hats"), in SDL 3.4.12 and later. SDL2's `release-2.32.x` still has the old
+  line, so every pygame-ce (SDL 2.32) has it.
+
+**What it means**: a game built on SDL2 sees hats 2-4 of a multi-hat gamepad held up until first moved, on Windows
+with DirectInput; one on SDL 3.4.12 or later doesn't. It isn't this library's bug, and a one-hat profile
+(`specials`) isn't affected.
+
+**What still needs to change**, to come:
+
+- **The suite**: mark the two failures as this known SDL2 bug on Windows (an `xfail` naming it, as the rig pins its
+  reversed hats), and add a check that hats read centred before their first move, expected to fail under SDL2 on
+  Windows. Moving each hat once before the direction checks would let those run there too.
+- **Upstream**: ask SDL for a backport of 7341f04 to `release-2.32.x`. The SInput lane's SDL3 probe (3.4.22) already
+  has the fix, once there is a Windows build of it.
 
 ### 4. GATT after SDL (fixed: bleak on its own thread)
 
