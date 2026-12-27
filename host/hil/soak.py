@@ -115,6 +115,8 @@ FIELDS = (
     "adv",  # 1 while the board's NimBLE host says it advertises (blank: older firmware)
     "peers",  # hosts on the board's server peer list
     "live",  # those peers that still have a link: below peers = stale entries
+    "adv_refresh",  # advertising-data resends since boot (blank: older firmware)
+    "adv_refresh_err",  # those resends the board's stack refused
     # The live connection's parameters (`PEERINFO?`), sampled with STATS?: the connection this cycle's latency is
     # measured on. A host can hand a board a long peripheral latency, which some controllers (the classic ESP32's)
     # wait out even with a report queued, so one connection's input lags for its whole life.

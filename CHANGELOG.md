@@ -20,6 +20,20 @@ What a bump means:
 
 ### Fixed
 
+- **A board whose advertising lost its name and HID service gets them back within 5 s** (`firmware/src/hil_runner.cpp`).
+  On 2026-12-27 the Mac's S3 failed `test_gatt` in both overnight suite runs ("no BLE advertisement seen") while
+  `STATS?` read `adv=1 peers=1 live=1` and `adv_rescue=0`. It was advertising, but with an empty payload: a scan of
+  every advertiser found an unnamed one at the strongest signal that went away when the board's advertising was
+  stopped (`ALLOW` with a host connected) and came back when it restarted, still empty. NimBLE sends the advertising
+  data to the controller once and a restart doesn't send it again; its copy of the data was intact, and a host reset
+  does send it again, so the payload went missing below NimBLE. The board now sends NimBLE's copy again every 5 s
+  while advertising. `STATS?` gains `adv_refresh=` (resends since boot) and `adv_refresh_err=` (refused), and the
+  MCU-stats and soak CSVs record both.
+- **A firmware build after a commit no longer keeps the previous build's `built=` stamp** (`builder/build.sh`). The
+  stamp comes from `SOURCE_DATE_EPOCH`, an environment variable PlatformIO doesn't track, so a rebuild reused the
+  objects compiled under the old time: the S3 flashed with the fix above first reported main's `built=` time. The
+  builder now passes the time as a build flag too, which PlatformIO does rebuild on, and reads the firmware commit
+  time from the repo it builds rather than the current directory.
 - **A board linked to one host no longer stays dark after another host's connections** (`firmware/src/hil_runner.cpp`).
   On 2026-12-26 the Mac's S3 stayed linked to the Mac but stopped advertising, and its suite run failed all of
   `test_gatt` ("no BLE advertisement seen"). A banned host had connected 67 times since boot, each time dropped by the

@@ -185,6 +185,8 @@ STATS_COLUMNS = (
     "adv",
     "peers",
     "live",
+    "adv_refresh",
+    "adv_refresh_err",
 )
 
 
