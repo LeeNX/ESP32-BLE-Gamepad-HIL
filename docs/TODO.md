@@ -313,6 +313,15 @@ and the SInput lanes cover the SInput-only features. What's left:
   Left: read access to `/srv/hil-results` for the rig's CI user (Ansible).
   The 29 no-link runs on esp32dev since v0.15.0 may still be worth a look on
   their own.
+- [ ] **The release notes call every desktop host a Mac.** `release.yml`
+  hardcodes macOS around the desktop numbers: "under `launchd` on macOS" in
+  the "Desktop runs" section, and "the macOS desktop host(s)" / "the macOS
+  desktop runs" in the "Idle soak" one. A Windows host (`binky-windows`)
+  ships runs too since 2026-12-27, so v0.18.0's notes need that text
+  corrected by hand once published. Fix: say "desktop hosts", and name the OS
+  only from what the reports know (`desktopruns.py`'s host line, from
+  `observations.json`; it came out empty for `binky-windows`). RELEASE.md's
+  soak step says "a macOS desktop host" too.
 - [x] **A macOS soak session, in line with the rig's and the Pi's.** Done:
   one session for every host (`host/hil/soakcycle.py`), driven through a
   link of each host's own: BlueZ (`host/soak/test_idle_soak.py`) and macOS
