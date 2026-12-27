@@ -275,7 +275,8 @@ and the SInput lanes cover the SInput-only features. What's left:
   (rsync on macOS, tar on Windows; the Mac may move to tar later, for one path). binky-windows' key already reaches
   mimir (rrsync refuses non-rsync, as designed). Discussed 2026-12-27; after #208 and #209. 2026-12-27: the receiver,
   the tar transport and their tests are in; the copy target's key line for binky-windows is the next step there.
-- [~] **Unity lane on the desktop tester (`-m unity`).** What a Unity game
+- [ ] **Unity lane on the desktop tester (`-m unity`).** Parked until there is
+  a (free) Unity developer licence. What a Unity game
   makes of the descriptor, for
   [ESP32-BLE-Gamepad#364](https://github.com/lemmingDev/ESP32-BLE-Gamepad/pull/364)
   (8-bit hats crash Input System < 1.20; hats in one collection mirror on

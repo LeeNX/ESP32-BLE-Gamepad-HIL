@@ -11,7 +11,8 @@ Dated where it was measured; newer macOS or library versions may differ.
   [`host/tests/test_feature_report.py`](../../host/tests/test_feature_report.py) with hidapi's get/send_feature_report standing in for the rig's hidraw
   ioctls): the rig's strict-xfail last-byte truncation does *not* reproduce here. The full length round-trips clean
   on macOS's native HID stack, so that one is a Linux/hidraw (or BlueZ) transport quirk, not a firmware bug.
-  `specials` profile only (no Feature Report on `local`).
+  `specials` profile only (no Feature Report on `local`). hidapi documents the report ID as the reply's first byte, but
+  here the reply was the bare 16-byte payload (2026-12-27, macOS 27.3, hidapi 0.15.0, C3); the test takes either.
 - **GATT reads** (`-m gatt`, `gatt.py`, bleak over CoreBluetooth): Device Info, PnP and Battery read fine even on an
   already-bonded, HID-owned device, but the HID service itself (0x1812: Feature/Input/Output Report) is *not*
   exposed to a generic GATT client. macOS hands that one service to its own Bluetooth HID stack once a HID-class
@@ -29,6 +30,9 @@ Dated where it was measured; newer macOS or library versions may differ.
   `Usage(Slider)`, `s2`, a strict xfail on the rig).
 - **Buttons**: SDL exposes all 64 on `default`, one-to-one — no ~79-code
   ceiling like the Linux gamepad keycode block.
+- **Special buttons**: SDL adds one button per special after the numbered ones, except `menu` (Generic Desktop 0x86,
+  System App Menu), which it doesn't show: `specials` is 16 + 7 = 23 buttons (2026-12-27, SDL 2.32.10).
+  `test_buttons.py` pins that.
 - SDL normalises any HID logical range to `[−1.0, +1.0]`.
 
 So SDL is a *cleaner* view than evdev here. A raw `pyobjc-IOKit` backend would

@@ -20,10 +20,14 @@ pytestmark = pytest.mark.hid
 
 
 def _get_feature(h, rid, length):
-    """hidapi's get_feature_report(report_num, max_length) fills the buffer
-    with the report ID first (max_length counts it), so only max_length - 1
-    bytes of it is payload -- request one more than we want and strip the ID."""
+    """The Feature Report's payload. hidapi documents the report ID as the first byte (max_length counts it), so ask
+    for one more than the payload. macOS over BLE can leave the ID out and return just the payload (measured
+    2026-12-27, macOS 27.3, hidapi 0.15.0): the length says which, and the callers compare every payload byte, so a
+    report that has the ID but lost a byte still fails."""
     got = bytes(h.get_feature_report(rid, length + 1))
+    if len(got) == length:
+        return got
+    assert len(got) == length + 1, f"{len(got)} bytes for a {length}-byte report: {got.hex()}"
     assert got[0] == rid, f"report id {got[0]:#x} vs {rid:#x}"
     return got[1:]
 

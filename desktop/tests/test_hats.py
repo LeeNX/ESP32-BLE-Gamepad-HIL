@@ -1,7 +1,7 @@
 """Hats as a game sees them: `HAT <idx> <0..8>` on the serial channel -> SDL's
 joystick view moves the matching hat to the matching 8-way direction.
 
-`-m sdl`. Needs a profile with hats (`default` = 4, `specials` = 1) and the
+`-m sdl`. Needs a profile with hats (`default` = 4, `maxfeat` = 1) and the
 board bonded to this host (`pair-assist.py`).
 
 macOS/SDL surfaces **all** the hats (unlike Linux evdev, which only ever makes
@@ -54,7 +54,7 @@ def _unstick_hats(dut, sdlpad, n):
 def _hatcfg(dut, sdlpad):
     cfg = dut.config()
     if not cfg["hats"]:
-        pytest.skip(f"profile {cfg['profile']!r} has no hats (use default / specials)")
+        pytest.skip(f"profile {cfg['profile']!r} has no hats (use default / maxfeat)")
     dut.reset()
     sdlgamepad.settle()
     yield cfg

@@ -18,6 +18,17 @@ What a bump means:
 
 ## [Unreleased]
 
+### Added
+
+- **Desktop suite: special buttons through SDL** (`-m sdl`, macOS). `test_each_special_is_its_own_button` presses each
+  special of a `specials` / `maxfeat` board and checks that SDL shows it as a button of its own; `menu` is pinned as
+  the one SDL doesn't show.
+
+### Fixed
+
+- **Desktop suite on a `specials` board (macOS).** The Feature Report tests failed when macOS returned the payload
+  without the report ID in front, and the SDL shape test didn't count the special buttons SDL adds (23, not 16).
+
 ## [0.18.0] — 2026-12-27
 
 Boards that stopped being visible over Bluetooth now recover by themselves, the desktop tester runs on Windows for
