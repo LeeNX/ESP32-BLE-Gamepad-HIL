@@ -91,6 +91,19 @@ What a bump means:
 
 ### Changed
 
+- **Releases: the full validation runs by itself and is checked, not trusted** (`.github/workflows/hil.yml`,
+  `hil-rig.yml`, `release.yml`, `scripts/release.sh`, new `scripts/validation-run.sh`; RELEASE.md). The release's
+  ~3 h validation (every target, board and profile, bench, the full observer matrix, arm64 on `minimal maxfeat
+  sinput`) was a hand-typed dispatch, and `release.sh --tag` took any successful dispatched run, so a narrowed one
+  passed too. Now the release pull request's merge (a push to `main` that changes `VERSION`) runs it, and so does the
+  Monday schedule, which ran a smaller set (no `default`/`maxbtn`, four profiles). By hand it's
+  `gh workflow run hil.yml -f full=true`.
+  `plan` decides whether a run is the full validation, and a `full validation` job passes only when it is, every
+  target did, and `scripts/validation-coverage.py` finds a PASS for every board and profile (a target skips an unwired
+  board and still passes); `release.sh --tag` and `release.yml`'s "Tested on" both find that run with `scripts/validation-run.sh`.
+  arm64's full-validation set grows from the dispatch's `maxfeat` to `minimal maxfeat sinput`. Runs from before this
+  have no such job: a release cut now needs a new full validation.
+
 - **CI: each change is tested once** (`.github/workflows/lint.yml`, `hil.yml`, `observer.yml`, new
   `.github/actions/same-tree-run`). lint ran twice for every `hil-*` push (the push and the PR, the same commit), and
   every merge ran lint and the whole HIL again on `main`, ~45 min of rig time queued behind the branch's own run,

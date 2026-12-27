@@ -60,7 +60,8 @@ Each lane logs to `results/matrix/`, and `results/matrix-verdicts.md` gets one
 verdict line per lane carrying its `VERSIONS` (kernel, `sinput` driver,
 firmware/library, Bluepad32 build); `python3 host/hil/matrixsummary.py results/`
 renders them as Markdown. CI runs the matrix after the suite: a quick one (one
-rotation, `sinput`) on every push, the full one weekly — see [CI](ci.md).
+rotation, `sinput`) on every push, the full one in the full validation (weekly
+and on a release) — see [CI](ci.md).
 
 **Gaps.** A Bluepad32 lane reports inputs Bluepad32 doesn't expose as `GAP`
 lines, not failures. Today's are by design. For an unrecognised BLE gamepad

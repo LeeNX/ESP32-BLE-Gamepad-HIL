@@ -197,8 +197,9 @@ a shell is refused and only the listed ports forward.
 
 ## The CI target
 
-`hil.yml`'s **arm64** job runs this check on every push (`maxfeat`) and on the
-weekly schedule (`minimal maxfeat sinput`), after the x64 and bp32 targets.
+`hil.yml`'s **arm64** job runs this check on every push (`maxfeat`) and in the
+full validation, weekly and on a release (`minimal maxfeat sinput`), after the
+x64 and bp32 targets.
 It turns the manual session around: the rig starts everything, inside the CI
 job's own rig lock, so nothing outlives the job.
 

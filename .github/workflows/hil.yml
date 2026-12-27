@@ -14,22 +14,30 @@
 #          (tester/test-all.sh). Check "HIL x64", artifact hil-results.
 #            default  -- parallel functional matrix (--by-board), ~1 lane per board, ~15 min: push,
 #                        repository_dispatch, a plain dispatch.
-#            --bench  -- the sequential latency/throughput sweep, solo, ~6 min per board x profile (~55 min for
-#                        the schedule's 3 profiles, ~1h35m for a release's 5): the Monday schedule and a
-#                        dispatch with `bench: true`; its loose gates aren't worth blocking every push on.
+#            --bench  -- the sequential latency/throughput sweep, solo, ~6 min per board x profile (~1h50m for
+#                        the full validation's 6): the full validation and a dispatch with `bench: true`; its
+#                        loose gates aren't worth blocking every push on.
 #   bp32   the observer matrix (tester/test-matrix.sh: each board in turn a Bluepad32 observer, the others
 #          gamepads, BlueZ + Bluepad32 lanes). Its verdicts and Bluepad32's gaps go in the job summary; a failed
 #          lane fails the job. Artifact hil-results-bp32.
 #            quick    -- one rotation, `sinput` only, ~5 min: push / repository_dispatch.
-#            full     -- every rotation x minimal maxfeat sinput, ~20 min: the schedule.
+#            full     -- every rotation x minimal maxfeat sinput, ~20 min: the full validation.
 #   arm64  the remote BLE host (docs/remote-ble-host.md): a Raspberry Pi 3B+ (arm64, Raspberry Pi OS, Broadcom
 #          onboard Bluetooth) as the central, against the rig's boards over RFC2217. tester/ci-arm64.sh flashes on
 #          the rig, serves the consoles, and ssh's from the rig to the Pi with reverse forwards. Per board: the suite
 #          plus 3 rounds of fresh pair + kept-bond reconnect (sinput: tester/sinput_hil.py). Check "HIL arm64",
 #          artifact hil-results-arm64.
-#            push / repository_dispatch: maxfeat. Schedule: minimal maxfeat sinput. Dispatch: `arm64_profiles`.
+#            push / repository_dispatch: maxfeat. Full validation: minimal maxfeat sinput. Dispatch: `arm64_profiles`.
 #          Gates like x64 while the repo variable HIL_ARM64_GATE is "true" (set 2026-12-17). Unset it to make
 #          arm64 report-only again: a red arm64 job then doesn't fail the workflow.
+#
+# The full validation -- the release's (RELEASE.md): all three targets on all three boards, x64 with every profile
+# and --bench, the full observer matrix, arm64 on minimal maxfeat sinput, no test filter, the default library; about
+# 3 h of rig time. The Monday schedule runs it, and so does a push to main that changes VERSION (a release pull
+# request's merge, which never reuses an earlier run): `plan` sets the whole set. A dispatch whose inputs add up to it
+# counts too, and `full: true` sets it whatever the others say. When every target passes, with no board or
+# profile skipped, the `full validation` job succeeds: scripts/validation-run.sh looks for it (release.sh --tag won't tag without one covering the commit;
+# release.yml's "Tested on" reads its artifacts).
 #
 # A push whose tree a parent already passed on (the merge of an up-to-date hil-* PR: the branch's push ran it on the
 # PR head) reuses that run (.github/actions/same-tree-run), rather than holding the rig ~45 min for the same firmware
@@ -79,8 +87,8 @@ on:
       - "tester/bootstrap-soak-timer.sh"
       - "desktop/**"
   schedule:
-    # Mon 02:17 UTC = 04:17 SAST -- the weekly --bench sweep, the full observer
-    # matrix and the arm64 profiles on main, ~1.5 h of rig time plus build/queue.
+    # Mon 02:17 UTC = 04:17 SAST -- the weekly full validation on main (see the
+    # header), ~3 h of rig time plus build/queue.
     # Scheduled runs are best-effort: GitHub queues them and starts them late
     # under load, worst at the top of the hour when every repo's "0 * * * *"
     # fires. With "0 2" ours started 5-10 h late (07:35-11:45 UTC, Sep-Nov
@@ -92,6 +100,10 @@ on:
     - cron: "17 2 * * 1"
   workflow_dispatch:
     inputs:
+      full:
+        description: 'the release''s full validation (RELEASE.md; ~3 h of rig time): every target, board and profile, bench, the full matrix. Overrides the inputs below but the library'
+        type: boolean
+        default: false
       targets:
         description: 'space-separated test targets: x64 (the rig as BLE host), bp32 (observer matrix), arm64 (the remote Pi as BLE host)'
         default: "x64 bp32 arm64"
@@ -106,7 +118,7 @@ on:
         default: ""
       profiles:
         # Pre-filled with every profile, so an ad-hoc run tests them all unless trimmed. Pushes and the schedule
-        # don't read this input (see PROFILES below).
+        # don't read this input (see PROFILES below; the full validation's plan sets its own).
         description: 'x64 profiles, space-separated; delete any to skip (blank = the push set: minimal maxfeat sinput)'
         default: "default specials minimal maxbtn maxfeat sinput"
       test_filter:
@@ -138,30 +150,33 @@ env:
   # changes live on a fork branch not yet merged upstream) > the built-in.
   LIB_REPO: ${{ inputs.lib_repo || github.event.client_payload.lib_repo || vars.HIL_LIB_REPO || 'https://github.com/LeeNX/ESP32-BLE-Gamepad.git' }}
   LIB_REF:  ${{ inputs.lib_ref  || github.event.client_payload.lib_ref  || vars.HIL_LIB_REF  || 'master' }}
-  # The targets (see the header); push, schedule and repository_dispatch run all three.
+  # The targets (see the header); push, schedule and repository_dispatch run all three. These are the everyday
+  # settings: for the full validation (the schedule, a VERSION push) `plan` replaces them with the whole set, and the
+  # jobs read plan's outputs.
   TARGETS: ${{ inputs.targets || 'x64 bp32 arm64' }}
   # x64: every push builds `minimal` (the smallest report, the bench low-end anchor),
   # `maxfeat` (max features: what Bluepad32 maps from a generic gamepad) and
   # `sinput` (SInput mode; its bundles go under matrix/, which the suite skips --
-  # the observer matrix tests it). The weekly `schedule` adds `specials` (the
-  # fragile surface -- special buttons + signed axes + Output/Feature reports)
-  # and runs --bench. `default` and `maxbtn` are release-only (release.yml
-  # builds every profile; RELEASE.md's validation dispatch names them). A
-  # workflow_dispatch can set any subset via `profiles`. The tester runs only the boards it has
+  # the observer matrix tests it). The full validation adds `specials` (the
+  # fragile surface -- special buttons + signed axes + Output/Feature reports),
+  # `default` and `maxbtn`, and runs --bench. A workflow_dispatch can set any
+  # subset via `profiles`. The tester runs only the boards it has
   # wired (host/hil/detect.py -> tester/test.sh SKIPs the rest) -- esp32c3 /
   # esp32s3 ship with CHANGE-ME ports so they build here but skip on a tester
   # until real ports are set.
   BOARDS: ${{ inputs.boards || 'esp32dev esp32c3 esp32s3' }}
-  PROFILES: ${{ inputs.profiles || (github.event_name == 'schedule' && 'minimal maxfeat specials sinput' || 'minimal maxfeat sinput') }}
+  PROFILES: ${{ inputs.profiles || 'minimal maxfeat sinput' }}
   TEST_FILTER: ${{ inputs.test_filter }}
-  # The Monday schedule and an explicit `bench: true` dispatch run the sequential
-  # latency/throughput sweep; every other trigger runs the parallel functional
+  # The full validation and an explicit `bench: true` dispatch run the sequential
+  # latency/throughput sweep; every other run is the parallel functional
   # matrix (--by-board). See tester/test-all.sh.
-  HIL_MODE: ${{ (github.event_name == 'schedule' || inputs.bench == true) && '--bench' || '--by-board' }}
-  # bp32's observer-matrix depth: full on the schedule, quick otherwise (see the header).
-  HIL_MATRIX: ${{ inputs.matrix || (github.event_name == 'schedule' && 'full' || 'quick') }}
-  # arm64's profiles: maxfeat on a push, more on the schedule (see the header).
-  ARM64_PROFILES: ${{ inputs.arm64_profiles || (github.event_name == 'schedule' && 'minimal maxfeat sinput' || 'maxfeat') }}
+  HIL_MODE: ${{ inputs.bench == true && '--bench' || '--by-board' }}
+  # bp32's observer-matrix depth: quick, unless a dispatch says (see the header).
+  HIL_MATRIX: ${{ inputs.matrix || 'quick' }}
+  # arm64's profiles: maxfeat, unless a dispatch says (see the header).
+  ARM64_PROFILES: ${{ inputs.arm64_profiles || 'maxfeat' }}
+  # The library is the default one (no dispatch or repository_dispatch override): a full validation needs it.
+  LIB_DEFAULT: ${{ !inputs.lib_repo && !inputs.lib_ref && github.event_name != 'repository_dispatch' }}
 
 jobs:
   # Which targets run, and what to build for them. A job-level `if:` can't read env, so the jobs below key off
@@ -175,26 +190,48 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       reused: ${{ steps.reuse.outputs.run_url }}
+      full: ${{ steps.plan.outputs.full }}
       x64: ${{ steps.plan.outputs.x64 }}
       bp32: ${{ steps.plan.outputs.bp32 }}
       arm64: ${{ steps.plan.outputs.arm64 }}
       build_profiles: ${{ steps.plan.outputs.build_profiles }}
-      # The env the rig jobs read, for the `rig` job's `with:` (which can't read env).
-      boards: ${{ env.BOARDS }}
-      profiles: ${{ env.PROFILES }}
-      test_filter: ${{ env.TEST_FILTER }}
-      hil_mode: ${{ env.HIL_MODE }}
-      hil_matrix: ${{ env.HIL_MATRIX }}
-      arm64_profiles: ${{ env.ARM64_PROFILES }}
+      # What the rig jobs run (the env, or the full validation's set), for the `rig` job's `with:`.
+      boards: ${{ steps.plan.outputs.boards }}
+      profiles: ${{ steps.plan.outputs.profiles }}
+      test_filter: ${{ steps.plan.outputs.test_filter }}
+      hil_mode: ${{ steps.plan.outputs.hil_mode }}
+      hil_matrix: ${{ steps.plan.outputs.hil_matrix }}
+      arm64_profiles: ${{ steps.plan.outputs.arm64_profiles }}
     steps:
-      # A push only: has a parent with the same tree already passed? (See the header.)
+      # The full validation, whatever the inputs: the schedule, a push to main that changes VERSION (a release pull
+      # request's merge), and a dispatch with `full`. If the push's files can't be read, it runs the everyday set:
+      # release.sh --tag still wants a full validation, so dispatch one (RELEASE.md).
+      - id: trigger
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BEFORE: ${{ github.event.before }}
+          FULL_INPUT: ${{ inputs.full == true }}
+        run: |
+          full=false
+          if [ "$GITHUB_EVENT_NAME" = schedule ] || [ "$FULL_INPUT" = true ]; then
+            full=true
+          elif [ "$GITHUB_EVENT_NAME" = push ] && [ "$GITHUB_REF" = refs/heads/main ] && [[ ! "$BEFORE" =~ ^0*$ ]]; then
+            if files=$(gh api "repos/$GITHUB_REPOSITORY/compare/$BEFORE...$GITHUB_SHA" --jq '.files[].filename'); then
+              if grep -qx VERSION <<<"$files"; then full=true; fi
+            else
+              echo "::warning::can't list this push's files: if it changes VERSION, dispatch the full validation (RELEASE.md)"
+            fi
+          fi
+          echo "full=$full" | tee -a "$GITHUB_OUTPUT"
+
+      # A push only, not the full validation: has a parent with the same tree already passed? (See the header.)
       - uses: actions/checkout@v7
-        if: github.event_name == 'push'
+        if: github.event_name == 'push' && steps.trigger.outputs.full != 'true'
         with:
           persist-credentials: false
           sparse-checkout: .github/actions
       - id: reuse
-        if: github.event_name == 'push'
+        if: github.event_name == 'push' && steps.trigger.outputs.full != 'true'
         uses: ./.github/actions/same-tree-run
         with:
           workflow: hil.yml
@@ -203,10 +240,27 @@ jobs:
       - id: plan
         env:
           REUSED: ${{ steps.reuse.outputs.run_url }}
+          FORCE_FULL: ${{ steps.trigger.outputs.full }}
         run: |
           if [ -n "$REUSED" ]; then
-            printf '%s\n' x64=false bp32=false arm64=false build_profiles= | tee -a "$GITHUB_OUTPUT"
+            printf '%s\n' x64=false bp32=false arm64=false build_profiles= full=false | tee -a "$GITHUB_OUTPUT"
             exit 0
+          fi
+          # The full validation's set (see the header). Forced: it replaces the everyday settings. Otherwise the run
+          # is one if its settings cover the set.
+          full_boards="esp32dev esp32c3 esp32s3"
+          full_profiles="default specials minimal maxbtn maxfeat sinput"
+          full_arm64="minimal maxfeat sinput"
+          if [ "$FORCE_FULL" = true ]; then
+            TARGETS="x64 bp32 arm64" BOARDS=$full_boards PROFILES=$full_profiles ARM64_PROFILES=$full_arm64
+            HIL_MODE=--bench HIL_MATRIX=full TEST_FILTER=""
+          fi
+          covers() { local w; for w in $2; do [[ " $1 " == *" $w "* ]] || return 1; done; }
+          full=false
+          if covers "$TARGETS" "x64 bp32 arm64" && covers "$BOARDS" "$full_boards" && covers "$PROFILES" "$full_profiles" \
+            && covers "$ARM64_PROFILES" "$full_arm64" && [ "$HIL_MODE" = --bench ] && [ "$HIL_MATRIX" = full ] \
+            && [ -z "$TEST_FILTER" ] && [ "$LIB_DEFAULT" = true ]; then
+            full=true
           fi
           for t in $TARGETS; do
             case $t in x64|bp32|arm64) ;; *) echo "::error::unknown target '$t' (x64 bp32 arm64)"; exit 1 ;; esac
@@ -246,6 +300,13 @@ jobs:
             echo "bp32=$bp32"
             echo "arm64=$arm64"
             echo "build_profiles=$build_profiles"
+            echo "full=$full"
+            echo "boards=$BOARDS"
+            echo "profiles=$PROFILES"
+            echo "test_filter=$TEST_FILTER"
+            echo "hil_mode=$HIL_MODE"
+            echo "hil_matrix=$HIL_MATRIX"
+            echo "arm64_profiles=$ARM64_PROFILES"
           } | tee -a "$GITHUB_OUTPUT"
           yn() { [ "$1" = true ] && echo "✅" || echo "–"; }
           {
@@ -258,6 +319,18 @@ jobs:
             echo "| arm64 | $(yn "$arm64") | remote host · $ARM64_PROFILES |"
             echo
             echo "Boards: $BOARDS · library: \`$LIB_REPO\` @ \`$LIB_REF\` · bundles built: $build_profiles"
+            echo
+            if [ "$full" = true ]; then
+              why=""
+              case "$FORCE_FULL:$GITHUB_EVENT_NAME" in
+                true:schedule) why=" (the weekly schedule)" ;;
+                true:workflow_dispatch) why=" (dispatched with \`full\`)" ;;
+                true:push) why=" (a push to main that changes VERSION)" ;;
+              esac
+              echo "**Full validation**$why: when every target passes, the \`full validation\` job marks this run as the release's validation."
+            else
+              echo "Not the full validation (see hil.yml's header): release.sh won't tag on this run."
+            fi
           } >> "$GITHUB_STEP_SUMMARY"
 
   build:
@@ -313,6 +386,7 @@ jobs:
           HIL_CONN_LED_PIN_ESP32C3: ${{ vars.HIL_CONN_LED_PIN_ESP32C3 || secrets.HIL_CONN_LED_PIN_ESP32C3 || '' }}
           HIL_CONN_LED_PIN_ESP32S3: ${{ vars.HIL_CONN_LED_PIN_ESP32S3 || secrets.HIL_CONN_LED_PIN_ESP32S3 || '' }}
           BUILD_PROFILES: ${{ needs.plan.outputs.build_profiles }}
+          BOARDS: ${{ needs.plan.outputs.boards }}
         run: |
           cat > hil_config.local.toml <<EOF
           [rig]
@@ -330,7 +404,7 @@ jobs:
 
   # The bp32 target's Bluepad32 observers (firmware/observer, against the Bluepad32 pinned in hil_config.toml), built
   # by observer.yml in parallel with `build` -- they share nothing, and building them after the firmware added ~5 min
-  # before the rig could start. (`with:` can't read env, hence the expression.)
+  # before the rig could start.
   observers:
     needs: plan
     if: needs.plan.outputs.bp32 == 'true'
@@ -338,7 +412,7 @@ jobs:
     # For the status-LED GPIOs when they're Secrets rather than Variables (observer.yml status_leds).
     secrets: inherit
     with:
-      boards: ${{ inputs.boards || 'esp32dev esp32c3 esp32s3' }}
+      boards: ${{ needs.plan.outputs.boards }}
       status_leds: true
 
   # The three targets (.github/workflows/hil-rig.yml), under the rig's concurrency group: one physical rig, so one
@@ -359,6 +433,7 @@ jobs:
     uses: ./.github/workflows/hil-rig.yml
     secrets: inherit  # the Tailscale + tester secrets
     with:
+      full: ${{ needs.plan.outputs.full == 'true' }}
       x64: ${{ needs.plan.outputs.x64 == 'true' }}
       bp32: ${{ needs.plan.outputs.bp32 == 'true' && needs.observers.result == 'success' }}
       arm64: ${{ needs.plan.outputs.arm64 == 'true' }}
@@ -368,3 +443,50 @@ jobs:
       hil_mode: ${{ needs.plan.outputs.hil_mode }}
       hil_matrix: ${{ needs.plan.outputs.hil_matrix }}
       arm64_profiles: ${{ needs.plan.outputs.arm64_profiles }}
+
+  # The mark of the release's full validation (see the header), which scripts/validation-run.sh looks for: plan found
+  # the whole set, and every target passed -- arm64's session too, even while HIL_ARM64_GATE is off and a failed arm64
+  # run leaves the workflow green -- and tested every board and profile (scripts/validation-coverage.py; a hole fails
+  # the run). Skipped on any other run.
+  full-validation:
+    name: full validation
+    needs: [plan, observers, rig]
+    if: >-
+      !cancelled()
+      && needs.plan.outputs.full == 'true'
+      && needs.observers.result == 'success'
+      && needs.rig.result == 'success'
+      && needs.rig.outputs.arm64 == 'success'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: hil-results*
+          path: validation/  # a folder per artifact
+      # A target passes without a board that isn't wired (tester/test.sh, ci-arm64.sh skip it): fail this run then.
+      - name: Every board and profile ran
+        env:
+          BOARDS: ${{ needs.plan.outputs.boards }}
+          PROFILES: ${{ needs.plan.outputs.profiles }}
+          ARM64_PROFILES: ${{ needs.plan.outputs.arm64_profiles }}
+        run: |
+          rc=0
+          python3 scripts/validation-coverage.py --x64 validation/hil-results --bp32 validation/hil-results-bp32 \
+            --arm64 validation/hil-results-arm64 --boards "$BOARDS" --profiles "$PROFILES" \
+            --arm64-profiles "$ARM64_PROFILES" > "$RUNNER_TEMP/coverage.md" || rc=$?
+          cat "$RUNNER_TEMP/coverage.md"
+          { echo "## Coverage"; echo; cat "$RUNNER_TEMP/coverage.md"; echo; } >> "$GITHUB_STEP_SUMMARY"
+          [ "$rc" -eq 0 ] || echo "::error::not a full validation: a required board or profile didn't run and pass (see the summary)"
+          exit "$rc"
+      - name: Mark the run
+        run: |
+          {
+            echo "## Full validation ✅ <a id=\"full-validation\" href=\"#user-content-full-validation\">🔗</a>"
+            echo
+            echo "Every target passed with the release's whole set, on \`${GITHUB_SHA:0:7}\` against \`$LIB_REPO\` @ \`$LIB_REF\`."
+            echo "\`scripts/release.sh --tag\` tags a commit this run covers (it differs from \`${GITHUB_SHA:0:7}\` only in docs,"
+            echo "\`*.md\` and \`VERSION\`), and the release notes' \"Tested on\" reads its results."
+          } >> "$GITHUB_STEP_SUMMARY"

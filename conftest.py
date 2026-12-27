@@ -311,8 +311,8 @@ def dut(rigcfg, firmware, manifest, pytestconfig):
             f"flash, or the wrong board wired to this port)"
         )
         if pytestconfig.getoption("bench"):
-            # --bench is the weekly regression watch and RELEASE.md's pre-tag
-            # validation run -- a genuinely mismatched flash can't produce a
+            # --bench runs in the full validation (weekly, and RELEASE.md's
+            # pre-tag run) -- a genuinely mismatched flash can't produce a
             # meaningful result, so stop with an unambiguous diagnostic rather
             # than let the suite run against it. HIL_MISMATCH_EXIT (not
             # pytest's default) tells test-all.sh's retry_run to stop right
