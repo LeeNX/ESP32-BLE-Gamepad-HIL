@@ -185,6 +185,22 @@ key>`. The key can't open a shell, read anything back, or delete. `-wo` without 
 is sent again as it grows. A remote destination folder must already exist: rsync makes only the `<host id>` folder
 inside it.
 
+**Where there's no rsync (Windows), shipping is a tar stream through ssh.** `hostos.SHIP_METHOD` picks it
+(`HIL_RESULTS_SHIP=rsync|tar` overrides): `unattended.py` packs each run directory, and then `runs.jsonl`, as a gzip tar
+with Python's `tarfile` and runs `ssh <host> hil-receive 1 <host id>` with it on stdin. The far end's key line runs
+[`tester/receive-results.py`](../../tester/receive-results.py) in place of rrsync:
+
+```text
+restrict,command="/usr/bin/python3 /usr/local/lib/hil-results/receive-results.py /srv/hil-results/<this PC>" ssh-ed25519 AAAA… <this PC>: results
+```
+
+It reads the request from `$SSH_ORIGINAL_COMMAND` and allows what rrsync did: plain files and directories into
+`<dir>/<host id>/` only, no links or `..`, nothing through a symlink on disk, no reads back, no deletes. A file sent
+again is replaced through a rename, times are kept, and files get the receiving account's umask mode, so the folder's
+default ACL keeps its readers in. The key line picks the folder: `--copy-to`'s path part isn't used over ssh. A local
+`--copy-to` runs the same script. Its tests run without hardware or ssh:
+`python -m pytest -c tester/tests/pytest.ini tester/tests`.
+
 **From the agent, shipping goes through a relay.** macOS's Local Network privacy refuses a LaunchAgent's Python any
 connection to the LAN, and every process it starts (rsync, ssh), with `No route to host`. It never asks, and a
 Homebrew Python's ad-hoc signature changes with each upgrade, so there's nothing to grant it. The same copy works

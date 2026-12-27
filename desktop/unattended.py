@@ -31,15 +31,17 @@ like a run. The tester files the sessions it gets into its soak records (`host/h
 report counts this Mac as a host. A session that ran no cycle (no link, a profile hidapi can't open) is removed: it
 says nothing about the board. No line in runs.jsonl: that's the suite runs' record, and their --cooldown.
 
-Shipping. Every run directory not yet sent goes to $HIL_RESULTS_COPY_TO/<host id>/ with rsync over ssh, then
-runs.jsonl; a sent directory gets a .shipped marker, so one that couldn't go (host down, no network) goes with the
-next run, or at the next agent check (runs.jsonl too: .runs.shipped marks the last copy). Best effort: a failed copy
-never fails the run.
+Shipping. Every run directory not yet sent goes to $HIL_RESULTS_COPY_TO/<host id>/, then runs.jsonl: by rsync over
+ssh, or where there's no rsync (Windows: hostos.SHIP_METHOD) as a tar stream through ssh to tester/receive-results.py,
+which the far end's key for this host runs (it picks the folder there, as rrsync's did). A sent directory gets a
+.shipped marker, so one that couldn't go (host down, no network) goes with the next run, or at the next agent check
+(runs.jsonl too: .runs.shipped marks the last copy). Best effort: a failed copy never fails the run.
 
     HIL_RESULTS_COPY_TO   where to: user@host:dir or host:dir (an ssh alias), or a local dir. Unset: keep it here.
                           A remote dir must exist; user@host: (empty dir) suits a key pinned to rrsync there
     HIL_RESULTS_COPY_KEY  ssh key for that copy (default: ssh's own config)
     HIL_RESULTS_HOST_ID   this host's folder there (default: the short host name)
+    HIL_RESULTS_SHIP      rsync or tar (default hostos.SHIP_METHOD: rsync on macOS, tar on Windows)
     HIL_RESULTS_SSH_RELAY an ssh master's control socket to send through (install-agent.sh sets it): macOS's Local
                           Network privacy refuses a LaunchAgent's Python, and every process it starts, any LAN
                           connection ("No route to host"); a master that launchd starts on its own makes the
@@ -105,8 +107,9 @@ def ship():
     # As rsync reads it: remote only when the first colon comes before any "/" (host:dir, user@host:dir), so a local
     # path with a colon in it (/Volumes/HIL:results) stays local. launchd doesn't expand ~ in a plist's
     # EnvironmentVariables: a local destination needs it done here.
+    # A one-letter "host" is a Windows drive (C:\results, C:/results): local.
     host, colon, rest = dest.partition(":")
-    if colon and host and "/" not in host:
+    if colon and host and "/" not in host and not (len(host) == 1 and host.isalpha()):
         remote, path = host, rest
     else:
         remote, path = "", os.path.expanduser(dest)
@@ -128,29 +131,23 @@ def ship():
             return str(e)
         return None if r.returncode == 0 else (r.stderr.strip() or f"exit {r.returncode}")[-300:]
 
-    # -rlt, not -a: the receiving end's own ownership and modes (a setgid directory's group, its umask), not this
-    # Mac's. -a's -g asks for the Mac's group (staff), which the receiving account isn't in, so it falls back to its
-    # own group; -p copies the Mac's modes and drops a setgid bit. Times stay: they're how a re-send skips files.
-    rsync = ["rsync", "-rlt", "--exclude=.shipped"]
-    if remote:
-        rsync += ["-e", shlex.join(ssh)]
-    to = f"{remote}:{remote_target}/" if remote else f"{target}/"
-    # Remote: no ssh command of our own, only rsync, so a key the far end pins to rsync (rrsync -wo, write-only into
-    # one directory) works too. rsync makes the <host id> folder itself; the folder above it must exist. Local: mkdir.
+    method = os.environ.get("HIL_RESULTS_SHIP", "").strip() or hostos.SHIP_METHOD
+    if method == "tar":
+        send, reachable = _tar_transport(remote, target, host_id, ssh)
+    elif method == "rsync":
+        send, reachable = _rsync_transport(remote, target, remote_target, ssh, run)
+    else:
+        return 0, f"HIL_RESULTS_SHIP={method!r}: rsync or tar"
     if not remote:
-        err = run(["mkdir", "-p", target], 30)
-        if err:
-            return 0, f"mkdir {target}: {err}"
-
-    def reachable():
-        """None if the destination takes a write, else why not. A dry run of results/ with every entry excluded:
-        nothing is sent, and no particular file has to exist for it."""
-        return run(rsync + ["--dry-run", "--exclude=*", f"{RESULTS}/", to], 30)
+        try:
+            os.makedirs(target, exist_ok=True)
+        except OSError as e:
+            return 0, f"mkdir {target}: {e}"
 
     pending = pending_dirs()
     sent, errors = 0, []
     for d in pending[:SHIP_MAX]:
-        err = run(rsync + [str(d), to], 120)
+        err = send(d, 120)
         if err:
             errors.append(f"{d.name}: {err}")
             # The destination itself, or just this directory? Ask the destination again: if it's gone (down,
@@ -162,12 +159,91 @@ def ship():
         (d / ".shipped").touch()
         sent += 1
     if runs_pending():
-        err = run(rsync + [str(RESULTS / "runs.jsonl"), to], 60)
+        err = send(RESULTS / "runs.jsonl", 60)
         if err:
             errors.append(f"runs.jsonl: {err}")
         else:
             (RESULTS / ".runs.shipped").touch()
     return sent, "; ".join(errors) or None
+
+
+def _rsync_transport(remote, target, remote_target, ssh, run):
+    """(send(path, timeout), reachable()) by rsync: over ssh to `remote`, or to a local `target`."""
+    # -rlt, not -a: the receiving end's own ownership and modes (a setgid directory's group, its umask), not this
+    # Mac's. -a's -g asks for the Mac's group (staff), which the receiving account isn't in, so it falls back to its
+    # own group; -p copies the Mac's modes and drops a setgid bit. Times stay: they're how a re-send skips files.
+    rsync = ["rsync", "-rlt", "--exclude=.shipped"]
+    if remote:
+        rsync += ["-e", shlex.join(ssh)]
+    to = f"{remote}:{remote_target}/" if remote else f"{target}/"
+
+    # Remote: no ssh command of our own, only rsync, so a key the far end pins to rsync (rrsync -wo, write-only into
+    # one directory) works too. rsync makes the <host id> folder itself; the folder above it must exist.
+    def send(path, timeout):
+        return run(rsync + [str(path), to], timeout)
+
+    def reachable():
+        """None if the destination takes a write, else why not. A dry run of results/ with every entry excluded:
+        nothing is sent, and no particular file has to exist for it."""
+        return run(rsync + ["--dry-run", "--exclude=*", f"{RESULTS}/", to], 30)
+
+    return send, reachable
+
+
+RECEIVE_PROTOCOL = "1"  # tester/receive-results.py's
+
+
+def _tar(path):
+    """`path` (a run directory, or runs.jsonl) as a gzip tar in memory, named as it is here: plain files and
+    directories only, no .shipped marker, no owners. A run directory is a few MB at most."""
+    import io
+    import tarfile
+
+    def keep(ti):
+        if pathlib.PurePosixPath(ti.name).name == ".shipped" or not (ti.isreg() or ti.isdir()):
+            return None
+        ti.uid = ti.gid = 0
+        ti.uname = ti.gname = ""
+        return ti
+
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w:gz") as t:
+        t.add(path, arcname=path.name, filter=keep)
+    return buf.getvalue()
+
+
+def _tar_transport(remote, target, host_id, ssh):
+    """(send(path, timeout), reachable()) by a tar stream: through ssh to `remote`, whose key for this host runs
+    tester/receive-results.py (the key line picks the folder; dest's path part is not used), or unpacked into a local
+    `target` by the same script."""
+    receiver = HERE.parent / "tester" / "receive-results.py"
+
+    def call(extra, data, timeout):
+        request = f"hil-receive {RECEIVE_PROTOCOL} {host_id}{extra}"
+        if remote:
+            cmd, env = ssh + [remote, request], None
+        else:  # the same script, so a local copy is checked the same way
+            cmd = [sys.executable, str(receiver), str(pathlib.Path(target).parent)]
+            env = dict(os.environ, SSH_ORIGINAL_COMMAND=request)
+        try:
+            r = subprocess.run(cmd, input=data, capture_output=True, timeout=timeout, env=env)
+        except (OSError, subprocess.TimeoutExpired) as e:
+            return str(e)
+        if r.returncode == 0:
+            return None
+        return (r.stderr.decode(errors="replace").strip() or f"exit {r.returncode}")[-300:]
+
+    def send(path, timeout):
+        try:
+            data = _tar(path)
+        except OSError as e:
+            return f"tar {path.name}: {e}"
+        return call("", data, timeout)
+
+    def reachable():
+        return call(" probe", b"", 30)
+
+    return send, reachable
 
 
 def pending_dirs():

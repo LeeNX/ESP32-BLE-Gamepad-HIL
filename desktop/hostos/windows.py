@@ -29,6 +29,7 @@ from ._unsupported import (  # noqa: F401 -- part of this module's API
 NAME = "windows"
 MACHINE = "this PC"
 CAN_AUTO_PAIR = CAN_FORGET = False  # WinRT pairing: to do
+SHIP_METHOD = "tar"  # no rsync on Windows; ssh and Python are there
 
 ES_CONTINUOUS = 0x80000000
 ES_SYSTEM_REQUIRED = 0x00000001

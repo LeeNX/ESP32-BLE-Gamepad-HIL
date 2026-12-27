@@ -103,6 +103,15 @@ What a bump means:
 
 ### Added
 
+- **Desktop results ship by tar over ssh where there's no rsync** (`tester/receive-results.py`,
+  `desktop/unattended.py`, `desktop/hostos/`). Windows has `ssh` and Python but no rsync, so `hostos.SHIP_METHOD` is
+  `tar` there (`HIL_RESULTS_SHIP` overrides): each run directory, then `runs.jsonl`, goes as a gzip tar stream to
+  `ssh <host> hil-receive 1 <host id>`, and the far end's key runs `tester/receive-results.py` in place of rrsync. It
+  allows what `rrsync -wo -no-del` did (plain files and directories into the host's folder, no links, `..` or reads
+  back, no deletes), replaces a re-sent file through a rename, and gives files the account's umask mode so the
+  folder's default ACL keeps its readers. Offline tests (`tester/tests/`) run in CI's desktop-collect jobs on Linux and
+  Windows. A local `HIL_RESULTS_COPY_TO` such as `C:\results` is now local, not an ssh host named `C`, and is made
+  with `os.makedirs` (no `mkdir -p` on Windows).
 - **`tester/fetch_release.py` gets a release's firmware bundles** for a host that doesn't build, like a Windows PC:
   the latest release (or `--tag`), checked against its SHA256SUMS and unpacked into `bundles/<tag>/`, where
   `flash.py`, the desktop suite's `--bundle` and HIL Desktop find them. Python's standard library only, no `gh`.

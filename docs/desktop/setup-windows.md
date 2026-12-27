@@ -71,7 +71,7 @@ only part done:
 | `-m sinput` | needs an sdl3-sinput-probe build for Windows (`--sdl3-probe=`) |
 | `-m unity` | needs a Windows build of the Unity probe; this is the lane where hats mirror on Windows |
 | Soak sessions | ✅ tried, by hand ([below](#an-ad-hoc-soak)): 10 min, 10 cycles, no input dropped, 2/2 reconnects |
-| Unattended runs | not yet: no Task Scheduler setup, and results shipping uses rsync, which Windows doesn't have |
+| Unattended runs | `unattended.py --force` / `--soak` run by hand (start a long one detached: below); shipping is a tar stream through ssh (no rsync on Windows: [unattended.md](unattended.md)); no Task Scheduler setup yet |
 | HIL Desktop (`hilgui.py`) | macOS only: it manages launchd agents and macOS settings |
 
 ## The PC itself
@@ -200,6 +200,19 @@ $env:HIL_SOAK_USER_IDLE_S = "0"   # don't stop for someone at the PC (over SSH i
 10 cycles in 10 minutes, at 7.5 ms / latency 0 / timeout 6000 ms in every cycle; kept-bond reconnects 2/2, median
 0.8 s, worst 1.0 s (the board drops the link, Windows brings the bonded link back by itself); battery read-back over
 GATT 10/10; free heap flat. Its `session.json` has no start time or commit, which `unattended.py` writes.
+
+Since then `unattended.py` itself starts them on the PC: `--force` for a suite run, `--soak` for a soak session (30
+min by default), with `HIL_PORT=COM6` and, over SSH, `HIL_SOAK_USER_IDLE_S=0`. Over SSH, start a long one detached:
+Windows' OpenSSH ends every process the session started when it closes, `Start-Process` children included. A process
+WMI starts isn't the session's:
+
+```powershell
+Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{
+  CommandLine = "C:\Program Files\PowerShell\7\pwsh.exe -NoProfile -File C:\Users\<you>\soak.ps1" }
+```
+
+where `soak.ps1` sets those variables, `cd`s to `desktop\` and runs `.venv\Scripts\python unattended.py --soak *>
+soak-run.log`. Results ship with `HIL_RESULTS_COPY_TO` as on a Mac, by tar over ssh ([unattended.md](unattended.md)).
 
 ## `-m sdl` on Windows
 
