@@ -23,6 +23,7 @@ import argparse
 import contextlib
 import datetime
 import glob
+import hashlib
 import http.server
 import importlib.util
 import json
@@ -213,7 +214,8 @@ def list_bundles():
             if _bundle_cache.get(m, (None,))[0] == mtime:
                 out.append(_bundle_cache[m][1])
                 continue
-            j = json.loads(m.read_text())
+            raw = m.read_bytes()
+            j = json.loads(raw)
         except (OSError, ValueError):
             continue
         fw = m.parent / "firmware.bin"
@@ -228,6 +230,9 @@ def list_bundles():
             "built": j.get("built_at"),
             "usb_console": usb_console(fw),
             "image_sha256": image_sha256(fw, j.get("chip", "")),
+            # The bundle as listed: a flash is of this one (flash.py --expect-manifest), not whatever a later
+            # tester/fetch_release.py refresh puts at the same path. The manifest holds every image's sha256.
+            "manifest_sha256": hashlib.sha256(raw).hexdigest(),
             # What writing it does to the pairing (tester/flash.py): "always" for a composed whole-flash image (its
             # partition table and blank NVS replace the board's), "on_switch" for one that carries a blank NVS (the
             # Bluepad32 observer: flash.py wipes NVS whenever the board switches to it from another app), else "".
@@ -802,6 +807,9 @@ def job_flash(job, port, bundle, entry, slot=None, convert=False):
             cmd.append(f"--slot={slot}")
         if not convert:
             cmd.append("--no-convert")
+        cmd.append(
+            f"--expect-manifest={entry['manifest_sha256']}"
+        )  # the bundle the checks were made on
         rc, out = job.run(cmd)
         time.sleep(2)
         try:  # also after a failure: the write may have happened, so don't leave the old slots on the card
@@ -1023,6 +1031,11 @@ def act(a):
         b = known.get(a.get("bundle", ""))
         if not b:
             raise ValueError("pick a bundle from the list")
+        if a.get("manifest") and a["manifest"] != b["manifest_sha256"]:
+            raise ValueError(
+                "that bundle changed since the page showed it (bundles/ was refreshed): the page will refresh, "
+                "check what it says and flash again"
+            )
         info = BOARDS.get(p)
         if not info:
             raise ValueError("Check the board first, so only firmware for its type is offered")

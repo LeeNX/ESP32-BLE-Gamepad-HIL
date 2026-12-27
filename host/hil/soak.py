@@ -680,11 +680,17 @@ def summary(session_dir):
             f"- **Yield checks later than the bound:** {len(meta['late_yield_checks_s'])} "
             f"(longest {max(meta['late_yield_checks_s'])} s)"
         )
-    if meta.get("disks"):
-        kb = sum(int(_num(r.get("disk_write_kb")) or 0) for r in rows)
+    # By the cycles' own readings: a blank disk_write_kb is a cycle with nothing to read (writes_kb), not 0 KiB.
+    kbs = [_num(r.get("disk_write_kb")) for r in rows]
+    got = [v for v in kbs if v is not None]
+    if not meta.get("disks") and not any(got):
+        got = []  # no devices at the start and only zeros: sessions from before the blank wrote 0 for unmeasured
+    if got:
+        missing = len(kbs) - len(got)
         lines.append(
-            f"- **Written to persistent storage during the session:** {kb} KiB "
-            f"(whole host, all writers: {', '.join(meta['disks'])})"
+            f"- **Written to persistent storage during the session:** {int(sum(got))} KiB"
+            + (f", incomplete: {missing} of {len(kbs)} cycles unmeasured" if missing else "")
+            + f" (whole host, all writers: {', '.join(meta.get('disks') or []) or 'devices not listed'})"
         )
     else:
         lines.append(

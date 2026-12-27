@@ -119,23 +119,56 @@ def held(dest):
         return {} if not any(dest.iterdir()) else None
 
 
-def install(tarball, dest, mark):
+def recover(dest):
+    """Put back the previous tree an interrupted install left aside (`.<dest>.old-*`, see install()) when `dest`
+    is missing: the newest one, if fetch_release made it. Under the flash lock, as install() swaps under it."""
+    lock = flash_lock()
+    try:
+        if dest.exists():
+            return
+        olds = sorted(
+            (p for p in dest.parent.glob(f".{dest.name}.old-*") if (p / MARK).is_file()),
+            key=lambda p: p.stat().st_mtime,
+        )
+        if olds:
+            olds[-1].rename(dest)
+            print(
+                f"fetch_release: put back {dest} from {olds[-1].name} (an install was cut short)",
+                file=sys.stderr,
+            )
+    finally:
+        os.close(lock)
+
+
+def install(tarball, dest, mark, expect):
     """Unpack into a staging directory beside `dest`, record `mark` there, then swap it in for `dest` under the
-    flash lock. Interrupted, it leaves `dest` as it was (a staging directory is removed, or left with no MARK)."""
+    flash lock, if `dest` still holds what main() decided on (`expect`, as held() gave it). Failed or interrupted,
+    `dest` is left as it was: the old tree is put back, and a staging directory is removed (or left with no MARK).
+    A run killed between the two renames leaves the old tree aside; the next run's recover() puts it back."""
     dest.parent.mkdir(parents=True, exist_ok=True)
     stage = pathlib.Path(tempfile.mkdtemp(prefix=f".{dest.name}.partial-", dir=dest.parent))
     try:
         unpack(tarball, stage)
         (stage / MARK).write_text(json.dumps(mark, indent=2) + "\n")
-        lock = (
-            flash_lock()
-        )  # no flash between its checks and esptool's reads while the tree changes
+        # No flash between its checks and esptool's reads while the tree changes.
+        lock = flash_lock()
+        old = None
         try:
-            old = None
+            if held(dest) != expect:
+                sys.exit(
+                    f"fetch_release: {dest} changed while this ran (another fetch, or files put there): "
+                    "nothing replaced; run it again"
+                )
             if dest.exists():
                 old = dest.with_name(f".{dest.name}.old-{os.getpid()}")
                 dest.rename(old)
-            stage.rename(dest)
+            try:
+                stage.rename(dest)
+            except BaseException:
+                if old:
+                    old.rename(dest)
+                    old = None
+                raise
         finally:
             os.close(lock)
         if old:
@@ -173,6 +206,7 @@ def main():
     if name not in assets or "SHA256SUMS" not in assets:
         sys.exit(f"fetch_release: release {tag} has no {name} and SHA256SUMS")
     dest = (args.dest or REPO / "bundles" / tag).absolute()
+    recover(dest)
     have = held(dest)
     if have is None:
         sys.exit(
@@ -215,6 +249,7 @@ def main():
                     "sha256": got,
                     "release_id": rel.get("id"),
                 },
+                have,
             )
         print(f"{tag}: checked against SHA256SUMS, unpacked into {dest}", file=sys.stderr)
 

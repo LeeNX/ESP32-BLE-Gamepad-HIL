@@ -41,7 +41,12 @@ What a bump means:
   (`desktop/soak/test_desktop_soak.py`), not only before the second.
 - **A soak on a host with no `/sys/block` says its disk writes weren't measured** (`host/hil/soak.py`): macOS and
   Windows sessions recorded 0 KiB a cycle and summed it as "0 KiB written". The CSV's `disk_write_kb` is now blank
-  there.
+  there, the summary goes by the cycles' readings (a total with unmeasured cycles says it's incomplete), and an
+  older session with no devices and only zeros reads "not measured" too.
+- **HIL Desktop flashes the bundle it checked** (`desktop/hilgui.py`, `desktop/hilgui.html`, `tester/flash.py`).
+  Its USB-console and pairing-erase checks were on the bundle at a path, and a `fetch_release.py` refresh could put
+  other bytes there before the flash. The page sends the manifest's sha256 it showed, the server refuses a bundle
+  that has changed since, and `flash.py --expect-manifest` checks it again under the flash lock.
 - **`-m sdl`'s hats-at-open xfail applies to profiles with more than one hat** (`desktop/tests/test_hats.py`): SDL2's
   DirectInput reads hat 1 right, so a one-hat profile passes.
 - **A board whose advertising lost its name and HID service gets them back within 5 s** (`firmware/src/hil_runner.cpp`).
@@ -97,7 +102,9 @@ What a bump means:
   `flash.py`, the desktop suite's `--bundle` and HIL Desktop find them. Python's standard library only, no `gh`.
   An install is all or nothing (unpacked beside the destination, then swapped in under `flash.py`'s flash lock, which
   `flash.py` now takes before it checks a bundle). The destination records its repo and tag, and is reused only for
-  the same ones. A directory it didn't make is never deleted, and `$GITHUB_TOKEN` goes to api.github.com only.
+  the same ones, checked again under the lock before the swap. A failed swap puts the old tree back, and a run killed
+  mid-swap has it put back by the next. A directory it didn't make is never deleted, and `$GITHUB_TOKEN` goes to
+  api.github.com only.
 - **The desktop suite on a Windows PC, first run** (`docs/desktop/setup-windows.md`, `desktop/README.md`). On
   2026-12-27, Windows 11 Pro with an ESP32-C3 on its USB-C port, over SSH: flashing, the serial-only (16 passed),
   `hid` and `gatt` lanes, the BLE scan and pairing by hand in Settings worked, and Settings showed the battery level
