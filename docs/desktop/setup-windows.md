@@ -66,7 +66,7 @@ only part done:
 | `-m hid` | ✅ tried: passed, over SSH |
 | `-m gatt` | ✅ tried: passed, over SSH (bleak warns that a WinRT call it makes is deprecated) |
 | `-m sdl` | ✅ tried: passed, and 1 xfail for an SDL2 DirectInput bug (hats 2-4 read "up" until first moved); with pygame-ce 2.5.8 under Smart App Control ([below](#-m-sdl-on-windows)) |
-| `-m latency` | expected to work once paired; not yet tried |
+| `-m latency` | ✅ tried: 3 passed, over SSH; button press to hidapi read p50 6.4 ms, p99 14.3 ms ([below](#latency)) |
 | Finding the board's HID device by its address | not done: the soak skips, and pair-assist doesn't check for the HID device |
 | `-m sinput` | needs an sdl3-sinput-probe build for Windows (`--sdl3-probe=`) |
 | `-m unity` | needs a Windows build of the Unity probe; this is the lane where hats mirror on Windows |
@@ -155,6 +155,22 @@ Over SSH, commands run outside the signed-in desktop. Tried on 2026-12-27:
 - **SDL works over SSH too**: SDL lists the board and reads its input from an SSH session, the same as from the
   signed-in one ([`-m sdl` on Windows](#-m-sdl-on-windows)).
 - **Not yet tried**: Unity input over SSH.
+
+## Latency
+
+`pytest -m latency --latency-json` on 2026-12-27, over SSH: the C3 (`default` profile, USB-C console), Windows 11
+25H2 with an Intel Wireless Bluetooth adapter, n=100.
+
+```text
+link: interval 7.50 ms  MTU 256  report 28 B      ping RTT (serial): p50 0.33 ms
+ble  p50  6.0  p90  7.1  p99 13.9  max 21.8 (ms)   dropped 0
+e2e  p50  6.4  p90  7.3  p99 14.3  max 21.9 (ms)
+```
+
+Windows granted a 7.5 ms connection interval, the shortest BLE allows, so a press reaches the host within about one
+interval, and the tail stays under 22 ms. For comparison: the Mac's first run (esp32dev, 30 ms interval) had p50 23
+ms, p99 173 ms ([findings-macos.md](findings-macos.md)), and the Mac's C3 soaks see 15 or 30 ms intervals, button
+p50 16-22 ms. One run, one board: a soak on the PC (not yet possible, see What works) would show the spread.
 
 ## `-m sdl` on Windows
 
