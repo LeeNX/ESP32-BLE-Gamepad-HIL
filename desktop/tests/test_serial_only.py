@@ -36,6 +36,16 @@ PROFILE_LAYOUT = {
     ),
     "minimal": dict(buttons=2, hats=0, special="none", axes=["x", "y"], axesMin=0, axesMax=0x7FFF),
     "maxbtn": dict(buttons=128, hats=0, special="none", axes=[], axesMin=0, axesMax=0x7FFF),
+    # The library's SInput mode sets this one, not hil_profile.h (hilApplyProfile): the axis range is the library's
+    # default, int16's whole range as SInput's descriptor declares it, not the -32767 HIL_AXES_MIN there.
+    "sinput": dict(
+        buttons=25,
+        hats=1,
+        axes=["x", "y", "z", "rx", "ry", "rz"],
+        axesMin=-32768,
+        axesMax=0x7FFF,
+        special="start,select,home",
+    ),
     "local": dict(buttons=4, hats=1, special="none", axes=["x", "y"], axesMin=0, axesMax=0x7FFF),
 }
 
