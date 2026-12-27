@@ -98,8 +98,9 @@ What a bump means:
   passed too. Now the release pull request's merge (a push to `main` that changes `VERSION`) runs it, and so does the
   Monday schedule, which ran a smaller set (no `default`/`maxbtn`, four profiles). By hand it's
   `gh workflow run hil.yml -f full=true`.
-  `plan` decides whether a run is the full validation, and a `full validation` job passes only when it is and every
-  target did; `release.sh --tag` and `release.yml`'s "Tested on" both find that run with `scripts/validation-run.sh`.
+  `plan` decides whether a run is the full validation, and a `full validation` job passes only when it is, every
+  target did, and `scripts/validation-coverage.py` finds a PASS for every board and profile (a target skips an unwired
+  board and still passes); `release.sh --tag` and `release.yml`'s "Tested on" both find that run with `scripts/validation-run.sh`.
   arm64's full-validation set grows from the dispatch's `maxfeat` to `minimal maxfeat sinput`. Runs from before this
   have no such job: a release cut now needs a new full validation.
 

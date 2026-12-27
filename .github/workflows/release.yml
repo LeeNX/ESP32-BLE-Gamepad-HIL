@@ -193,8 +193,13 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          if ! run=$(scripts/validation-run.sh --fallback "$TAG"); then
+          rc=0
+          run=$(scripts/validation-run.sh --fallback "$TAG") || rc=$?
+          if [ "$rc" -eq 1 ]; then
             echo "::warning::no full HIL validation on main behind $TAG -- release notes will skip 'Tested on'"
+            exit 0
+          elif [ "$rc" -ne 0 ]; then
+            echo "::warning::couldn't look up the HIL validation behind $TAG (rc $rc, see the log) -- release notes will skip 'Tested on'"
             exit 0
           fi
           read -r id sha url <<< "$run"

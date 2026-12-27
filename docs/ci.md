@@ -130,7 +130,9 @@ time. Three things run it, and `plan` sets the whole set for them:
   dispatch whose other inputs add up to the set counts too.
 
 When every target passes (arm64's session too, even with `HIL_ARM64_GATE` off),
-the run's **`full validation`** job succeeds. That job is the mark
+the run's **`full validation`** job checks that every board and profile really
+ran (`scripts/validation-coverage.py`: a target skips a board that isn't wired,
+and still passes) and succeeds. That job is the mark
 `scripts/validation-run.sh` looks for: `scripts/release.sh --tag` won't tag a
 commit no full validation covers, and `release.yml`'s "Tested on" notes read
 that run's artifacts. The plan's job summary says whether a run is one.

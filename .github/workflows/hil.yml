@@ -35,8 +35,8 @@
 # and --bench, the full observer matrix, arm64 on minimal maxfeat sinput, no test filter, the default library; about
 # 3 h of rig time. The Monday schedule runs it, and so does a push to main that changes VERSION (a release pull
 # request's merge, which never reuses an earlier run): `plan` sets the whole set. A dispatch whose inputs add up to it
-# counts too, and `full: true` sets it whatever the others say. When every target passes, the `full validation` job
-# succeeds: scripts/validation-run.sh looks for it (release.sh --tag won't tag without one covering the commit;
+# counts too, and `full: true` sets it whatever the others say. When every target passes, with no board or
+# profile skipped, the `full validation` job succeeds: scripts/validation-run.sh looks for it (release.sh --tag won't tag without one covering the commit;
 # release.yml's "Tested on" reads its artifacts).
 #
 # A push whose tree a parent already passed on (the merge of an up-to-date hil-* PR: the branch's push ran it on the
@@ -446,7 +446,8 @@ jobs:
 
   # The mark of the release's full validation (see the header), which scripts/validation-run.sh looks for: plan found
   # the whole set, and every target passed -- arm64's session too, even while HIL_ARM64_GATE is off and a failed arm64
-  # run leaves the workflow green. Skipped on any other run.
+  # run leaves the workflow green -- and tested every board and profile (scripts/validation-coverage.py; a hole fails
+  # the run). Skipped on any other run.
   full-validation:
     name: full validation
     needs: [plan, observers, rig]
@@ -458,6 +459,28 @@ jobs:
       && needs.rig.outputs.arm64 == 'success'
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: hil-results*
+          path: validation/  # a folder per artifact
+      # A target passes without a board that isn't wired (tester/test.sh, ci-arm64.sh skip it): fail this run then.
+      - name: Every board and profile ran
+        env:
+          BOARDS: ${{ needs.plan.outputs.boards }}
+          PROFILES: ${{ needs.plan.outputs.profiles }}
+          ARM64_PROFILES: ${{ needs.plan.outputs.arm64_profiles }}
+        run: |
+          rc=0
+          python3 scripts/validation-coverage.py --x64 validation/hil-results --bp32 validation/hil-results-bp32 \
+            --arm64 validation/hil-results-arm64 --boards "$BOARDS" --profiles "$PROFILES" \
+            --arm64-profiles "$ARM64_PROFILES" > "$RUNNER_TEMP/coverage.md" || rc=$?
+          cat "$RUNNER_TEMP/coverage.md"
+          { echo "## Coverage"; echo; cat "$RUNNER_TEMP/coverage.md"; echo; } >> "$GITHUB_STEP_SUMMARY"
+          [ "$rc" -eq 0 ] || echo "::error::not a full validation: a required board or profile didn't run and pass (see the summary)"
+          exit "$rc"
       - name: Mark the run
         run: |
           {

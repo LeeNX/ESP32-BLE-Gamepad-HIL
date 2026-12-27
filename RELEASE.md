@@ -39,7 +39,8 @@ GitHub Release, and two attached tarballs:
    gh run list --workflow hil.yml --branch main --limit 3   # find it; then gh run watch <id>
    ```
 
-   When every target passes, its **`full validation`** job succeeds: that's what step 4 checks for. A flaky
+   When every target passes and no board or profile was skipped, its **`full validation`** job succeeds: that's
+   what step 4 checks for. A flaky
    failure: re-run the failed jobs (the `full validation` job re-runs with them). A real one: fix it through a pull
    request, then validate again with `gh workflow run hil.yml -f full=true` (the fix's own push runs only the
    everyday set). The job summary carries the matrix verdicts and Bluepad32's gaps. Then regenerate
