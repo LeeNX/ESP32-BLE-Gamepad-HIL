@@ -1,0 +1,333 @@
+# The rig half of hil.yml: its three test targets, x64 -> bp32 -> arm64, one after another. hil.yml's `rig` job calls
+# this once its bundles are built, and holds the `hil-rig` concurrency group for the whole call, so the three hold the
+# rig as one unit while another run's plan, build and observers go ahead (see hil.yml's header for the targets).
+# A concurrency group per job instead would not do: a group keeps one pending job, and a newer one cancels it, so
+# one run's bp32 waiting could cancel another's x64. Not run on its own.
+
+name: HIL rig
+
+on:
+  workflow_call:
+    inputs:
+      x64:
+        type: boolean
+        required: true
+      bp32:
+        description: run the observer matrix (the caller's observer-bundles artifact must exist)
+        type: boolean
+        required: true
+      arm64:
+        type: boolean
+        required: true
+      boards:
+        type: string
+        required: true
+      profiles:
+        description: x64's profiles
+        type: string
+        required: true
+      test_filter:
+        type: string
+        default: ""
+      hil_mode:
+        description: x64's tester/test-all.sh mode (--by-board or --bench)
+        type: string
+        required: true
+      hil_matrix:
+        description: bp32's depth (quick or full)
+        type: string
+        required: true
+      arm64_profiles:
+        type: string
+        required: true
+
+# hil.yml's env, which a called workflow doesn't inherit, under the names the jobs below read.
+env:
+  BOARDS: ${{ inputs.boards }}
+  PROFILES: ${{ inputs.profiles }}
+  TEST_FILTER: ${{ inputs.test_filter }}
+  HIL_MODE: ${{ inputs.hil_mode }}
+  HIL_MATRIX: ${{ inputs.hil_matrix }}
+  ARM64_PROFILES: ${{ inputs.arm64_profiles }}
+
+jobs:
+  # A push: the same reuse check as hil.yml's plan, now under the rig's group. plan runs at once, often while the
+  # branch's own run (a merge needs lint, not HIL) is still on the rig; by the time this run holds the group that
+  # run's rig jobs have ended, and its last steps are waited for. A hit skips the targets: the build ran for nothing,
+  # but the rig is spared.
+  reuse:
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    outputs:
+      run_url: ${{ steps.find.outputs.run_url }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/actions
+      - id: find
+        uses: ./.github/actions/same-tree-run
+        with:
+          workflow: hil.yml
+          events: push
+          wait_minutes: "10"
+
+  # x64: the BLE HID suite, with the rig as the BLE central.
+  x64:
+    name: x64 (rig as BLE host)
+    needs: reuse
+    if: ${{ !cancelled() && inputs.x64 && !needs.reuse.outputs.run_url }}
+    # Each rig job: up to 45 min waiting for the rig lock (rig-session) plus its own worst normal run (x64: the weekly
+    # --bench sweep, ~1.5 h), with room to spare -- a cap on a hung session (a held lock, an ssh that never returns),
+    # not a budget. GitHub's default is 6 h.
+    timeout-minutes: 240
+    runs-on: ubuntu-latest
+    env:
+      HIL_ANCHOR: x64  # job-summary section ids (host/hil/mdanchor.py): x64-rig-health, ...
+    steps:
+      - name: Checkout harness            # the rig-session action, the summary scripts, test-reporter source links
+        uses: actions/checkout@v7
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: hil-bundles
+          path: bundles/
+
+      - name: Flash + test on the tester
+        uses: ./.github/actions/rig-session
+        with:
+          ts-oauth-client-id: ${{ secrets.TS_OAUTH_CLIENT_ID }}
+          ts-oauth-secret: ${{ secrets.TS_OAUTH_SECRET }}
+          tester-host: ${{ secrets.HIL_TESTER_HOST }}
+          tester-user: ${{ secrets.HIL_TESTER_USER }}
+          tester-ssh-key: ${{ secrets.HIL_TESTER_SSH_KEY }}
+          what: "x64: flash+test ${{ env.HIL_MODE }} ${{ env.TEST_FILTER }}"
+          env: HIL_MODE TEST_FILTER PROFILES
+          body: |
+            export HIL_TEST_FILTER="$TEST_FILTER"
+            # test-all.sh tests every bundle it finds, and the shared build also holds the other targets' profiles
+            # (arm64's may differ from x64's): give it a dir of links to x64's own profiles only.
+            x64dir="$HOME/hil-bundles.x64"
+            { rm -rf "$x64dir" && mkdir "$x64dir"; } || { echo "::error::tester: can't make $x64dir"; exit 1; }
+            for b in "$HOME"/hil-bundles/*/; do
+              b=${b%/}
+              p=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("profile",""))' "$b/manifest.json" 2>/dev/null)
+              [[ " $PROFILES " == *" $p "* ]] && ln -s "$b" "$x64dir/"
+            done
+            export HIL_BUNDLE_DIR="$x64dir"
+            # --by-board landed in rig v0.2.0; if RIG_SHA predates it, fall back to the sequential functional run
+            # rather than feeding pytest a bad arg.
+            mode="$HIL_MODE"
+            if [ "$mode" = "--by-board" ] && ! grep -q -- '--by-board' tester/test-all.sh; then
+              echo "::warning::rig commit predates --by-board -- running sequential functional"
+              mode=""
+            fi
+            trc=0
+            # shellcheck disable=SC2086  # an empty mode is no argument
+            tester/test-all.sh $mode || trc=$?
+            echo; cat results/run-verdicts.md || true
+            exit $trc
+
+      - name: Job summary
+        if: always()
+        run: |
+          python3 host/hil/hostsummary.py results/ --target "x64 · suite $HIL_MODE" >> "$GITHUB_STEP_SUMMARY" || true
+          # post-only -- dorny/test-reporter below is the gate, so never fail here.
+          # summarize.py exits 1 merely because tests failed (the summary still
+          # renders fine); only a usage error (>=2) or a crash (traceback on
+          # stderr) means the summary is actually missing or broken.
+          if ls results/junit-*.xml >/dev/null 2>&1; then
+            rc=0
+            run_seconds_arg=()
+            [ -f results/run-seconds.txt ] && run_seconds_arg=(--run-seconds "$(cat results/run-seconds.txt)")
+            python3 host/hil/summarize.py results/junit-*.xml "${run_seconds_arg[@]}" --title Suite \
+              >> "$GITHUB_STEP_SUMMARY" 2> "$RUNNER_TEMP/summarize.err" || rc=$?
+            if [ "$rc" -ge 2 ] || [ -s "$RUNNER_TEMP/summarize.err" ]; then
+              echo "::warning::summarize.py exited $rc -- job summary may be incomplete"
+              {
+                echo
+                echo "> ⚠️ \`summarize.py\` exited $rc -- raw JUnit is in the \`hil-results\` artifact and the HIL x64 check."
+                if [ -s "$RUNNER_TEMP/summarize.err" ]; then
+                  echo '>'
+                  echo '> ```'
+                  sed 's/^/> /' "$RUNNER_TEMP/summarize.err"
+                  echo '> ```'
+                fi
+              } >> "$GITHUB_STEP_SUMMARY"
+            fi
+          else
+            { echo "## Suite <a id=\"x64-suite\" href=\"#user-content-x64-suite\">🔗</a>"; echo; echo "No JUnit results — the tester step produced nothing (see the step log)."; } >> "$GITHUB_STEP_SUMMARY"
+          fi
+          # The tester host's uptime + dwc_otg / BT hardware-error counts (+ this run's delta), temperature, throttling.
+          python3 host/hil/healthsummary.py results/ >> "$GITHUB_STEP_SUMMARY" || true
+          # Each board's on-die temperature, CPU and BLE load, heap and reset reason (hil/mcustats.py; STATS? samples).
+          python3 host/hil/mcustats.py results/ >> "$GITHUB_STEP_SUMMARY" || true
+
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: hil-results
+          path: results/
+
+      - name: Publish test report
+        if: always()
+        uses: dorny/test-reporter@v3
+        with:
+          name: HIL x64
+          path: results/junit-*.xml
+          reporter: java-junit
+
+  # bp32: the observer matrix. After x64 whatever its verdict (the targets are independent), not once the run is
+  # cancelled (`!cancelled()`, not `always()`). Gated by the tester step's exit code (no junit).
+  bp32:
+    name: bp32 (observer matrix)
+    needs: [reuse, x64]
+    if: ${{ !cancelled() && inputs.bp32 && !needs.reuse.outputs.run_url }}
+    timeout-minutes: 150  # lock wait + the weekly full matrix (see x64)
+    runs-on: ubuntu-latest
+    env:
+      HIL_ANCHOR: bp32
+    steps:
+      - name: Checkout harness
+        uses: actions/checkout@v7
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: hil-bundles
+          path: bundles/
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: observer-bundles
+          path: bundles/matrix/
+
+      - name: Observer matrix on the tester
+        uses: ./.github/actions/rig-session
+        with:
+          ts-oauth-client-id: ${{ secrets.TS_OAUTH_CLIENT_ID }}
+          ts-oauth-secret: ${{ secrets.TS_OAUTH_SECRET }}
+          tester-host: ${{ secrets.HIL_TESTER_HOST }}
+          tester-user: ${{ secrets.HIL_TESTER_USER }}
+          tester-ssh-key: ${{ secrets.HIL_TESTER_SSH_KEY }}
+          what: "bp32: observer matrix ${{ env.HIL_MATRIX }}"
+          env: HIL_MATRIX
+          body: |
+            margs=(--lanes parallel)
+            [ "$HIL_MATRIX" = quick ] && margs+=(--rotations esp32dev --profiles sinput)
+            tester/test-matrix.sh "${margs[@]}"
+
+      # The sinput lanes' SDL3 + driver gaps as one Markdown file, uploaded unzipped (its own artifact, one click to
+      # open) so the job summary's SDL3 section can link to it. None when the run had no sinput lane.
+      - name: SInput report
+        if: always()
+        run: python3 host/hil/sinputreport.py results/ > "$RUNNER_TEMP/sinput-report.md" || rm -f "$RUNNER_TEMP/sinput-report.md"
+
+      - uses: actions/upload-artifact@v7
+        id: sinput-report
+        if: always()
+        with:
+          path: ${{ runner.temp }}/sinput-report.md
+          archive: false
+          if-no-files-found: ignore
+
+      - name: Job summary
+        if: always()
+        env:
+          SINPUT_REPORT_URL: ${{ steps.sinput-report.outputs.artifact-url }}
+        run: |
+          python3 host/hil/hostsummary.py results/ --target "bp32 · observer matrix $HIL_MATRIX" >> "$GITHUB_STEP_SUMMARY" || true
+          # The matrix's verdicts + Bluepad32 gaps (its pass/fail gates the job via the tester step's exit code), and
+          # the SDL3 path tables under a link to the SInput report.
+          python3 host/hil/matrixsummary.py results/ --sinput-report "$SINPUT_REPORT_URL" >> "$GITHUB_STEP_SUMMARY" || true
+          python3 host/hil/healthsummary.py results/ >> "$GITHUB_STEP_SUMMARY" || true
+          python3 host/hil/mcustats.py results/ >> "$GITHUB_STEP_SUMMARY" || true
+
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: hil-results-bp32
+          path: results/
+
+  # arm64: the remote Pi as the BLE central. Last, whatever x64 and bp32 concluded (unless the run is cancelled).
+  arm64:
+    name: arm64 (remote Pi as BLE host)
+    needs: [reuse, x64, bp32]
+    if: ${{ !cancelled() && inputs.arm64 && !needs.reuse.outputs.run_url }}
+    # Gates like x64 while the repo variable HIL_ARM64_GATE is "true" (it is, since 2026-12-17). Unset, arm64 is
+    # report-only: a failed run is a warning on a green job (the test step below has its own continue-on-error), and
+    # the workflow doesn't fail; the "HIL arm64" test report still lists the failed tests.
+    continue-on-error: ${{ vars.HIL_ARM64_GATE != 'true' }}
+    timeout-minutes: 120  # lock wait + the weekly three profiles, ~35 min (see x64)
+    runs-on: ubuntu-latest
+    env:
+      HIL_ANCHOR: arm64
+      HIL_ARM64_HOST: ${{ vars.HIL_ARM64_HOST || 'hil-arm64' }}
+    steps:
+      - name: Checkout harness
+        uses: actions/checkout@v7
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: hil-bundles
+          path: bundles/
+
+      - name: Flash on the rig + test from the remote host
+        id: session
+        continue-on-error: ${{ vars.HIL_ARM64_GATE != 'true' }}
+        uses: ./.github/actions/rig-session
+        with:
+          ts-oauth-client-id: ${{ secrets.TS_OAUTH_CLIENT_ID }}
+          ts-oauth-secret: ${{ secrets.TS_OAUTH_SECRET }}
+          tester-host: ${{ secrets.HIL_TESTER_HOST }}
+          tester-user: ${{ secrets.HIL_TESTER_USER }}
+          tester-ssh-key: ${{ secrets.HIL_TESTER_SSH_KEY }}
+          what: "arm64: remote host ${{ env.HIL_ARM64_HOST }}, ${{ env.ARM64_PROFILES }}"
+          env: ARM64_PROFILES BOARDS HIL_ARM64_HOST
+          body: |
+            [ -x tester/ci-arm64.sh ] || { echo "::error::rig commit predates tester/ci-arm64.sh"; exit 1; }
+            # RIG_SHA: the session sets it but doesn't export it; ci-arm64.sh resets the remote host's checkout to it
+            export HIL_ARM64_HOST RIG_SHA
+            tester/ci-arm64.sh --profiles "$ARM64_PROFILES" --boards "$BOARDS"
+
+      # Report-only: say what failed, as a warning on the run page, since the job itself stays green. failure()
+      # covers a step before the session (checkout, bundle download), which skips the session; the session's own
+      # failure only shows in its outcome, as its continue-on-error makes it count as a success.
+      - name: Report-only failure
+        if: (failure() || steps.session.outcome == 'failure') && vars.HIL_ARM64_GATE != 'true'
+        run: |
+          # || true: Actions runs bash -eo pipefail, and no verdicts file or no FAIL line (a setup failure) must
+          # still reach the warning below
+          fails=$(grep -h '^FAIL' results/arm64/remote-verdicts.md 2>/dev/null | paste -sd ';' -) || true
+          echo "::warning title=arm64 (report-only)::the arm64 run failed: ${fails:-see the step log}. Not gating: HIL_ARM64_GATE isn't true."
+
+      - name: Job summary
+        if: always()
+        run: |
+          python3 host/hil/hostsummary.py results/arm64/ --target "arm64 · remote BLE host" >> "$GITHUB_STEP_SUMMARY" || true
+          if ls results/arm64/junit-*.xml >/dev/null 2>&1; then
+            python3 host/hil/summarize.py results/arm64/junit-*.xml --title "Suite + reconnect rounds" \
+              >> "$GITHUB_STEP_SUMMARY" 2> "$RUNNER_TEMP/summarize.err" || true
+            if [ -s "$RUNNER_TEMP/summarize.err" ]; then
+              echo "::warning::summarize.py: $(head -1 "$RUNNER_TEMP/summarize.err")"
+            fi
+          else
+            { echo "## Suite + reconnect rounds <a id=\"arm64-suite-reconnect-rounds\" href=\"#user-content-arm64-suite-reconnect-rounds\">🔗</a>"; echo; echo "No JUnit results from the remote host (see the step log)."; } >> "$GITHUB_STEP_SUMMARY"
+          fi
+          python3 host/hil/healthsummary.py results/arm64/ --title "Remote host health" >> "$GITHUB_STEP_SUMMARY" || true
+          python3 host/hil/healthsummary.py results/ --title "Rig health (flashing + serial)" >> "$GITHUB_STEP_SUMMARY" || true
+          python3 host/hil/mcustats.py results/arm64/ >> "$GITHUB_STEP_SUMMARY" || true
+
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: hil-results-arm64
+          path: results/
+
+      - name: Publish test report
+        if: always()
+        uses: dorny/test-reporter@v3
+        with:
+          name: HIL arm64
+          path: results/arm64/junit-*.xml
+          reporter: java-junit
+          fail-on-error: ${{ vars.HIL_ARM64_GATE == 'true' }}

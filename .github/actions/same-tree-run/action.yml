@@ -3,6 +3,8 @@
 # of `workflow` on that parent. Then the caller can skip its jobs: they would test the same files again. Call it
 # after actions/checkout (a sparse one of .github/actions is enough).
 #
+# With `wait_minutes`, a run on that parent that hasn't finished yet is waited for, up to that long, then judged.
+#
 # Never fails: an API error, or no such run, outputs run_url="" and the caller runs as usual.
 name: same-tree-run
 description: Find a successful run of a workflow on a parent commit with the same tree as this one.
@@ -14,6 +16,9 @@ inputs:
   events:
     description: space-separated events a run may have come from (blank = any)
     default: ""
+  wait_minutes:
+    description: how long to wait for an unfinished run on a same-tree parent (0 = judge only finished runs)
+    default: "0"
   sha:
     description: the commit under test
     default: ${{ github.sha }}
@@ -37,6 +42,8 @@ runs:
         WORKFLOW: ${{ inputs.workflow }}
         EVENTS: ${{ inputs.events }}
         SHA: ${{ inputs.sha }}
+        WAIT_MINUTES: ${{ inputs.wait_minutes }}
+        RUN_ID: ${{ github.run_id }}
       run: |
         set -uo pipefail
         url=""
@@ -45,11 +52,23 @@ runs:
           for p in $parents; do
             ptree=$(gh api "repos/$REPO/commits/$p" --jq .commit.tree.sha) || continue
             [ "$ptree" = "$tree" ] || continue
-            # The newest successful run on that commit from one of the allowed events.
-            url=$(gh api "repos/$REPO/actions/workflows/$WORKFLOW/runs?head_sha=$p&status=success&per_page=100" \
-              --jq '[.workflow_runs[] | .event as $e
-                     | select(env.EVENTS == "" or (env.EVENTS | split(" ") | any(.[]; . == $e)))][0].html_url // ""') \
-              || url=""
+            # That commit's runs from the allowed events (not this run): the newest successful one's URL ("-" for
+            # none), and how many haven't finished.
+            deadline=$((SECONDS + 60 * WAIT_MINUTES))
+            while :; do
+              res=$(gh api "repos/$REPO/actions/workflows/$WORKFLOW/runs?head_sha=$p&per_page=100" \
+                --jq '[.workflow_runs[] | .event as $e | select(.id != (env.RUN_ID | tonumber))
+                       | select(env.EVENTS == "" or (env.EVENTS | split(" ") | any(.[]; . == $e)))]
+                      | [(map(select(.conclusion == "success"))[0].html_url // "-"),
+                         (map(select(.status != "completed")) | length | tostring)] | join(" ")') || res="- 0"
+              read -r url unfinished <<<"$res"
+              [ "$url" = - ] && url=""
+              if [ -n "$url" ] || [ "$unfinished" = 0 ] || [ "$SECONDS" -ge "$deadline" ]; then
+                break
+              fi
+              echo "$WORKFLOW: $unfinished run(s) on ${p:0:7} (same tree) not finished yet; waiting"
+              sleep 30
+            done
             if [ -n "$url" ]; then
               echo "$WORKFLOW already passed on ${p:0:7}, same tree as ${SHA:0:7}: $url"
               break

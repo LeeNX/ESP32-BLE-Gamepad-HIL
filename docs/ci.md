@@ -21,7 +21,10 @@ as it doesn't run on PRs. The push to `main` that merges the PR then reuses
 those runs: when the merge commit has the same tree as a parent that already
 passed the workflow (a PR that was up to date with `main`, nearly every merge
 here), `.github/actions/same-tree-run` finds that run, links it from the job
-summary, and the jobs are skipped. A merge that changed the files (`main` had
+summary, and the jobs are skipped. HIL checks twice: in `plan` (a hit skips the
+build too) and again in `hil-rig.yml` once the run holds the rig's group. A
+merge usually lands while the branch's HIL run is still on the rig, and by the
+time the main run gets the rig that run has finished. A merge that changed the files (`main` had
 moved on) runs as usual, and so does any dispatch: run one by hand to force a
 fresh run. For HIL the library is the one input that can differ: `master` may
 have moved since the branch's run, and the library repo's
@@ -39,8 +42,11 @@ self-hosted runner, no inbound ports on your network:
 - **observers** — the Bluepad32 observer bundles, via `observer.yml`, **in
   parallel with build**: they share nothing, and building them after the
   firmware held the rig back ~5 min. Only when bp32 runs.
-- **The three targets**, one job each, one after another (they share the
-  boards), each whatever the one before it concluded:
+- **The three targets** (`.github/workflows/hil-rig.yml`, called by the
+  `rig` job), one job each, one after another (they share the boards), each
+  whatever the one before it concluded. Only `rig` holds the `hil-rig`
+  concurrency group, so another run's plan, build and observers go ahead
+  while one run is on the rig:
 
   | target | BLE central | what | check | artifact |
   |---|---|---|---|---|
@@ -165,7 +171,8 @@ One physical rig, so every run — CI **and** local (`run.sh`, `tester/test.sh`,
 `tester/test-all.sh`) — takes an `flock` on
 `~/.cache/esp32-hil/rig.lock` first. A second run **waits up to ~45 min**, then
 fails with the current holder's identity (who / what / commit / CI run URL). CI
-also keeps its `concurrency: hil-rig` group (a cheap CI-vs-CI guard); the lock is
+also keeps its `concurrency: hil-rig` group on the `rig` job (a cheap CI-vs-CI
+guard); the lock is
 what stops CI and a local run from stomping each other (the `git reset --hard` on
 the tester checkout is the real hazard).
 
@@ -292,7 +299,8 @@ unmerged.
 Triggers: push to `main` / `hil-*` (a merge whose tree the branch already
 passed reuses that run, above), manual dispatch (with `lib_repo` / `lib_ref`
 inputs), or `repository_dispatch` type `hil` from the library repo. A
-`concurrency` group serialises runs — there's one physical rig.
+`concurrency` group on the `rig` job serialises runs on the rig (there's one
+physical rig). It keeps one waiting run: a newer one cancels it.
 
 **Untrusted code**: the build job compiles whatever library ref it's handed and
 the test job flashes it to hardware. Keep the triggers to same-repo pushes +

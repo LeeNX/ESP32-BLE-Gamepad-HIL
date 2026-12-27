@@ -97,6 +97,11 @@ What a bump means:
   though 11 of the last 12 merge commits had the PR head's exact tree. lint and observer now run on the PR and on
   `main` only, and a push whose tree a parent already passed reuses that run: the jobs are skipped and the summary
   links it. A dispatch always runs afresh.
+- **CI: only the rig jobs queue for the rig** (`.github/workflows/hil.yml`, new `hil-rig.yml`). The `hil-rig`
+  concurrency group held whole HIL runs, so a run's plan and ~11 min build waited behind another run's rig time, and
+  a run that only needed to see it could reuse one queued too. The three targets move to `hil-rig.yml`, which the
+  `rig` job calls under the group; plan, build and observers go ahead at once. Checks are now named
+  `rig / x64 (rig as BLE host)` and so on; the test reports ("HIL x64", "HIL arm64") and artifacts keep their names.
 
 - **CI: macOS no longer holds up `desktop-collect`** (`.github/workflows/lint.yml`). GitHub's macOS (arm64)
   runners kept stalling on 2026-12-26: a job queued 15 min without a runner was cancelled, the required check failed,
