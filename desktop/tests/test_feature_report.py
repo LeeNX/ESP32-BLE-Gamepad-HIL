@@ -11,24 +11,11 @@ already a dependency for -m hid -- standing in for the rig's Linux-only
 """
 
 import pytest
-from hidgamepad import open_dut, usb_ids
+from hidgamepad import get_feature, open_dut, usb_ids
 
 from hil.serialdev import ConnectionTimeoutError
 
 pytestmark = pytest.mark.hid
-
-
-def _get_feature(h, rid, length):
-    """The Feature Report's payload. hidapi documents the report ID as the first byte (max_length counts it), so ask
-    for one more than the payload. macOS over BLE can leave the ID out and return just the payload (measured
-    2026-12-27, macOS 27.3, hidapi 0.15.0): the length says which, and the callers compare every payload byte, so a
-    report that has the ID but lost a byte still fails."""
-    got = bytes(h.get_feature_report(rid, length + 1))
-    if len(got) == length:
-        return got
-    assert len(got) == length + 1, f"{len(got)} bytes for a {length}-byte report: {got.hex()}"
-    assert got[0] == rid, f"report id {got[0]:#x} vs {rid:#x}"
-    return got[1:]
 
 
 @pytest.fixture(scope="module")
@@ -65,7 +52,7 @@ def test_feature_device_to_host(dut, feat):
     h, length, rid = feat
     payload = bytes((0xA0 + i) & 0xFF for i in range(length))
     dut.set_feature_report(payload)
-    got = _get_feature(h, rid, length)
+    got = get_feature(h, rid, length)
     assert got == payload, f"{got.hex()} vs {payload.hex()}"
 
 
@@ -82,7 +69,7 @@ def test_feature_roundtrip_both_ways(dut, feat):
     h, length, rid = feat
     a = bytes([0x5A] * length)
     dut.set_feature_report(a)
-    assert _get_feature(h, rid, length) == a
+    assert get_feature(h, rid, length) == a
     b = bytes([0xC3] * length)
     h.send_feature_report(bytes([rid]) + b)
     recv, data = dut.feature_report()
@@ -96,4 +83,4 @@ def test_feature_full_length_roundtrips(dut, feat):
     h, length, rid = feat
     payload = bytes((0x30 + i) & 0xFF for i in range(length))
     dut.set_feature_report(payload)
-    assert _get_feature(h, rid, length) == payload
+    assert get_feature(h, rid, length) == payload

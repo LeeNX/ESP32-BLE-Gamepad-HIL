@@ -444,8 +444,10 @@ class DesktopLink:
             ok &= bool(recv) and data[:n] == payload
             back = bytes((cycle * 5 + 0x80 + i) & 0xFF for i in range(n))
             dut.set_feature_report(back)
-            got = bytes(self.h.get_feature_report(rid, n + 1))  # report ID first, then the payload
-            ok &= got[:1] == bytes([rid]) and got[1:] == back
+            try:
+                ok &= hidgamepad.get_feature(self.h, rid, n) == back
+            except AssertionError:  # wrong length or report ID: a failed check
+                ok = False
         return ok
 
     def host_rss_kb(self):
