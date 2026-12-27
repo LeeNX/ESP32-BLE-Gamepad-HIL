@@ -18,7 +18,7 @@ goldens; what differs by OS is in [`hostos/`](hostos/) ([docs](../docs/desktop/h
 | SInput through SDL3 (`-m sinput`) | ✅ | ⬜ needs a Windows probe build |
 | Unity Input System (`-m unity`) | 🟡 needs a probe build | ⬜ needs a probe build |
 | Soak sessions (`soak/test_desktop_soak.py`) | ✅ | 🟡 by hand: a 10-minute session passed ([setup-windows.md](../docs/desktop/setup-windows.md#an-ad-hoc-soak)) |
-| Unattended runs (`unattended.py`) | ✅ launchd agents, results shipped | ⬜ no scheduler setup, no rsync |
+| Unattended runs (`unattended.py`) | ✅ launchd agents, results shipped | ◐ by hand (`--force`, `--soak`); results shipped by tar over ssh; no scheduler setup yet |
 | HIL Desktop (`hilgui.py`, in a browser) | ✅ | ⬜ macOS only |
 
 ✅ works · 🟡 partly, or untested · ⬜ not yet

@@ -1,5 +1,6 @@
 # lint.yml's desktop-collect jobs, on whichever OS the job runs: install desktop/'s requirements, import and collect
-# the suite and the soak, and load the scripts. No hardware. Call it after actions/checkout.
+# the suite and the soak, load the scripts, and run the offline tests of the results shipping. No hardware. Call it
+# after actions/checkout.
 name: desktop-collect
 description: Import and collect the desktop/ tester and load its scripts, without hardware.
 
@@ -33,3 +34,7 @@ runs:
         python pair-assist.py --help
         python ../tester/flash.py --help
         python -c "import hilgui, hostos; print('hostos:', hostos.NAME)"
+
+    - name: Results shipping by tar (tester/receive-results.py, no hardware or ssh)
+      shell: bash
+      run: python -m pytest -c tester/tests/pytest.ini tester/tests -q

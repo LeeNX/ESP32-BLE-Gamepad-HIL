@@ -7,6 +7,8 @@ tests, the soak cycle, the serial protocol, hidapi, SDL, bleak) is the same on e
     CAN_AUTO_PAIR        auto_pair can pair here (else a person pairs in the OS's Bluetooth settings)
     CAN_FORGET           forget can remove a pairing here: without it, never clear the board's bonds expecting a
                          re-pair, because the OS keeps its side
+    SHIP_METHOD          how unattended.py ships results: "rsync" over ssh, or "tar" (a tar stream through ssh, to
+                         tester/receive-results.py at the far end) where there's no rsync
     idle_seconds()       seconds since the last keyboard/mouse input, or None if it can't be read
     keep_awake()         keep the computer from sleeping until .stop() is called on what it returns
     bluetooth_on()       turn Bluetooth on if it's off; True if it had to; None if it can't be told
@@ -44,6 +46,7 @@ NAME = current.NAME
 MACHINE = current.MACHINE
 CAN_AUTO_PAIR = current.CAN_AUTO_PAIR
 CAN_FORGET = current.CAN_FORGET
+SHIP_METHOD = current.SHIP_METHOD
 idle_seconds = current.idle_seconds
 keep_awake = current.keep_awake
 bluetooth_on = current.bluetooth_on

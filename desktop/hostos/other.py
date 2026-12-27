@@ -20,6 +20,7 @@ from ._unsupported import (  # noqa: F401
 NAME = sys.platform
 MACHINE = "this computer"
 CAN_AUTO_PAIR = CAN_FORGET = False
+SHIP_METHOD = "rsync"
 
 
 def idle_seconds():
