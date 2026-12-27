@@ -18,8 +18,21 @@ What a bump means:
 
 ## [Unreleased]
 
+### Added
+
+- **Desktop suite: special buttons through SDL** (`-m sdl`, macOS). `test_each_special_is_its_own_button` presses each
+  special of a `specials` / `maxfeat` board and checks that SDL shows it as a button of its own; `menu` is pinned as
+  the one SDL doesn't show.
+
 ### Fixed
 
+- **Desktop suite on a `specials` board (macOS).** The Feature Report tests failed when macOS returned the payload
+  without the report ID in front, and the SDL shape test didn't count the special buttons SDL adds (23, not 16).
+  The desktop soak had the same Feature Report fault: its Output/Feature check failed on every cycle.
+- **Desktop suite on a `sinput` board: the SDL and raw HID tests run.** They looked for the other profiles' USB ID, so
+  the button, axis and rumble tests skipped, and the raw HID ones could open another board bonded to the same host. The
+  ID now comes from the board (`CONFIG?`), buttons are checked in SInput's order (`-m latency` too), a new test
+  covers the d-pad, and the `CONFIG?` layout check has a `sinput` entry.
 - **The release notes no longer call a Windows desktop host a Mac** (`.github/workflows/release.yml`), in the idle soak
   and desktop runs sections.
 - **A Windows host's line in "Desktop runs" gives its OS and SDL** (`host/hil/desktopruns.py`), as a Mac's does. The

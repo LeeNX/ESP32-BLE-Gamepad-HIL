@@ -20,6 +20,8 @@ land.
 import re
 import time
 
+from hil import sinput_bits
+
 BUTTON_BYTE = 1
 
 
@@ -34,6 +36,25 @@ def board_addr(d):
         return None
     m = re.fullmatch(r"ADDR ([0-9a-fA-F:]{17})", r.strip())
     return m.group(1).lower().replace(":", "-") if m else None
+
+
+def get_feature(h, rid, length):
+    """The Feature Report's payload. hidapi documents the report ID as the first byte (max_length counts it), so ask
+    for one more than the payload. macOS over BLE can leave the ID out and return just the payload (measured
+    2026-12-27, macOS 27.3, hidapi 0.15.0): the length says which, and the callers compare every payload byte, so a
+    report that has the ID but lost a byte still fails."""
+    got = bytes(h.get_feature_report(rid, length + 1))
+    if len(got) == length:
+        return got
+    assert len(got) == length + 1, f"{len(got)} bytes for a {length}-byte report: {got.hex()}"
+    assert got[0] == rid, f"report id {got[0]:#x} vs {rid:#x}"
+    return got[1:]
+
+
+def usb_ids(cfg):
+    """(VID, PID) the board presents, from CONFIG?: `sinput` has SInput's own pair, not the one every other profile
+    uses. Looking for the wrong pair finds nothing, or another board bonded here."""
+    return int(cfg["vid"], 16), int(cfg["pid"], 16)
 
 
 def open_dut(hid, vid, pid, name):
@@ -65,8 +86,18 @@ def button_bytes(n_buttons):
     return (n_buttons + 7) // 8
 
 
+def sinput_buttons(report):
+    """pressed_buttons for the `sinput` profile's report: firmware button numbers, and "bit <n>" for a bit no numbered
+    button has (specials, d-pad), so a stray one still shows."""
+    if len(report) < sinput_bits.FIELD_BYTE + 4:
+        return set()
+    field = int.from_bytes(report[sinput_bits.FIELD_BYTE : sinput_bits.FIELD_BYTE + 4], "little")
+    number = {bit: n for n, bit in sinput_bits.LIB_BIT.items()}
+    return {number.get(b, f"bit {b}") for b in range(sinput_bits.FIELD_BITS) if field & (1 << b)}
+
+
 def pressed_buttons(report, n_buttons):
-    """Set of 1-based button numbers currently down in one input report."""
+    """Set of 1-based button numbers currently down in one input report (`sinput` has its own: sinput_buttons)."""
     if len(report) < BUTTON_BYTE + button_bytes(n_buttons):
         return set()
     field = int.from_bytes(report[BUTTON_BYTE : BUTTON_BYTE + button_bytes(n_buttons)], "little")

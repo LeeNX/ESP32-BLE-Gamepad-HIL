@@ -11,21 +11,11 @@ already a dependency for -m hid -- standing in for the rig's Linux-only
 """
 
 import pytest
-from hidgamepad import open_dut
+from hidgamepad import get_feature, open_dut, usb_ids
 
-from hil.hidraw import HIL_PID, HIL_VID
 from hil.serialdev import ConnectionTimeoutError
 
 pytestmark = pytest.mark.hid
-
-
-def _get_feature(h, rid, length):
-    """hidapi's get_feature_report(report_num, max_length) fills the buffer
-    with the report ID first (max_length counts it), so only max_length - 1
-    bytes of it is payload -- request one more than we want and strip the ID."""
-    got = bytes(h.get_feature_report(rid, length + 1))
-    assert got[0] == rid, f"report id {got[0]:#x} vs {rid:#x}"
-    return got[1:]
 
 
 @pytest.fixture(scope="module")
@@ -43,7 +33,7 @@ def feat(dut, device_name):
 
     hid = pytest.importorskip("hid", reason="pip install hidapi")
     try:
-        h = open_dut(hid, HIL_VID, HIL_PID, device_name)
+        h = open_dut(hid, *usb_ids(cfg), device_name)
     except OSError as e:
         pytest.skip(f"can't open the DUT HID device ({e}) -- bonded?")
     yield h, cfg["feat"], rid
@@ -62,7 +52,7 @@ def test_feature_device_to_host(dut, feat):
     h, length, rid = feat
     payload = bytes((0xA0 + i) & 0xFF for i in range(length))
     dut.set_feature_report(payload)
-    got = _get_feature(h, rid, length)
+    got = get_feature(h, rid, length)
     assert got == payload, f"{got.hex()} vs {payload.hex()}"
 
 
@@ -79,7 +69,7 @@ def test_feature_roundtrip_both_ways(dut, feat):
     h, length, rid = feat
     a = bytes([0x5A] * length)
     dut.set_feature_report(a)
-    assert _get_feature(h, rid, length) == a
+    assert get_feature(h, rid, length) == a
     b = bytes([0xC3] * length)
     h.send_feature_report(bytes([rid]) + b)
     recv, data = dut.feature_report()
@@ -93,4 +83,4 @@ def test_feature_full_length_roundtrips(dut, feat):
     h, length, rid = feat
     payload = bytes((0x30 + i) & 0xFF for i in range(length))
     dut.set_feature_report(payload)
-    assert _get_feature(h, rid, length) == payload
+    assert get_feature(h, rid, length) == payload

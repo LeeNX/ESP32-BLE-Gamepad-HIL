@@ -37,6 +37,7 @@ from hil.hidraw import (
 )
 from hil.identity import host_addresses
 from hil.names import name_matches
+from hil.sinput_bits import LIB_BIT, SPECIAL_BIT
 from hil.sinput_driver import bound_driver, driver_ctl, hid_dev, wait_driver
 
 ap = argparse.ArgumentParser()
@@ -177,39 +178,6 @@ class Raw:
 
 def s16(r, i):
     return struct.unpack_from("<h", r, i)[0]
-
-
-# ESP32-BLE-Gamepad's SInput packing (BleGamepad.cpp): button n -> SInput button bit. Not n-1: 5/6 are the
-# bumpers (bits 10/11), 7/8 the stick clicks (8/9), 13 capture (19). D-pad bits 4-7 come from hat 1, and
-# start/back/guide (16/17/18) from special buttons 0 (start), 1 (select) and 3 (home).
-LIB_BIT = {
-    1: 0,
-    2: 1,
-    3: 2,
-    4: 3,
-    5: 10,
-    6: 11,
-    7: 8,
-    8: 9,
-    9: 12,
-    10: 13,
-    11: 14,
-    12: 15,
-    13: 19,
-    14: 20,
-    15: 21,
-    16: 22,
-    17: 23,
-    18: 24,
-    19: 25,
-    20: 26,
-    21: 27,
-    22: 28,
-    23: 29,
-    24: 30,
-    25: 31,
-}
-SPECIAL_BIT = {0: 16, 1: 17, 3: 18}  # start, select -> back, home -> guide
 
 
 def raw_checks(raw):
