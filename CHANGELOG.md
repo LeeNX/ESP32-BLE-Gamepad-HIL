@@ -18,6 +18,8 @@ What a bump means:
 
 ## [Unreleased]
 
+## [0.18.0] — 2026-12-27
+
 Boards that stopped being visible over Bluetooth now recover by themselves, the desktop tester runs on Windows for
 the first time, and every release gets its full hardware validation automatically. `STATS?` gains fields; nothing is
 removed from the serial protocol or the bundle format.
@@ -1913,7 +1915,8 @@ descriptor + latency suite, and the Tailscale-based CI. Plus:
   `HIL_RIG_ENABLED=true` is set — so a fork with no tester wired gets a clean
   skipped run, not a failure on the missing Tailscale secret.
 
-[Unreleased]: https://github.com/LeeNX/ESP32-BLE-Gamepad-HIL/compare/v0.17.0...HEAD
+[Unreleased]: https://github.com/LeeNX/ESP32-BLE-Gamepad-HIL/compare/v0.18.0...HEAD
+[0.18.0]: https://github.com/LeeNX/ESP32-BLE-Gamepad-HIL/releases/tag/v0.18.0
 [0.17.0]: https://github.com/LeeNX/ESP32-BLE-Gamepad-HIL/releases/tag/v0.17.0
 [0.16.0]: https://github.com/LeeNX/ESP32-BLE-Gamepad-HIL/releases/tag/v0.16.0
 [0.15.0]: https://github.com/LeeNX/ESP32-BLE-Gamepad-HIL/releases/tag/v0.15.0
