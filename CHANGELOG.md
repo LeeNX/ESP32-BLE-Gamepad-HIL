@@ -33,12 +33,22 @@ What a bump means:
   the button, axis and rumble tests skipped, and the raw HID ones could open another board bonded to the same host. The
   ID now comes from the board (`CONFIG?`), buttons are checked in SInput's order (`-m latency` too), a new test
   covers the d-pad, and the `CONFIG?` layout check has a `sinput` entry.
+- **The release notes no longer call a Windows desktop host a Mac** (`.github/workflows/release.yml`), in the idle soak
+  and desktop runs sections.
+- **A Windows host's line in "Desktop runs" gives its OS and SDL** (`host/hil/desktopruns.py`), as a Mac's does. The
+  report looked for the run's details under its whole Windows path, so it found none. v0.18.0's notes had both
+  corrected by hand.
 
 ## [0.18.0] — 2026-12-27
 
 Boards that stopped being visible over Bluetooth now recover by themselves, the desktop tester runs on Windows for
 the first time, and every release gets its full hardware validation automatically. `STATS?` gains fields; nothing is
 removed from the serial protocol or the bundle format.
+
+Validated by the full HIL run [52121611506](https://github.com/LeeNX/ESP32-BLE-Gamepad-HIL/actions/runs/52121611506)
+on `8d35b34`, at the first attempt. All three boards passed on every target, each with its own profile set: x64 with
+`default specials minimal maxbtn maxfeat` and bench, the bp32 observer matrix and arm64 with `minimal maxfeat sinput`.
+The bench snapshot is refreshed from that run.
 
 ### Added
 

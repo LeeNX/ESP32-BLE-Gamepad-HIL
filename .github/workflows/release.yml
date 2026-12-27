@@ -423,19 +423,19 @@ jobs:
           remote="the arm64 Raspberry Pi, which reaches the rig's boards over RFC2217 as its CI checks do (that"
           remote="$remote machine is under Tested on)"
           if [ -z "$total" ]; then
-            where="but there were no soak sessions in this period. The arm64 Raspberry Pi's CI checks and the macOS"
+            where="but there were no soak sessions in this period. The arm64 Raspberry Pi's CI checks and the"
             where="$where desktop runs aren't in these numbers."
             host_line=""  # no session, so no host soaked
           elif [ "${n_hosts:-}" = 0 ]; then
             where="on the rig, but no session in this period ran a cycle (each ended before its first), so nothing"
-            where="$where soaked. The arm64 Raspberry Pi's CI checks and the macOS desktop runs aren't in these numbers."
+            where="$where soaked. The arm64 Raspberry Pi's CI checks and the desktop runs aren't in these numbers."
             host_line=""  # no host soaked
           elif [ "$desk" -gt 0 ]; then
             # A desktop host soaked too: its own boards, on its own Bluetooth, while it sat idle.
             if [ "$desk" -gt 1 ]; then
-              dh="the macOS desktop hosts ($desk_names), which soaked their own boards on their own Bluetooth"
+              dh="the desktop hosts ($desk_names), which soaked their own boards on their own Bluetooth"
             else
-              dh="the macOS desktop host ($desk_names), which soaked its own boards on its own Bluetooth"
+              dh="the desktop host ($desk_names), which soaked its own boards on its own Bluetooth"
             fi
             dh="$dh while idle (best effort)"
             if [ "$mine" -eq 1 ] && [ "$others" -gt 0 ]; then
@@ -455,12 +455,12 @@ jobs:
             fi
             [ "$mine" -eq 1 ] || host_line=""  # the tester's line, and the tester didn't soak
           elif [ "$others" -eq 0 ]; then
-            where="on $tester. Only that host soaked: the arm64 Raspberry Pi's CI checks and the macOS desktop runs"
+            where="on $tester. Only that host soaked: the arm64 Raspberry Pi's CI checks and the desktop runs"
             where="$where aren't in these numbers."
           elif [ "$mine" -eq 1 ]; then
-            where="on $tester and, taking turns with it, from $remote. The macOS desktop runs aren't in these numbers."
+            where="on $tester and, taking turns with it, from $remote. The desktop runs aren't in these numbers."
           else
-            where="only from $remote: the tester's own adapter didn't soak in this period. The macOS desktop runs"
+            where="only from $remote: the tester's own adapter didn't soak in this period. The desktop runs"
             where="$where aren't in these numbers."
             host_line=""  # the tester's line, and the tester didn't soak
           fi
@@ -516,10 +516,10 @@ jobs:
             echo "## Desktop runs since $prev"
             echo
             echo "The desktop hosts' unattended runs of the desktop suite since $prev was tagged (${since%%T*}):" \
-                 "\`desktop/unattended.py\` under launchd on macOS, each a full suite run against one board over the" \
-                 "host's own Bluetooth, not a soak session. Best effort, for host variety: a run counts once its board" \
-                 "answered on its serial console and its BLE link came up. Runs that found no board, got no link or ran no" \
-                 "tests are left out, not counted as failures."
+                 "\`desktop/unattended.py\`, on a schedule (launchd on macOS) or started by hand, each a full suite run" \
+                 "against one board over the host's own Bluetooth, not a soak session. Best effort, for host variety: a" \
+                 "run counts once its board answered on its serial console and its BLE link came up. Runs that found no" \
+                 "board, got no link or ran no tests are left out, not counted as failures."
             echo
             # its own title is replaced by the one above
             printf '%s\n' "$out" | sed -e '1d' -e '/./,$!d'
