@@ -46,7 +46,7 @@ import pytest
 from hidgamepad import drain, read_after
 
 from hil import soakcycle
-from hil.serialdev import SerialError
+from hil.serialdev import ConnectionTimeoutError, SerialError
 
 USER_IDLE_S = soakcycle.env("HIL_SOAK_USER_IDLE_S", 30)
 RECOVER_S = 120  # how long a dropped link gets to come back before the session ends as an error
@@ -467,7 +467,11 @@ def _open(hid, dut, name):
     default VID/PID: `sinput` presents its own. By the board's address only, as recovery opens it (open_mine): a board
     that gives none (`ADDR?`, hil_runner since v0.10.0) isn't soaked. Returns (handle, ids, format, address, what was
     opened, for session.json)."""
-    if not dut.connected():
+    try:
+        # Opening the serial port reset the board: the host brings the bonded link back in its own time (Windows
+        # takes longer than SerialDev's 2 s boot wait), so wait for it as conftest's fixtures do.
+        dut.wait_connected(timeout=25.0)
+    except ConnectionTimeoutError:
         pytest.skip(f"no BLE link to {name!r}")
     addr = hidgamepad.board_addr(dut)
     if addr is None:
