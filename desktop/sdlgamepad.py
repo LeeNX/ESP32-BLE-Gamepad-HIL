@@ -38,6 +38,11 @@ except Exception as e:
     raise ImportError(f"pygame won't load: {type(e).__name__}: {e}") from e
 
 
+# The firmware's Device Information manufacturer (HIL_DIS_MANUFACTURER, firmware/include/hil_profile.h): SDL
+# puts it in front of the product name where it reads the HID strings.
+MANUFACTURER = "LeeNX-HIL"
+
+
 def init():
     pygame.init()
     pygame.joystick.init()
@@ -55,7 +60,9 @@ def find(vid, pid, name=None, timeout=10.0):
 
     Several bonded boards share the VID/PID: with `name` (the advertised name),
     only the one joystick SDL names after it counts -- never another board's.
-    Without a name, a VID/PID match counts only if it's the only one."""
+    Without a name, a VID/PID match counts only if it's the only one; so does
+    one with a name where SDL names the device without its HID strings (Windows).
+    Two boards paired to a Windows PC: refused, as SDL can't tell them apart."""
     want_vid, want_pid = _guid_vid_pid(vid, pid)
     end = time.time() + timeout
     while time.time() < end:
@@ -74,6 +81,11 @@ def find(vid, pid, name=None, timeout=10.0):
             ]
             if len(named) == 1:
                 return named[0]
+            # Windows names a HID gamepad after its layout ("8 axis 64 button device with hat switch"), without the
+            # board's strings, so no name can match there. Then, and only then, a lone VID/PID match counts. Where
+            # SDL does carry the strings (macOS: "LeeNX-HIL HILmac c3"), a name that doesn't match is another board.
+            if not named and len(matches) == 1 and MANUFACTURER not in matches[0].get_name():
+                return matches[0]
         elif len(matches) == 1:
             return matches[0]
         time.sleep(0.3)

@@ -1,6 +1,7 @@
 """Any other OS (Linux: CI's collect job imports desktop/ there). The Linux rig has its own suite in host/; this is
 only so desktop/ imports and its fixtures collect."""
 
+import asyncio
 import sys
 
 from ._posix import lock, lock_child_kwargs  # noqa: F401 -- part of this module's API
@@ -32,3 +33,7 @@ class _Nothing:
 
 def keep_awake():
     return _Nothing()
+
+
+def run_ble(coro):
+    return asyncio.run(coro)

@@ -20,6 +20,15 @@ What a bump means:
 
 ### Fixed
 
+- **`-m sdl` on Windows** (`desktop/requirements.txt`, `desktop/sdlgamepad.py`). Smart App Control blocks pygame-ce
+  2.5.9's `color` and `constants` modules (no cloud reputation yet), so on Windows the requirements pin 2.5.8, the
+  version the Macs run, which loads. And SDL on Windows names the board after its layout ("8 axis 64 button device
+  with hat switch"), without its HID strings, so `sdlgamepad.find()` never matched it by name: where SDL's name
+  lacks the firmware's manufacturer, it now takes a lone VID/PID match. Two boards paired to one PC are still refused.
+- **GATT after SDL on Windows** (`desktop/hostos/`, `desktop/gatt.py`, `desktop/tests/test_gatt.py`). Once SDL had
+  started, every bleak call failed ("Thread is configured for Windows GUI but callbacks are not working"): SDL makes
+  the main thread's COM apartment single-threaded, where bleak's WinRT callbacks never arrive. Bleak calls go through
+  the new `hostos.run_ble()`, which on Windows runs them on a thread of their own.
 - **The desktop suite runs where pygame won't load** (`desktop/sdlgamepad.py`, the four `-m sdl` test files,
   `desktop/conftest.py`). On a Windows PC with Smart App Control on, pygame-ce's DLLs are blocked, and the `-m sdl`
   files failed collection, so even `pytest -m serial_only` stopped with 4 errors (the first an ImportError, the rest a
@@ -82,9 +91,8 @@ What a bump means:
   a scheduled task with an Interactive logon reads the console's. The setup page gains what a PC needs first: a
   board that talks on the cable it is on (a release's C3/S3 builds talk on UART0, so a USB-C board needs a
   USB-console build flashed elsewhere, or a USB-serial adapter on its UART pins), PowerShell 7.6 as a machine install
-  for sshd's shell (7.7 installs per user), and Python installed machine-wide. `-m sdl` on Windows: Smart App Control
-  blocks pygame-ce 2.5.9 but not 2.5.8; SDL names the board generically, so it isn't found by name; and with both
-  worked around by hand, one firmware hat moved three SDL hats. The page says what needs to change for each.
+  for sshd's shell (7.7 installs per user), and Python installed machine-wide. With the fixes below, the full suite on
+  the PC: 39 passed, 2 failed (`-m sdl`: one firmware hat moves three SDL hats, to look into), the rest skipped.
 
 - **Soak cycles record the connection's parameters** (`host/hil/soakcycle.py`, `host/hil/soak.py`). Each row of
   `soak.csv` gains `peer_interval_ms`, `peer_latency` and `peer_timeout_ms` from `PEERINFO?`, sampled with `STATS?`

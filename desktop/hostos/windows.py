@@ -1,6 +1,7 @@
-"""Windows: so far only what needs no pairing work. Not yet run on a Windows host.
+"""Windows: so far only what needs no pairing work. First run on a PC on 2026-12-27 (docs/desktop/setup-windows.md).
 
-Known: idle time (GetLastInputInfo), staying awake (SetThreadExecutionState), the run lock (msvcrt). A bonded BLE
+Known: idle time (GetLastInputInfo), staying awake (SetThreadExecutionState), the run lock (msvcrt), bleak on a
+thread of its own (run_ble). A bonded BLE
 HID device reconnects by itself on Windows, so there is no connect step. Still to do, once a Windows host has the
 board bonded: the board's hidapi path by its address (Windows puts the address in the device instance path), pairing
 with no one at the screen (WinRT DeviceInformation.Pairing can pair from code, with no dialog to press) and removing
@@ -11,8 +12,10 @@ time reads as long however busy the console is. Run unattended starts in the sig
 task set to run only when that user is logged on), not over SSH.
 """
 
+import asyncio
 import ctypes
 import msvcrt
+import threading
 
 from ._unsupported import (  # noqa: F401 -- part of this module's API
     auto_pair,
@@ -73,3 +76,24 @@ def lock(f):
 def lock_child_kwargs(f):
     # No pass_fds on Windows: a child that outlives a killed parent doesn't keep the lock.
     return {}
+
+
+def run_ble(coro):
+    """asyncio.run(coro) on a thread of its own. bleak's WinRT callbacks never arrive on a thread whose COM apartment
+    is single-threaded (STA), and starting SDL (pygame) makes the main thread one: every bleak call after an -m sdl
+    test then failed with "Thread is configured for Windows GUI but callbacks are not working". A new thread has no
+    apartment yet, and bleak makes it a multithreaded one."""
+    out = {}
+
+    def run():
+        try:
+            out["value"] = asyncio.run(coro)
+        except BaseException as e:  # handed to the caller's thread below
+            out["error"] = e
+
+    t = threading.Thread(target=run, name="bleak", daemon=True)
+    t.start()
+    t.join()
+    if "error" in out:
+        raise out["error"]
+    return out["value"]

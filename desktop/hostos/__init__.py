@@ -22,6 +22,8 @@ tests, the soak cycle, the serial protocol, hidapi, SDL, bleak) is the same on e
                          again: True once Bluetooth went off and on
     forget(name, d)      remove the board from the OS's paired devices (`d`: its SerialDev): True once gone
     auto_pair(name, d, timeout) pair with no one at the screen: True once bonded
+    run_ble(coro)        run a bleak coroutine to the end and return its result (asyncio.run, where bleak's
+                         callbacks reach it): every bleak call in desktop/ goes through this
 
 A function a host can't do yet says so (prints why, or returns None/False): the caller decides what that means.
 False from forget or auto_pair is a failure, so check CAN_FORGET / CAN_AUTO_PAIR before choosing that path.
@@ -55,3 +57,4 @@ paired = current.paired
 reconnect = current.reconnect
 forget = current.forget
 auto_pair = current.auto_pair
+run_ble = current.run_ble

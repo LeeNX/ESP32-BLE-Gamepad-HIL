@@ -22,7 +22,7 @@ HID API, which *can* reach it.
 
 from __future__ import annotations
 
-import asyncio
+import hostos
 
 
 def _u(short16):
@@ -119,16 +119,16 @@ async def _read_all(name):
 def read_all(name):
     """Blocking: {device_info, pnp, battery_level, power_state}. `name` is the
     DUT's advertised BLE name (`dut.device_name()` / `NAME?`)."""
-    return asyncio.run(_read_all(name))
+    return hostos.run_ble(_read_all(name))
 
 
 def read_battery_level(name):
-    raw = asyncio.run(_read_uuids(name, [BATTERY_LEVEL_UUID]))[BATTERY_LEVEL_UUID.lower()]
+    raw = hostos.run_ble(_read_uuids(name, [BATTERY_LEVEL_UUID]))[BATTERY_LEVEL_UUID.lower()]
     return raw[0] if raw else None
 
 
 def read_power_state(name):
-    raw = asyncio.run(_read_uuids(name, [POWER_STATE_UUID]))[POWER_STATE_UUID.lower()]
+    raw = hostos.run_ble(_read_uuids(name, [POWER_STATE_UUID]))[POWER_STATE_UUID.lower()]
     return _decode_power_state(raw)
 
 
