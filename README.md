@@ -121,9 +121,9 @@ push to the tester, run, pull results). One box can be both roles
 | `local` | 4 btn, 1 hat, 2 axis | **ad-hoc, not built by CI** — for local developer smoke tests ([`desktop/`](desktop/)). Advertises as `HILdev <board>`, not `HILpad <board>`, so a dev board doesn't clash with the rig | never |
 
 Every push runs `minimal` and `maxfeat` through the suite and `sinput` through
-a quick observer matrix; the weekly `schedule` adds `specials` (plus the bench
-and the full matrix); `default` and `maxbtn` are built at release, which ships
-every profile and validates them all first ([RELEASE.md](RELEASE.md)).
+a quick observer matrix. The full validation — weekly, and on every release —
+runs all six with the bench and the full matrix; the release ships every
+profile ([RELEASE.md](RELEASE.md)).
 `specials` absorbed the old `signed-axes` and `reports` profiles (signed range +
 O/F reports cost descriptor bytes, not input-report bytes) and is trimmed to X/Y
 with no hat to stay clear of the fixed 150-byte descriptor buffer. `local` is

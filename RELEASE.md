@@ -16,30 +16,7 @@ GitHub Release, and two attached tarballs:
 1. Land everything for the release on `main`. Move the `## [Unreleased]` bullets
    in [CHANGELOG.md](CHANGELOG.md) into shape (the version's section opens the
    release notes, ahead of GitHub's auto-generated ones).
-2. Full validation on `main`. Everyday pushes run `minimal maxfeat` through
-   the suite and a quick observer matrix (`sinput`), without `--bench`; a
-   release covers every profile, bench and the full observer matrix. Trigger
-   [`hil.yml`](.github/workflows/hil.yml). The Actions form pre-fills
-   `profiles` with all six; from the CLI pass it explicitly (blank means the
-   everyday set):
-
-   ```bash
-   gh workflow run hil.yml \
-     -f profiles="default specials minimal maxbtn maxfeat sinput" \
-     -f bench=true -f matrix=full
-   ```
-
-   It takes the rig for **about 2h30**: build ~15 min, x64 with bench
-   ~1h35m (~6 min per board × profile), the full observer matrix ~20 min,
-   arm64 ~15 min (v0.13.0's run 47522541794: 2h25m). Any idle soak gives the
-   rig up when x64 starts. (The Monday `schedule` covers `minimal maxfeat specials` + bench + the full
-   matrix, but not `default`/`maxbtn`.) The job summary carries the matrix
-   verdicts and Bluepad32's gaps. Confirm it's green, then regenerate
-   `docs/bench/bench-table.md` + SVGs from its `results/` if the numbers moved
-   (see [`docs/bench/README.md`](docs/bench/README.md)) and commit them —
-   `release.yml` inlines whatever's committed at the tag straight into the
-   release notes (table + charts), so a stale snapshot ships stale numbers.
-3. **Open the release pull request**, from a clean, up-to-date `main`:
+2. **Open the release pull request**, from a clean, up-to-date `main`:
 
    ```bash
    scripts/release.sh 0.2.0 --pr       # branch release-v0.2.0: bump VERSION, roll the changelog, commit, open the PR
@@ -47,10 +24,30 @@ GitHub Release, and two attached tarballs:
 
    `main` only takes pull requests (see [Branch and tag rules](#branch-and-tag-rules)), so the release commit is
    one too. Merge it once `lint` passes and its review threads are resolved. Merge commits are the only method,
-   so the "Release v0.2.0" commit lands on `main` as it is. Its push to `main` runs the everyday HIL set.
+   so the "Release v0.2.0" commit lands on `main` as it is.
    `scripts/release.sh` refuses a dirty tree, a branch other than `main`, a `main` behind or ahead of the
    remote's, an existing tag or branch, and an empty `[Unreleased]` section.
-4. **Tag `main`** once the pull request has merged:
+3. **The full validation runs by itself.** The merge's push to `main` changes `VERSION`, so
+   [`hil.yml`](.github/workflows/hil.yml) runs the release's full validation instead of the everyday set: every
+   target and board, all six profiles with `--bench`, the full observer matrix, arm64 on `minimal maxfeat sinput`
+   (see [CI](docs/ci.md)). It never reuses an earlier run. It takes the rig for **about 3 h**: build ~15 min, x64
+   with bench ~1h50m (~6 min per board × profile), the full observer matrix ~20 min, arm64 ~35 min. Any idle soak
+   gives the rig up when x64 starts. Don't merge code to `main` while it waits for the rig: the rig's queue keeps one
+   waiting run, and a newer one cancels it.
+
+   ```bash
+   gh run list --workflow hil.yml --branch main --limit 3   # find it; then gh run watch <id>
+   ```
+
+   When every target passes, its **`full validation`** job succeeds: that's what step 4 checks for. A flaky
+   failure: re-run the failed jobs (the `full validation` job re-runs with them). A real one: fix it through a pull
+   request, then validate again with `gh workflow run hil.yml -f full=true` (the fix's own push runs only the
+   everyday set). The job summary carries the matrix verdicts and Bluepad32's gaps. Then regenerate
+   `docs/bench/bench-table.md` + SVGs from its `results/` if the numbers moved
+   (see [`docs/bench/README.md`](docs/bench/README.md)) and land them in a docs pull request: docs don't take the
+   validation away, and `release.yml` inlines whatever's committed at the tag straight into the release notes
+   (table + charts), so a stale snapshot ships stale numbers.
+4. **Tag `main`** once the full validation has passed:
 
    ```bash
    git switch main && git pull
@@ -58,9 +55,11 @@ GitHub Release, and two attached tarballs:
    ```
 
    It checks that `VERSION` and the CHANGELOG are already at 0.2.0 and that `main` matches the remote's. It also
-   needs a successful manual HIL run (step 2) on a `main` commit that differs from the one being tagged only in
-   docs, `*.md` and `VERSION`: a code change after the validation means validating again. It prints that run's URL,
-   so check it was the full one. `--skip-hil-check` tags without one; say why in the release notes. Only admins can
+   needs a full validation (`scripts/validation-run.sh`: a `hil.yml` run whose `full validation` job passed) on a
+   `main` commit that differs from the one being tagged only in docs, `*.md` and `VERSION`: a code change after the
+   validation means validating again. It prints that run's URL. The Monday `schedule` runs the same full
+   validation, so a week's run can cover the tag too, but the release pull request's own run is the one to wait
+   for. `--skip-hil-check` tags without one, for an emergency only; say why in the release notes. Only admins can
    create a `v*` tag, and nobody can move or delete one.
 5. Pushing the `v*` tag triggers [`.github/workflows/release.yml`](.github/workflows/release.yml):
    it checks `VERSION` matches the tag, builds the firmware matrix against the
@@ -70,8 +69,8 @@ GitHub Release, and two attached tarballs:
    marks it a prerelease. The notes open with the tag's `## [X.Y.Z]` CHANGELOG
    section (relative links pointed at the tag; a missing section is a warning),
    then "Tested on": where the full validation ran, from the run the tag step
-   checks for (`--skip-hil-check`: the newest run behind the tag, and the notes
-   list the files changed since). Each of its jobs' results
+   checks for (`--skip-hil-check`: the newest full validation behind the tag,
+   and the notes list the files changed since). Each of its jobs' results
    artifacts names the BLE host it used and what passed there
    (`scripts/release-tested-on.py`): BlueZ on the rig, BlueZ on the remote
    arm64 host, Bluepad32 on the ESP32 observers. An expired or unreadable
@@ -105,7 +104,8 @@ GitHub Release, and two attached tarballs:
 
 ```bash
 scripts/release.sh 0.2.0 --dry-run           # show what step 1 would change
-scripts/release.sh 0.2.0 --tag --dry-run     # check step 2's conditions (VERSION, the HIL run) without tagging
+scripts/release.sh 0.2.0 --tag --dry-run     # check the tag's conditions (VERSION, the full validation) without tagging
+scripts/validation-run.sh HEAD               # the full validation covering HEAD, if any (exit 1: none)
 ./run.sh --profiles default                  # build a bundle or two locally
 scripts/make-release-artifacts.sh v0.2.0-test # assemble dist/ without tagging
 ```

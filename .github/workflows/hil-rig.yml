@@ -8,7 +8,15 @@ name: HIL rig
 
 on:
   workflow_call:
+    outputs:
+      arm64:
+        description: the arm64 session's outcome (success even while HIL_ARM64_GATE is off), for the full validation mark
+        value: ${{ jobs.arm64.outputs.session }}
     inputs:
+      full:
+        description: the full validation (hil.yml's header), which never reuses an earlier run
+        type: boolean
+        default: false
       x64:
         type: boolean
         required: true
@@ -56,7 +64,7 @@ jobs:
   # run's rig jobs have ended, and its last steps are waited for. A hit skips the targets: the build ran for nothing,
   # but the rig is spared.
   reuse:
-    if: github.event_name == 'push'
+    if: github.event_name == 'push' && !inputs.full
     runs-on: ubuntu-latest
     outputs:
       run_url: ${{ steps.find.outputs.run_url }}
@@ -77,8 +85,8 @@ jobs:
     name: x64 (rig as BLE host)
     needs: reuse
     if: ${{ !cancelled() && inputs.x64 && !needs.reuse.outputs.run_url }}
-    # Each rig job: up to 45 min waiting for the rig lock (rig-session) plus its own worst normal run (x64: the weekly
-    # --bench sweep, ~1.5 h), with room to spare -- a cap on a hung session (a held lock, an ssh that never returns),
+    # Each rig job: up to 45 min waiting for the rig lock (rig-session) plus its own worst normal run (x64: the full
+    # validation's --bench sweep, ~1h50m), with room to spare -- a cap on a hung session (a held lock, an ssh that never returns),
     # not a budget. GitHub's default is 6 h.
     timeout-minutes: 240
     runs-on: ubuntu-latest
@@ -183,7 +191,7 @@ jobs:
     name: bp32 (observer matrix)
     needs: [reuse, x64]
     if: ${{ !cancelled() && inputs.bp32 && !needs.reuse.outputs.run_url }}
-    timeout-minutes: 150  # lock wait + the weekly full matrix (see x64)
+    timeout-minutes: 150  # lock wait + the full observer matrix (see x64)
     runs-on: ubuntu-latest
     env:
       HIL_ANCHOR: bp32
@@ -257,8 +265,10 @@ jobs:
     # report-only: a failed run is a warning on a green job (the test step below has its own continue-on-error), and
     # the workflow doesn't fail; the "HIL arm64" test report still lists the failed tests.
     continue-on-error: ${{ vars.HIL_ARM64_GATE != 'true' }}
-    timeout-minutes: 120  # lock wait + the weekly three profiles, ~35 min (see x64)
+    timeout-minutes: 120  # lock wait + the full validation's three profiles, ~35 min (see x64)
     runs-on: ubuntu-latest
+    outputs:
+      session: ${{ steps.session.outcome }}  # the workflow's `arm64` output (above)
     env:
       HIL_ANCHOR: arm64
       HIL_ARM64_HOST: ${{ vars.HIL_ARM64_HOST || 'hil-arm64' }}

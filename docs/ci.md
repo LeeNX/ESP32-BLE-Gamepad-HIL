@@ -50,9 +50,9 @@ self-hosted runner, no inbound ports on your network:
 
   | target | BLE central | what | check | artifact |
   |---|---|---|---|---|
-  | **x64** | the rig (mimir: x86_64, Ubuntu, UB500) | the suite: `test-all.sh --by-board` (push) or `--bench` (schedule); `minimal maxfeat sinput` on a push, `+ specials` on the schedule, or the `profiles` input | HIL x64 | `hil-results` |
-  | **bp32** | each board in turn, as a Bluepad32 observer | the observer matrix, `tester/test-matrix.sh`: quick (1 rotation, sinput) or full (schedule); dispatch `matrix` | (the job's exit code) | `hil-results-bp32`, `sinput-report.md` |
-  | **arm64** | a Raspberry Pi 3B+ (arm64, Raspberry Pi OS, Broadcom) | `tester/ci-arm64.sh`: per board the suite + 3 fresh-pair / kept-bond-reconnect rounds; `maxfeat` on a push, `minimal maxfeat sinput` on the schedule, or `arm64_profiles` | HIL arm64 | `hil-results-arm64` |
+  | **x64** | the rig (mimir: x86_64, Ubuntu, UB500) | the suite: `test-all.sh --by-board` (push) or `--bench` (the full validation); `minimal maxfeat sinput` on a push, all six in the full validation, or the `profiles` input | HIL x64 | `hil-results` |
+  | **bp32** | each board in turn, as a Bluepad32 observer | the observer matrix, `tester/test-matrix.sh`: quick (1 rotation, sinput) or full (the full validation); dispatch `matrix` | (the job's exit code) | `hil-results-bp32`, `sinput-report.md` |
+  | **arm64** | a Raspberry Pi 3B+ (arm64, Raspberry Pi OS, Broadcom) | `tester/ci-arm64.sh`: per board the suite + 3 fresh-pair / kept-bond-reconnect rounds; `maxfeat` on a push, `minimal maxfeat sinput` in the full validation, or `arm64_profiles` | HIL arm64 | `hil-results-arm64` |
 
   Each brings up an **ephemeral Tailscale node** for the job
   (`tailscale/github-action`), `rsync`s the bundles to the tester over the
@@ -110,13 +110,34 @@ then quiet again; `HIL_THERMAL_SECS` per phase, default 60, 20 with
 **Two run modes.** Push, `repository_dispatch` (the library's correctness gate),
 and a plain `workflow_dispatch` run `tester/test-all.sh --by-board` — the parallel
 functional matrix, ~15 min. The sequential `--bench` latency/throughput sweep
-(solo, ~6 min per board × profile: ~55 min for the schedule's three profiles,
-~1h35m for a release's five) runs only on the **weekly `schedule`** (Mondays 02:17 UTC /
-04:17 SAST; GitHub starts scheduled runs late under load, so expect it to land
-some hours after that) and on a `workflow_dispatch` with `bench: true` — its gates are
-loose, so gating every push on it wasn't worth the rig time. Regenerate
+(solo, ~6 min per board × profile: ~1h50m for all six) runs in the **full
+validation** (below) and on a `workflow_dispatch` with `bench: true` — its gates
+are loose, so gating every push on it wasn't worth the rig time. Regenerate
 `docs/bench/bench-table.md` from a bench run's `results/` at release time (see
 [RELEASE.md](../RELEASE.md)).
+
+**The full validation** is the release's: all three targets on all three boards,
+x64 with every profile and `--bench`, the full observer matrix, arm64 on
+`minimal maxfeat sinput`, no test filter, the default library — about 3 h of rig
+time. Three things run it, and `plan` sets the whole set for them:
+
+- the **weekly `schedule`** (Mondays 02:17 UTC / 04:17 SAST; GitHub starts
+  scheduled runs late under load, so expect it to land some hours after that),
+  so `main` is checked end to end every week;
+- a **push to `main` that changes `VERSION`**: the release pull request's merge
+  (it never reuses an earlier run);
+- a dispatch with **`full: true`** (`gh workflow run hil.yml -f full=true`). A
+  dispatch whose other inputs add up to the set counts too.
+
+When every target passes (arm64's session too, even with `HIL_ARM64_GATE` off),
+the run's **`full validation`** job succeeds. That job is the mark
+`scripts/validation-run.sh` looks for: `scripts/release.sh --tag` won't tag a
+commit no full validation covers, and `release.yml`'s "Tested on" notes read
+that run's artifacts. The plan's job summary says whether a run is one.
+
+The `hil-rig` group keeps one waiting run, and a newer one cancels it: a push
+to `main` while a full validation waits for the rig cancels the validation.
+Hold merges until it's on the rig, or dispatch it again.
 
 ## Focused re-runs
 
@@ -125,11 +146,12 @@ loose, so gating every push on it wasn't worth the rig time. Regenerate
 
 | input | effect |
 |---|---|
+| `full` | the full validation (above), whatever the other inputs say but the library |
 | `boards` | space-separated subset to build + test (blank = all three) |
-| `profiles` | space-separated profile subset (blank = `minimal maxfeat sinput`; the weekly schedule adds `specials`) |
+| `profiles` | space-separated profile subset (blank = `minimal maxfeat sinput`; the full validation runs all six) |
 | `test_filter` | a pytest `-k` expression, e.g. `feature_report` or `battery or descriptor` (blank = whole suite) |
 | `bench` | run the sequential `--bench` sweep instead of the parallel functional matrix (~6 min per board × profile) |
-| `matrix` | the observer matrix after the suite: `quick` (one rotation, `sinput`, ~5 min; the default), `full` (every rotation × `minimal maxfeat sinput`, ~20 min; the weekly schedule), `none` |
+| `matrix` | the observer matrix after the suite: `quick` (one rotation, `sinput`, ~5 min; the default), `full` (every rotation × `minimal maxfeat sinput`, ~20 min; the full validation), `none` |
 
 Narrowing `boards` / `profiles` narrows the build matrix, and only the built
 bundles are pushed, so the flash + test set shrinks with it. So
@@ -152,7 +174,7 @@ matrix for `sinput`.
 Only the timing-insensitive checks parallelise. `--by-board` **refuses
 `--bench`**: the latency / throughput sweep stays sequential and as close to solo
 as possible (with peers connected `clean_rate` drops ~25% — the `bench-table.md`
-**links** column flags it). Bench runs as its own pass — the weekly `schedule`
+**links** column flags it). Bench runs as its own pass — the full validation
 and `workflow_dispatch -f bench=true` (see above).
 
 Why it's safe: the boards have independent serial channels and evdev nodes, and

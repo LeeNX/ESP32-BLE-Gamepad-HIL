@@ -11,10 +11,10 @@
 #   RELEASE_VERSION=0.2.0 scripts/release.sh  # version via env
 #
 # Step 1 needs a clean tree, main checked out and not behind the remote's, and something under [Unreleased].
-# Step 2 needs main checked out and equal to the remote's, VERSION and CHANGELOG already at the version, and a
-# successful manual HIL run (`gh workflow run hil.yml`, RELEASE.md step 2) on a main commit that differs from the one
-# being tagged only in docs, *.md and VERSION: the release's full validation. --skip-hil-check tags without one (say
-# why in the release notes).
+# Step 2 needs main checked out and equal to the remote's, VERSION and CHANGELOG already at the version, and the
+# release's full HIL validation (hil.yml's `full validation` job passed; the release pull request's merge runs it) on a
+# main commit that differs from the one being tagged only in docs, *.md and VERSION: scripts/validation-run.sh finds
+# it. --skip-hil-check tags without one, for an emergency only (say why in the release notes).
 #
 # --remote may be repeated (or RELEASE_REMOTE set to a space/comma-separated list) to push the tag to more than one
 # remote, e.g. GitHub and a Gitea mirror: scripts/release.sh 0.2.0 --tag --push --remote origin --remote gitea. The
@@ -166,26 +166,23 @@ if $skip_hil; then
   echo "warning: --skip-hil-check: tagging $tag without a full HIL run behind it" >&2
 else
   command -v gh >/dev/null || { echo "error: the HIL check needs gh (or --skip-hil-check)" >&2; exit 1; }
-  # Manual HIL runs on main, newest first: the newest successful one whose commit is in this history and differs from
-  # HEAD only in what HIL itself ignores (docs) plus VERSION.
-  found=""
-  while IFS=' ' read -r sha url; do
-    [[ -n "$sha" ]] || continue
-    git merge-base --is-ancestor "$sha" HEAD 2>/dev/null || continue
-    if [[ -z "$(git diff --name-only "$sha" HEAD -- . ':(exclude)VERSION' ':(exclude)*.md' ':(exclude)docs/**')" ]]; then
-      found="$sha $url"
-      break
+  # The newest full validation covering HEAD (scripts/validation-run.sh): exit 1 is none, anything else a failure.
+  rc=0
+  found=$(scripts/validation-run.sh --branch "$release_branch" HEAD) || rc=$?
+  if [[ $rc -ne 0 ]]; then
+    if [[ $rc -eq 1 ]]; then
+      {
+        echo "error: no full HIL validation on $release_branch covers $(git rev-parse --short HEAD). The release pull"
+        echo "       request's merge runs one (RELEASE.md): wait for it, or if it failed or was cancelled, fix and"
+        echo "       re-run it, or dispatch one: gh workflow run hil.yml -f full=true"
+      } >&2
+    else
+      echo "error: couldn't look up the HIL validation runs (gh failed; see above)" >&2
     fi
-  done < <(gh run list --workflow hil.yml --branch "$release_branch" --event workflow_dispatch --status success \
-    --limit 30 --json headSha,url --jq '.[] | "\(.headSha) \(.url)"')
-  if [[ -z "$found" ]]; then
-    {
-      echo "error: no successful manual HIL run on $release_branch covers $(git rev-parse --short HEAD): run the full"
-      echo "       validation (RELEASE.md step 2) and wait for it, or pass --skip-hil-check"
-    } >&2
     exit 1
   fi
-  echo "HIL: ${found#* } (at ${found:0:8}) -- check it was the full validation (every profile, bench, full matrix)"
+  read -r _ found_sha found_url <<<"$found"
+  echo "HIL: full validation $found_url (at ${found_sha:0:8})"
 fi
 
 if $dry_run; then

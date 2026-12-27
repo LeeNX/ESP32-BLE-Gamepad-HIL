@@ -34,9 +34,9 @@ env:
   LIB_REPO: ${{ vars.HIL_LIB_REPO || 'https://github.com/LeeNX/ESP32-BLE-Gamepad.git' }}
   LIB_REF: ${{ inputs.lib_ref || vars.HIL_LIB_REF || 'master' }}
   BOARDS: esp32dev esp32c3 esp32s3
-  # The release ships every profile. Everyday pushes build 3 (minimal and maxfeat
-  # join on the weekly schedule); the pre-tag full-matrix hil.yml dispatch
-  # (RELEASE.md) tests them on hardware. sinput bundles land under matrix/: the
+  # The release ships every profile. Everyday pushes build 3 (minimal maxfeat
+  # sinput); the full validation (hil.yml's header, RELEASE.md) tests them all on
+  # hardware. sinput bundles land under matrix/: the
   # observer matrix (tester/test-matrix.sh) tests them, not test-all.sh.
   PROFILES: default specials minimal maxbtn maxfeat sinput
 
@@ -182,10 +182,10 @@ jobs:
           fi
 
       # Where the release's full validation ran, from its jobs' results artifacts (the newest of each name, since a
-      # re-run job uploads another). The run is the one scripts/release.sh --tag checks for: the newest successful
-      # manual hil.yml run on main in the tag's history that differs from the tag only in docs, *.md and VERSION.
-      # A tag cut with --skip-hil-check has none: then the newest run in its history stands in, and the notes say
-      # which files changed since. An expired, missing or unreadable artifact drops its entry; no run at all drops
+      # re-run job uploads another). The run is the one scripts/release.sh --tag checks for (scripts/validation-run.sh:
+      # the newest hil.yml run on main whose `full validation` job passed, in the tag's history, differing from the
+      # tag only in docs, *.md and VERSION). A tag cut with --skip-hil-check has none: then the newest full validation
+      # in its history stands in, and the notes say which files changed since. An expired, missing or unreadable artifact drops its entry; no run at all drops
       # the section, with a warning.
       - name: Assemble tested-on notes
         id: tested
@@ -193,17 +193,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          run="" fallback=""
-          while read -r id sha url; do
-            git merge-base --is-ancestor "$sha" "$TAG" 2>/dev/null || continue
-            [ -n "$fallback" ] || fallback="$id $sha $url"
-            if [ -z "$(git diff --name-only "$sha" "$TAG" -- . ':(exclude)VERSION' ':(exclude)*.md' ':(exclude)docs/**')" ]
-            then run="$id $sha $url"; break; fi
-          done < <(gh run list --workflow hil.yml --branch main --event workflow_dispatch --status success \
-                     --limit 30 --json databaseId,headSha,url --jq '.[] | "\(.databaseId) \(.headSha) \(.url)"')
-          [ -n "$run" ] || run=$fallback
-          if [ -z "$run" ]; then
-            echo "::warning::no successful manual HIL run on main behind $TAG -- release notes will skip 'Tested on'"
+          if ! run=$(scripts/validation-run.sh --fallback "$TAG"); then
+            echo "::warning::no full HIL validation on main behind $TAG -- release notes will skip 'Tested on'"
             exit 0
           fi
           read -r id sha url <<< "$run"
