@@ -20,6 +20,10 @@ What a bump means:
 
 ### Fixed
 
+- **The desktop suite runs where pygame won't load** (`desktop/sdlgamepad.py`, the four `-m sdl` test files,
+  `desktop/conftest.py`). On a Windows PC with Smart App Control on, pygame-ce's DLLs are blocked, and the `-m sdl`
+  files failed collection, so even `pytest -m serial_only` stopped with 4 errors (the first an ImportError, the rest a
+  misleading "partially initialized module 'pygame'"). They now skip, each with the real reason, and the rest runs.
 - **A board whose advertising lost its name and HID service gets them back within 5 s** (`firmware/src/hil_runner.cpp`).
   On 2026-12-27 the Mac's S3 failed `test_gatt` in both overnight suite runs ("no BLE advertisement seen") while
   `STATS?` read `adv=1 peers=1 live=1` and `adv_rescue=0`. It was advertising, but with an empty payload: a scan of
@@ -67,6 +71,18 @@ What a bump means:
   off and the change pending, and the rescue tries it again.
 
 ### Added
+
+- **`tester/fetch_release.py` gets a release's firmware bundles** for a host that doesn't build, like a Windows PC:
+  the latest release (or `--tag`), checked against its SHA256SUMS and unpacked into `bundles/<tag>/`, where
+  `flash.py`, the desktop suite's `--bundle` and HIL Desktop find them. Python's standard library only, no `gh`.
+- **The desktop suite on a Windows PC, first run** (`docs/desktop/setup-windows.md`, `desktop/README.md`). On
+  2026-12-27, Windows 11 Pro with an ESP32-C3 on its USB-C port, over SSH: flashing, the serial-only (16 passed),
+  `hid` and `gatt` lanes, the BLE scan and pairing by hand in Settings worked, and Settings showed the battery level
+  following the board's sweep. `hostos.idle_seconds` over SSH reads the SSH session's idle time, not the console's;
+  a scheduled task with an Interactive logon reads the console's. The setup page gains what a PC needs first: a
+  board that talks on the cable it is on (a release's C3/S3 builds talk on UART0, so a USB-C board needs a
+  USB-console build flashed elsewhere, or a USB-serial adapter on its UART pins), PowerShell 7.6 as a machine install
+  for sshd's shell (7.7 installs per user), Python installed machine-wide, and Smart App Control off for `-m sdl`.
 
 - **Soak cycles record the connection's parameters** (`host/hil/soakcycle.py`, `host/hil/soak.py`). Each row of
   `soak.csv` gains `peer_interval_ms`, `peer_latency` and `peer_timeout_ms` from `PEERINFO?`, sampled with `STATS?`

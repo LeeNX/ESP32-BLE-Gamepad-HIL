@@ -26,7 +26,16 @@ if sys.platform == "darwin":
     # SDL 2.28). See docs/macos-sdl.md.
     os.environ.setdefault("SDL_JOYSTICK_MFI", "0")
 
-import pygame  # noqa: E402  -- after the SDL_* env is set
+try:
+    import pygame  # noqa: E402  -- after the SDL_* env is set
+except Exception as e:
+    # Not only "not installed": Windows Smart App Control blocks pygame-ce's unsigned DLLs ("An Application Control
+    # policy has blocked this file"). Drop the half-loaded pygame modules, or the next import fails with a misleading
+    # AttributeError instead of that reason. One ImportError either way, so the -m sdl files skip with the reason
+    # (pytest.importorskip) instead of failing collection for every run.
+    for name in [m for m in sys.modules if m == "pygame" or m.startswith("pygame.")]:
+        del sys.modules[name]
+    raise ImportError(f"pygame won't load: {type(e).__name__}: {e}") from e
 
 
 def init():

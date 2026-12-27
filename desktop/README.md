@@ -12,9 +12,9 @@ goldens; what differs by OS is in [`hostos/`](hostos/) ([docs](../docs/desktop/h
 
 | | macOS | Windows |
 |---|---|---|
-| Serial-only tests (`-m serial_only`), flashing (`../tester/flash.py`) | ✅ | 🟡 collects in CI; not yet run on a PC |
-| Pairing (`pair-assist.py`) | ✅ by hand, or `--auto` with no clicks; `--forget`, `--reconnect` | 🟡 by hand in Settings only |
-| SDL / raw HID / latency / GATT (`-m sdl`, `hid`, `latency`, `gatt`) | ✅ | 🟡 not yet run |
+| Serial-only tests (`-m serial_only`), flashing (`../tester/flash.py`) | ✅ | ✅ tried on a PC (a C3, over SSH) |
+| Pairing (`pair-assist.py`) | ✅ by hand, or `--auto` with no clicks; `--forget`, `--reconnect` | 🟡 by hand in Settings only (tried) |
+| SDL / raw HID / latency / GATT (`-m sdl`, `hid`, `latency`, `gatt`) | ✅ | 🟡 `hid`, `gatt` pass; `sdl` blocked by Smart App Control; `latency` not yet run |
 | SInput through SDL3 (`-m sinput`) | ✅ | ⬜ needs a Windows probe build |
 | Unity Input System (`-m unity`) | 🟡 needs a probe build | ⬜ needs a probe build |
 | Soak sessions (`soak/test_desktop_soak.py`) | ✅ | ⬜ needs the HID lookup by address |
@@ -30,7 +30,7 @@ goldens; what differs by OS is in [`hostos/`](hostos/) ([docs](../docs/desktop/h
   double-click **`HIL Desktop.command`** for the same in a browser page.
 - **Windows:** [setup-windows.md](../docs/desktop/setup-windows.md). TL;DR: `winget install` Python 3.13 and Git,
   a venv with `requirements.txt`, flash a bundle, `pytest -m serial_only`, pair in Settings, `pytest`.
-  Not yet run on a real PC.
+  Partly tried on a real PC (2026-12-27).
 
 Both need a board with a bundle on it, and a name of its own: [hardware.md](../docs/desktop/hardware.md).
 

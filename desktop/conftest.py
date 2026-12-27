@@ -304,8 +304,8 @@ def sdlpad(dut, device_name):
     enumerates it. Headless (SDL_VIDEODRIVER=dummy); a game controller needs no
     macOS TCC grant.
     """
-    pytest.importorskip("pygame", reason="pip install pygame-ce")
-    import sdlgamepad
+    # sdlgamepad's ImportError says why pygame won't load
+    sdlgamepad = pytest.importorskip("sdlgamepad", exc_type=ImportError)
 
     if not dut.connected():
         pytest.skip("board not bonded/connected -- run  python pair-assist.py --port <port>  first")

@@ -8,9 +8,10 @@ bonded to this host (`pair-assist.py`).
 """
 
 import pytest
-import sdlgamepad
 
 pytestmark = pytest.mark.sdl
+
+sdlgamepad = pytest.importorskip("sdlgamepad", exc_type=ImportError)
 
 TOL = 0.06  # SDL quantisation + a fuzz margin
 

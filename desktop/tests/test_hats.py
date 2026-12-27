@@ -11,9 +11,10 @@ desktop equivalent of the rig's reversed-hat xfail).
 """
 
 import pytest
-import sdlgamepad
 
 pytestmark = pytest.mark.sdl
+
+sdlgamepad = pytest.importorskip("sdlgamepad", exc_type=ImportError)
 
 # firmware HAT <idx> <v>  ->  SDL get_hat() (x, y)   (v: 0=centre, 1=N, CW to 8=NW)
 DIR_TO_XY = {
