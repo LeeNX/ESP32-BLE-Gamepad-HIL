@@ -18,6 +18,14 @@ What a bump means:
 
 ## [Unreleased]
 
+### Fixed
+
+- **The release notes no longer call a Windows desktop host a Mac** (`.github/workflows/release.yml`), in the idle soak
+  and desktop runs sections.
+- **A Windows host's line in "Desktop runs" gives its OS and SDL** (`host/hil/desktopruns.py`), as a Mac's does. The
+  report looked for the run's details under its whole Windows path, so it found none. v0.18.0's notes had both
+  corrected by hand.
+
 ## [0.18.0] — 2026-12-27
 
 Boards that stopped being visible over Bluetooth now recover by themselves, the desktop tester runs on Windows for

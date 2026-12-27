@@ -82,6 +82,12 @@ def _board(r):
     )
 
 
+def _run_name(r):
+    """The run directory's own name. "dir" is the host's own path to it, so on Windows it has backslashes, which the
+    tester's Path doesn't split on."""
+    return re.split(r"[\\/]", str(r.get("dir") or "").rstrip("\\/"))[-1]
+
+
 def _tests(r):
     counts = {}
     for n, kind in _COUNTS.findall(str(r.get("result") or "")):
@@ -200,7 +206,7 @@ def report(root, since=None):
         # SDL3 only from a run that tested `sinput`: the newest such one, which needn't be the newest run
         obs = sdl3 = None
         for r in reversed(counted_runs or runs):
-            run_dir = d / Path(str(r.get("dir") or "")).name
+            run_dir = d / _run_name(r)
             try:
                 o = json.loads((run_dir / "observations.json").read_text())
             except (OSError, ValueError):
