@@ -6,7 +6,7 @@
 # markdownlint-cli2 (docs), taplo (TOML), actionlint (workflows).
 #
 # Plus `desktop-collect`: import + collect the desktop/ tester on Linux, Windows
-# and macOS (macOS outside the required check for now, see its job). It has no hardware CI (needs a wired board + a BLE bond on the
+# (macOS switched off for now, see its job). It has no hardware CI (needs a wired board + a BLE bond on the
 # desktop host), so this is the only automated guard that a refactor of the
 # shared host/hil.* helpers, or code for one OS (desktop/hostos/), hasn't broken
 # desktop/'s imports or fixtures on another.
@@ -72,12 +72,14 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/desktop-collect
 
-  # macOS: the same steps, outside the required check while GitHub's macOS (arm64) runners keep stalling -- a job
-  # left queued 15 min with no runner was cancelled and blocked merges (2026-12-26). It still runs and reports, but
-  # its failure doesn't fail the workflow and desktop-collect doesn't wait for it. The Mac's own desktop runs cover
-  # macOS meanwhile. Put macos-latest back in the matrix above once the runners are reliable (docs/TODO.md).
+  # macOS: the same steps, switched off (runs only with the repo variable HIL_MACOS_CI=1) while GitHub's macOS (arm64) runners keep stalling -- a job left
+  # queued 15 min with no runner was cancelled and blocked merges (2026-12-26), and kept failing PRs' checks after it
+  # left the required gate. The Mac's own desktop runs cover macOS meanwhile (the suite under launchd imports and runs
+  # desktop/ for real). To bring it back: set HIL_MACOS_CI=1 (Settings > Variables) to watch it run, then put
+  # macos-latest back in the matrix above once the runners are reliable (docs/TODO.md).
   desktop-collect-macos:
-    name: desktop-collect (macos-latest, not required)
+    name: desktop-collect (macos-latest, switched off)
+    if: vars.HIL_MACOS_CI == '1'
     runs-on: macos-latest
     continue-on-error: true
     timeout-minutes: 20
@@ -88,7 +90,7 @@ jobs:
       - uses: ./.github/actions/desktop-collect
 
   # The check the branch rules require, under its old name: passes only when Linux's and Windows' jobs did
-  # (macOS: desktop-collect-macos, not required for now).
+  # (macOS: desktop-collect-macos, switched off for now).
   desktop-collect:
     needs: desktop-collect-os
     if: always()

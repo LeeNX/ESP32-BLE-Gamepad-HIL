@@ -95,8 +95,9 @@ What a bump means:
   runners kept stalling on 2026-12-26: a job queued 15 min without a runner was cancelled, the required check failed,
   and merges were blocked. macOS now runs the same steps as `desktop-collect-macos`, which reports but can't fail the
   workflow, and the required gate waits only for Linux and Windows. The steps live in
-  `.github/actions/desktop-collect/` so the two jobs can't drift. Put macOS back into the gate once the runners
-  recover (docs/TODO.md).
+  `.github/actions/desktop-collect/` so the two jobs can't drift. On 2026-12-27 the macOS job was switched off
+  as well (it runs only with the repo variable `HIL_MACOS_CI=1`): it kept failing on PRs while GitHub's runners stalled. The Mac's own desktop runs cover
+  macOS meanwhile. Put macOS back into the gate once the runners recover (docs/TODO.md).
 - **The desktop tester's docs are split up** (`desktop/README.md`, `docs/desktop/`). The README was 687 lines of
   setup, commands and research notes in one; it's now a status table per OS, a TL;DR per OS and a list of pages,
   and the rest moved, with its wording, into `docs/desktop/`: `setup-macos.md` (TL;DR, the host checklist, HIL
