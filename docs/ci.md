@@ -5,15 +5,27 @@ Part of the [ESP32-BLE-Gamepad HIL rig](../README.md) docs.
 The workflows:
 
 - **`.github/workflows/lint.yml`** — formatting + linting (ruff, shellcheck,
-  markdownlint, taplo, actionlint) via `pre-commit`. Runs on every push and PR,
-  no hardware. See [CONTRIBUTING.md](../CONTRIBUTING.md).
+  markdownlint, taplo, actionlint) via `pre-commit`. Runs on every PR and push
+  to `main`, no hardware. See [CONTRIBUTING.md](../CONTRIBUTING.md).
 - **`.github/workflows/hil.yml`** — the hardware targets (x64 suite, bp32
   observer matrix, arm64 remote host), below.
 - **`.github/workflows/observer.yml`** — builds the observer firmware on any
-  push or PR touching it, and is the reusable workflow `hil.yml` and
+  PR or push to `main` touching it, and is the reusable workflow `hil.yml` and
   `release.yml` call to build it.
 - **`.github/workflows/release.yml`** — a `v*` tag → the release (see
   [Releases](../README.md#releases)).
+
+**Each change is tested once.** lint and observer run on the PR, not also on
+the push to its branch (the same commit twice); HIL runs on the `hil-*` push,
+as it doesn't run on PRs. The push to `main` that merges the PR then reuses
+those runs: when the merge commit has the same tree as a parent that already
+passed the workflow (a PR that was up to date with `main`, nearly every merge
+here), `.github/actions/same-tree-run` finds that run, links it from the job
+summary, and the jobs are skipped. A merge that changed the files (`main` had
+moved on) runs as usual, and so does any dispatch: run one by hand to force a
+fresh run. For HIL the library is the one input that can differ: `master` may
+have moved since the branch's run, and the library repo's
+`repository_dispatch` covers that.
 
 `.github/workflows/hil.yml` runs entirely on **GitHub-hosted runners** — no
 self-hosted runner, no inbound ports on your network:
@@ -277,7 +289,8 @@ repo **variables** `HIL_LIB_REPO` / `HIL_LIB_REF` → the built-in
 pinning a fork/branch — e.g. while a library change `hil_runner` needs is still
 unmerged.
 
-Triggers: push to `main` / `hil-*`, manual dispatch (with `lib_repo` / `lib_ref`
+Triggers: push to `main` / `hil-*` (a merge whose tree the branch already
+passed reuses that run, above), manual dispatch (with `lib_repo` / `lib_ref`
 inputs), or `repository_dispatch` type `hil` from the library repo. A
 `concurrency` group serialises runs — there's one physical rig.
 

@@ -91,6 +91,13 @@ What a bump means:
 
 ### Changed
 
+- **CI: each change is tested once** (`.github/workflows/lint.yml`, `hil.yml`, `observer.yml`, new
+  `.github/actions/same-tree-run`). lint ran twice for every `hil-*` push (the push and the PR, the same commit), and
+  every merge ran lint and the whole HIL again on `main`, ~45 min of rig time queued behind the branch's own run,
+  though 11 of the last 12 merge commits had the PR head's exact tree. lint and observer now run on the PR and on
+  `main` only, and a push whose tree a parent already passed reuses that run: the jobs are skipped and the summary
+  links it. A dispatch always runs afresh.
+
 - **CI: macOS no longer holds up `desktop-collect`** (`.github/workflows/lint.yml`). GitHub's macOS (arm64)
   runners kept stalling on 2026-12-26: a job queued 15 min without a runner was cancelled, the required check failed,
   and merges were blocked. macOS now runs the same steps as `desktop-collect-macos`, which reports but can't fail the

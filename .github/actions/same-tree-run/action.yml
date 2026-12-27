@@ -1,0 +1,71 @@
+# Has this workflow already passed on the same files? Looks for a parent of the commit under test with the very same
+# tree (a merge of a PR that was up to date with main: the merge commit's tree is the PR head's) and a successful run
+# of `workflow` on that parent. Then the caller can skip its jobs: they would test the same files again. Call it
+# after actions/checkout (a sparse one of .github/actions is enough).
+#
+# Never fails: an API error, or no such run, outputs run_url="" and the caller runs as usual.
+name: same-tree-run
+description: Find a successful run of a workflow on a parent commit with the same tree as this one.
+
+inputs:
+  workflow:
+    description: the workflow's file name, e.g. lint.yml
+    required: true
+  events:
+    description: space-separated events a run may have come from (blank = any)
+    default: ""
+  sha:
+    description: the commit under test
+    default: ${{ github.sha }}
+  token:
+    description: a token with contents:read and actions:read
+    default: ${{ github.token }}
+
+outputs:
+  run_url:
+    description: the earlier run's URL, or "" when there is none (run as usual)
+    value: ${{ steps.find.outputs.run_url }}
+
+runs:
+  using: composite
+  steps:
+    - id: find
+      shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.token }}
+        REPO: ${{ github.repository }}
+        WORKFLOW: ${{ inputs.workflow }}
+        EVENTS: ${{ inputs.events }}
+        SHA: ${{ inputs.sha }}
+      run: |
+        set -uo pipefail
+        url=""
+        if info=$(gh api "repos/$REPO/commits/$SHA" --jq '[.commit.tree.sha] + [.parents[].sha] | join(" ")'); then
+          read -r tree parents <<<"$info"
+          for p in $parents; do
+            ptree=$(gh api "repos/$REPO/commits/$p" --jq .commit.tree.sha) || continue
+            [ "$ptree" = "$tree" ] || continue
+            # The newest successful run on that commit from one of the allowed events.
+            url=$(gh api "repos/$REPO/actions/workflows/$WORKFLOW/runs?head_sha=$p&status=success&per_page=100" \
+              --jq '[.workflow_runs[] | .event as $e
+                     | select(env.EVENTS == "" or (env.EVENTS | split(" ") | any(.[]; . == $e)))][0].html_url // ""') \
+              || url=""
+            if [ -n "$url" ]; then
+              echo "$WORKFLOW already passed on ${p:0:7}, same tree as ${SHA:0:7}: $url"
+              break
+            fi
+          done
+        else
+          echo "::warning::same-tree-run: can't read commit $SHA; running as usual"
+        fi
+        echo "run_url=$url" >> "$GITHUB_OUTPUT"
+        if [ -z "$url" ]; then
+          echo "No successful $WORKFLOW run on a parent of ${SHA:0:7} with the same tree: running as usual"
+        else
+          {
+            echo "## Reused an earlier run"
+            echo
+            echo "\`${SHA:0:7}\` has the same files as a parent that already passed this workflow: [that run]($url)."
+            echo "Nothing to test again, so the jobs are skipped. Run the workflow by hand to force a fresh run."
+          } >> "$GITHUB_STEP_SUMMARY"
+        fi

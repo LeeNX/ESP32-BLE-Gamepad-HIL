@@ -30,6 +30,13 @@
 #          Gates like x64 while the repo variable HIL_ARM64_GATE is "true" (set 2026-12-17). Unset it to make
 #          arm64 report-only again: a red arm64 job then doesn't fail the workflow.
 #
+# A push whose tree a parent already passed on (the merge of an up-to-date hil-* PR: the branch's push ran it on the
+# PR head) reuses that run: `plan` finds it (.github/actions/same-tree-run) and every other job is skipped, rather
+# than holding the rig ~45 min for the same firmware and suite. The concurrency group holds the main run until the
+# branch's has ended, so that one's verdict is in by then. The library ref is the one exception it can't see
+# (LIB_REF's `master` may have moved since); a dispatch runs afresh, and the library's own repository_dispatch tests
+# its new commits.
+#
 # Required repo secrets:
 #   TS_OAUTH_CLIENT_ID / TS_OAUTH_SECRET   Tailscale OAuth client (scope:
 #       "Auth Keys" write) tagged `tag:ci`. The ACL must let `tag:ci` reach the
@@ -169,13 +176,33 @@ jobs:
     if: github.repository == 'LeeNX/ESP32-BLE-Gamepad-HIL' || vars.HIL_RIG_ENABLED == 'true'
     runs-on: ubuntu-latest
     outputs:
+      reused: ${{ steps.reuse.outputs.run_url }}
       x64: ${{ steps.plan.outputs.x64 }}
       bp32: ${{ steps.plan.outputs.bp32 }}
       arm64: ${{ steps.plan.outputs.arm64 }}
       build_profiles: ${{ steps.plan.outputs.build_profiles }}
     steps:
+      # A push only: has a parent with the same tree already passed? (See the header.)
+      - uses: actions/checkout@v7
+        if: github.event_name == 'push'
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/actions
+      - id: reuse
+        if: github.event_name == 'push'
+        uses: ./.github/actions/same-tree-run
+        with:
+          workflow: hil.yml
+          events: push
+
       - id: plan
+        env:
+          REUSED: ${{ steps.reuse.outputs.run_url }}
         run: |
+          if [ -n "$REUSED" ]; then
+            printf '%s\n' x64=false bp32=false arm64=false build_profiles= | tee -a "$GITHUB_OUTPUT"
+            exit 0
+          fi
           for t in $TARGETS; do
             case $t in x64|bp32|arm64) ;; *) echo "::error::unknown target '$t' (x64 bp32 arm64)"; exit 1 ;; esac
           done
@@ -230,6 +257,7 @@ jobs:
 
   build:
     needs: plan
+    if: ${{ !needs.plan.outputs.reused }}
     runs-on: ubuntu-latest
     steps:
       - name: Checkout harness

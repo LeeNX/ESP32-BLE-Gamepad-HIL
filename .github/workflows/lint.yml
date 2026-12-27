@@ -10,17 +10,23 @@
 # desktop host), so this is the only automated guard that a refactor of the
 # shared host/hil.* helpers, or code for one OS (desktop/hostos/), hasn't broken
 # desktop/'s imports or fixtures on another.
+#
+# Runs once per change: on the PR (not also on the push to its branch, which tested
+# the same commit twice), then on main only when the merge changed the files. A merge
+# of a PR that was up to date with main has the PR head's tree, and the PR's run
+# already passed on it: `reuse` finds that run and the jobs are skipped.
 
 name: lint
 
 on:
   push:
-    branches: [main, "hil-*"]
+    branches: [main]
   pull_request:
   workflow_dispatch:
 
 permissions:
   contents: read
+  actions: read  # reuse: the earlier runs
 
 concurrency:
   group: lint-${{ github.ref }}
@@ -30,7 +36,26 @@ env:
   ACTIONLINT_VERSION: "1.7.12"
 
 jobs:
+  # On a push to main: did the PR already pass on this tree? (.github/actions/same-tree-run). Skipped on a PR or a
+  # dispatch; the jobs below run then, and whenever this finds nothing or fails.
+  reuse:
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    outputs:
+      run_url: ${{ steps.find.outputs.run_url }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/actions
+      - id: find
+        uses: ./.github/actions/same-tree-run
+        with:
+          workflow: lint.yml
+
   pre-commit:
+    needs: reuse
+    if: ${{ !cancelled() && !needs.reuse.outputs.run_url }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -61,6 +86,8 @@ jobs:
 
   desktop-collect-os:
     name: desktop-collect (${{ matrix.os }})
+    needs: reuse
+    if: ${{ !cancelled() && !needs.reuse.outputs.run_url }}
     strategy:
       fail-fast: false
       matrix:
@@ -79,7 +106,8 @@ jobs:
   # macos-latest back in the matrix above once the runners are reliable (docs/TODO.md).
   desktop-collect-macos:
     name: desktop-collect (macos-latest, switched off)
-    if: vars.HIL_MACOS_CI == '1'
+    needs: reuse
+    if: ${{ !cancelled() && !needs.reuse.outputs.run_url && vars.HIL_MACOS_CI == '1' }}
     runs-on: macos-latest
     continue-on-error: true
     timeout-minutes: 20
@@ -92,8 +120,9 @@ jobs:
   # The check the branch rules require, under its old name: passes only when Linux's and Windows' jobs did
   # (macOS: desktop-collect-macos, switched off for now).
   desktop-collect:
-    needs: desktop-collect-os
-    if: always()
+    needs: [reuse, desktop-collect-os]
+    # always(), not !cancelled(): a cancelled run fails this required check rather than skipping it (a skip passes)
+    if: ${{ always() && !needs.reuse.outputs.run_url }}
     runs-on: ubuntu-latest
     steps:
       - name: Linux and Windows collected
