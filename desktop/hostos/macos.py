@@ -3,6 +3,7 @@ awake, and for pairing with no one at the screen bleak plus press-connect.apples
 forget-device.swift (Forget This Device in System Settings). The last two need Accessibility; see
 docs/desktop/setup-macos.md, "Host checklist"."""
 
+import asyncio
 import pathlib
 import plistlib
 import re
@@ -287,3 +288,7 @@ def auto_pair(name, d, timeout=60.0):
     elif out:
         print(f"  clicker: {out}")
     return ok
+
+
+def run_ble(coro):
+    return asyncio.run(coro)

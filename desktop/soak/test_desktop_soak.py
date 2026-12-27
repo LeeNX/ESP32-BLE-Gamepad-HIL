@@ -500,12 +500,11 @@ def _open(hid, dut, name):
     h.set_nonblocking(True)
     seen, down = [], []  # seen: every attempt's reports, for the skip; down: this attempt's presses
     for attempt in range(2):  # a second try: the first press after an open can be lost
-        if attempt:
-            try:
-                preempt()  # no second press for someone back at the Mac (or a yield request)
-            except soakcycle.Preempted as e:
-                h.close()
-                pytest.skip(f"no second start-up press: {e}")
+        try:
+            preempt()  # no press, the first included, for someone at the computer (or a yield request)
+        except soakcycle.Preempted as e:
+            h.close()
+            pytest.skip(f"no start-up press {attempt + 1}: {e}")
         dut.reset()
         drain(h)
         dut.press(1)
@@ -537,7 +536,7 @@ def _open(hid, dut, name):
 
 
 def test_desktop_soak(dut, device_name):
-    if hostos.NAME != "macos":
+    if hostos.NAME not in ("macos", "windows"):
         pytest.skip(
             f"the desktop soak hasn't run on {hostos.NAME} yet (hostos.{hostos.NAME} has no HID lookup)"
         )

@@ -20,6 +20,35 @@ What a bump means:
 
 ### Fixed
 
+- **`-m sdl` on Windows** (`desktop/requirements.txt`, `desktop/sdlgamepad.py`). Smart App Control blocks pygame-ce
+  2.5.9's `color` and `constants` modules (no cloud reputation yet), so on Windows the requirements pin 2.5.8, the
+  version the Macs run, which loads. And SDL on Windows names the board after its layout ("8 axis 64 button device
+  with hat switch"), without its HID strings, so `sdlgamepad.find()` never matched it by name: where SDL's name
+  lacks the firmware's manufacturer, it now takes a lone VID/PID match, and only when the board's address (`ADDR?`)
+  shows it's that board: the OS has HID devices for the address, and hidapi lists just one gamepad with the VID/PID.
+  So another board bonded to the PC isn't taken for one linked elsewhere. Two boards paired to one PC are still
+  refused.
+- **GATT after SDL on Windows** (`desktop/hostos/`, `desktop/gatt.py`, `desktop/tests/test_gatt.py`). Once SDL had
+  started, every bleak call failed ("Thread is configured for Windows GUI but callbacks are not working"): SDL makes
+  the main thread's COM apartment single-threaded, where bleak's WinRT callbacks never arrive. Bleak calls go through
+  the new `hostos.run_ble()`, which on Windows runs them on a thread of their own.
+- **The desktop suite runs where pygame won't load** (`desktop/sdlgamepad.py`, the four `-m sdl` test files,
+  `desktop/conftest.py`). On a Windows PC with Smart App Control on, pygame-ce's DLLs are blocked, and the `-m sdl`
+  files failed collection, so even `pytest -m serial_only` stopped with 4 errors (the first an ImportError, the rest a
+  misleading "partially initialized module 'pygame'"). They now skip, each with the real reason, and the rest runs.
+  `desktop/requirements.txt` needs pytest 8.2, where `importorskip(exc_type=)` came in.
+- **A desktop soak checks for someone at the computer before its first start-up press**
+  (`desktop/soak/test_desktop_soak.py`), not only before the second.
+- **A soak on a host with no `/sys/block` says its disk writes weren't measured** (`host/hil/soak.py`): macOS and
+  Windows sessions recorded 0 KiB a cycle and summed it as "0 KiB written". The CSV's `disk_write_kb` is now blank
+  there, the summary goes by the cycles' readings (a total with unmeasured cycles says it's incomplete), and an
+  older session with no devices and only zeros reads "not measured" too.
+- **HIL Desktop flashes the bundle it checked** (`desktop/hilgui.py`, `desktop/hilgui.html`, `tester/flash.py`).
+  Its USB-console and pairing-erase checks were on the bundle at a path, and a `fetch_release.py` refresh could put
+  other bytes there before the flash. The page sends the manifest's sha256 it showed, the server refuses a bundle
+  that has changed since, and `flash.py --expect-manifest` checks it again under the flash lock.
+- **`-m sdl`'s hats-at-open xfail applies to profiles with more than one hat** (`desktop/tests/test_hats.py`): SDL2's
+  DirectInput reads hat 1 right, so a one-hat profile passes.
 - **A board whose advertising lost its name and HID service gets them back within 5 s** (`firmware/src/hil_runner.cpp`).
   On 2026-12-27 the Mac's S3 failed `test_gatt` in both overnight suite runs ("no BLE advertisement seen") while
   `STATS?` read `adv=1 peers=1 live=1` and `adv_rescue=0`. It was advertising, but with an empty payload: a scan of
@@ -67,6 +96,32 @@ What a bump means:
   off and the change pending, and the rescue tries it again.
 
 ### Added
+
+- **`tester/fetch_release.py` gets a release's firmware bundles** for a host that doesn't build, like a Windows PC:
+  the latest release (or `--tag`), checked against its SHA256SUMS and unpacked into `bundles/<tag>/`, where
+  `flash.py`, the desktop suite's `--bundle` and HIL Desktop find them. Python's standard library only, no `gh`.
+  An install is all or nothing (unpacked beside the destination, then swapped in under `flash.py`'s flash lock, which
+  `flash.py` now takes before it checks a bundle). The destination records its repo and tag, and is reused only for
+  the same ones, checked again under the lock before the swap. A failed swap puts the old tree back, and a run killed
+  mid-swap has it put back by the next. A directory it didn't make is never deleted, and `$GITHUB_TOKEN` goes to
+  api.github.com only.
+- **The desktop suite on a Windows PC, first run** (`docs/desktop/setup-windows.md`, `desktop/README.md`). On
+  2026-12-27, Windows 11 Pro with an ESP32-C3 on its USB-C port, over SSH: flashing, the serial-only (16 passed),
+  `hid` and `gatt` lanes, the BLE scan and pairing by hand in Settings worked, and Settings showed the battery level
+  following the board's sweep. `hostos.idle_seconds` over SSH reads the SSH session's idle time, not the console's;
+  a scheduled task with an Interactive logon reads the console's. The setup page gains what a PC needs first: a
+  board that talks on the cable it is on (a release's C3/S3 builds talk on UART0, so a USB-C board needs a
+  USB-console build flashed elsewhere, or a USB-serial adapter on its UART pins), PowerShell 7.6 as a machine install
+  for sshd's shell (7.7 installs per user), and Python installed machine-wide. With the fixes below, the full suite on
+  the PC: 41 passed, 1 xfailed, the rest skipped; `-m latency`: 3 passed, button p50 6.4 ms, p99 14.3 ms, at the
+  7.5 ms connection interval Windows granted. The xfail is an SDL2 bug: its DirectInput driver reads hats 2-4
+  from the wrong slot when it opens the joystick, so they read "up" until first moved (fixed in SDL 3.4.12, not in
+  SDL2). New `test_hats_centred_at_open` pins it (strict `xfail` where `sdlgamepad.dinput_pov_bug()` applies), and
+  there the direction tests move each hat once first.
+- **Soak sessions on Windows** (`desktop/hostos/windows.py`, `desktop/soak/test_desktop_soak.py`). `hostos.hid_paths`
+  and `hid_entries` find the board's HID devices by its address, which Windows puts in the device path, and the soak
+  no longer skips there. The first session, by hand (10 min, over SSH): button / axis / hat p50 6.4 / 6.7 / 6.8 ms,
+  nothing dropped, kept-bond reconnects 2/2 (median 0.8 s), battery read-back 10/10.
 
 - **Soak cycles record the connection's parameters** (`host/hil/soakcycle.py`, `host/hil/soak.py`). Each row of
   `soak.csv` gains `peer_interval_ms`, `peer_latency` and `peer_timeout_ms` from `PEERINFO?`, sampled with `STATS?`

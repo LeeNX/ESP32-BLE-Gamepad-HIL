@@ -605,11 +605,26 @@ def main():
         "recently used one",
     )
     ap.add_argument("--record", default=os.environ.get("HIL_FLASH_RECORD", ""))
+    ap.add_argument(
+        "--expect-manifest",
+        metavar="SHA256",
+        help="refuse unless the bundle's manifest.json still has this sha256 (checked under the flash lock): a "
+        "caller that decided on one bundle (HIL Desktop's USB-console and pairing checks) can't have another written",
+    )
     args = ap.parse_args()
     if args.retries < 1:
         ap.error("--retries must be at least 1")
 
-    manifest = json.loads((args.bundle / "manifest.json").read_text())
+    # The lock before the checks, so the bundle can't change between them and esptool's reads: tester/fetch_release.py
+    # swaps a release's tree in under the same lock.
+    flash_lock()
+    raw = (args.bundle / "manifest.json").read_bytes()
+    if args.expect_manifest and hashlib.sha256(raw).hexdigest() != args.expect_manifest.lower():
+        raise SystemExit(
+            f"{args.bundle}: manifest.json changed since it was chosen (not {args.expect_manifest[:12]}...): "
+            "nothing written; choose the bundle again"
+        )
+    manifest = json.loads(raw)
     chip = manifest["chip"]
     args.baud_eff = baud = args.baud or (115200 if chip in SLOW_CHIPS else 460800)
     for img in manifest["images"]:
@@ -628,7 +643,6 @@ def main():
         "bundle": args.bundle.name,
         "port": args.port,
     }
-    flash_lock()
     t0 = time.monotonic()
     use_slots = (
         args.multislot

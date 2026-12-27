@@ -74,8 +74,7 @@ def test_hid_service_not_reachable_via_gatt(gatt, device_name):
     peripheral connects, so a generic GATT client (bleak, here) never sees it
     -- only the non-HID services (Device Information, Battery) are reachable
     this way. Starts failing (usefully) if a future macOS ever changes this."""
-    import asyncio
-
+    import hostos
     from bleak import BleakClient
 
     async def _service_uuids():
@@ -83,7 +82,7 @@ def test_hid_service_not_reachable_via_gatt(gatt, device_name):
         async with BleakClient(device) as client:
             return {s.uuid.lower() for s in client.services}
 
-    uuids = asyncio.run(_service_uuids())
+    uuids = hostos.run_ble(_service_uuids())
     hid_service_uuid = "00001812-0000-1000-8000-00805f9b34fb"
     assert hid_service_uuid not in uuids, (
         "HID service is now visible to a generic GATT client -- "

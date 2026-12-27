@@ -8,12 +8,17 @@ macOS/SDL surfaces **all** the hats (unlike Linux evdev, which only ever makes
 `ABS_HAT0`), but the library emits the hat fields **reversed**, so firmware hat
 `h` shows up as SDL hat `n_hats - h`. That reversal is pinned here (it's the
 desktop equivalent of the rig's reversed-hat xfail).
+
+Windows, SDL2: SDL's DirectInput driver reads hats 2-4 as "up" from when it opens the joystick until each first
+moves (sdlgamepad.dinput_pov_bug). test_hats_centred_at_open pins that as a strict xfail; the other tests move each
+hat once first there, so they check the mapping, not that stale state.
 """
 
 import pytest
-import sdlgamepad
 
 pytestmark = pytest.mark.sdl
+
+sdlgamepad = pytest.importorskip("sdlgamepad", exc_type=ImportError)
 
 # firmware HAT <idx> <v>  ->  SDL get_hat() (x, y)   (v: 0=centre, 1=N, CW to 8=NW)
 DIR_TO_XY = {
@@ -29,6 +34,22 @@ DIR_TO_XY = {
 }
 
 
+# SDL joysticks whose hats have each been moved once (_unstick_hats).
+_unstuck = set()
+
+
+def _unstick_hats(dut, sdlpad, n):
+    """Where SDL2's DirectInput bug leaves hats reading "up" until they move, move each once and back."""
+    if not sdlgamepad.dinput_pov_bug(sdlpad) or sdlpad.get_instance_id() in _unstuck:
+        return
+    for fw_hat in range(1, n + 1):
+        dut.hat(fw_hat, 3)
+        sdlgamepad.settle()
+        dut.hat(fw_hat, 0)
+        sdlgamepad.settle()
+    _unstuck.add(sdlpad.get_instance_id())
+
+
 @pytest.fixture(autouse=True)
 def _hatcfg(dut, sdlpad):
     cfg = dut.config()
@@ -37,6 +58,22 @@ def _hatcfg(dut, sdlpad):
     dut.reset()
     sdlgamepad.settle()
     yield cfg
+
+
+def test_hats_centred_at_open(_hatcfg, sdlpad, request):
+    """With the board's hats centred, SDL reads every hat centred from the moment it opens the joystick: what a
+    game sees before the player touches a hat."""
+    if (
+        sdlgamepad.dinput_pov_bug(sdlpad) and _hatcfg["hats"] > 1
+    ):  # hat 1 reads right: a one-hat profile passes
+        request.applymarker(
+            pytest.mark.xfail(
+                strict=True,
+                reason="SDL2 DirectInput reads hats 2-4 as up until first moved "
+                "(fixed in SDL 7341f04 / 3.4.12, not SDL2)",
+            )
+        )
+    assert sdlgamepad.hats_at_open(sdlpad) == [(0, 0)] * _hatcfg["hats"]
 
 
 def _sdl_index(n_hats, fw_hat):
@@ -52,6 +89,7 @@ def test_each_hat_all_directions(_hatcfg, dut, sdlpad):
     """Every firmware hat, every direction: the reversed SDL hat shows the right
     (x, y), and no other hat moves."""
     n = _hatcfg["hats"]
+    _unstick_hats(dut, sdlpad, n)
     for fw_hat in range(1, n + 1):
         want_idx = _sdl_index(n, fw_hat)
         for direction, xy in DIR_TO_XY.items():
@@ -71,6 +109,7 @@ def test_each_hat_all_directions(_hatcfg, dut, sdlpad):
 def test_hats_are_one_to_one(_hatcfg, dut, sdlpad):
     """Each firmware hat drives a distinct SDL hat."""
     n = _hatcfg["hats"]
+    _unstick_hats(dut, sdlpad, n)
     driven = {}
     for fw_hat in range(1, n + 1):
         dut.hat(fw_hat, 3)  # E

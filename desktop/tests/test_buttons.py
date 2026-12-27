@@ -9,9 +9,10 @@ Needs the board bonded to this host: run `pair-assist.py` first.
 """
 
 import pytest
-import sdlgamepad
 
 pytestmark = pytest.mark.sdl
+
+sdlgamepad = pytest.importorskip("sdlgamepad", exc_type=ImportError)
 
 
 @pytest.fixture(autouse=True)

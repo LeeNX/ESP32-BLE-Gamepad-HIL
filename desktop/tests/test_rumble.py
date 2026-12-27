@@ -9,9 +9,10 @@ tests do.
 """
 
 import pytest
-import sdlgamepad
 
 pytestmark = pytest.mark.sdl
+
+sdlgamepad = pytest.importorskip("sdlgamepad", exc_type=ImportError)
 
 
 def test_rumble_unsupported(sdlpad):

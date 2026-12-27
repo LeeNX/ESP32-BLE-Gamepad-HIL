@@ -259,11 +259,21 @@ and the SInput lanes cover the SInput-only features. What's left:
   hidapi see input from an SSH session); the board's hidapi path by its
   address (`hostos.windows.hid_paths`) so the soak runs; pairing and removal
   from code (WinRT `DeviceInformation.Pairing`, no dialog to press); results
-  shipped without rsync (none on Windows); a Task Scheduler start in the
+  shipped without rsync (none on Windows: tar over ssh, below); a Task Scheduler start in the
   signed-in session in place of launchd, and the run lock kept while pytest
   runs (`hostos.lock_child_kwargs` is `{}` on Windows: a killed parent frees
   it with its child still on the board); then `-m unity`, where the hats'
   mirroring (ESP32-BLE-Gamepad#364) shows.
+- [ ] **Ship desktop results by tar over ssh (Windows has no rsync).**
+  `unattended.py`'s ship step is rsync over ssh into a key pinned to `rrsync -wo -no-del` (write into the host's
+  folder, never read or delete). Windows has `ssh` and `tar.exe` but no rsync: winget has none, MSYS2 / cwRsync
+  are unpackaged binaries Smart App Control may block, WSL is heavy, and SFTP can't be made write-only (every host
+  shares the results account). So: the PC packs a run directory with Python's `tarfile` and pipes it through
+  `ssh`; the far end's key runs a receiver instead of rrsync that unpacks into that host's folder only (plain files
+  and directories, no absolute or `..` paths, no links, no reads, no deletes). The receiver lives in this repo, with
+  tests; the copy target only installs it and pins the host's key to it. The method per OS goes in `desktop/hostos/`
+  (rsync on macOS, tar on Windows; the Mac may move to tar later, for one path). binky-windows' key already reaches
+  mimir (rrsync refuses non-rsync, as designed). Discussed 2026-12-27; after #208 and #209.
 - [~] **Unity lane on the desktop tester (`-m unity`).** What a Unity game
   makes of the descriptor, for
   [ESP32-BLE-Gamepad#364](https://github.com/lemmingDev/ESP32-BLE-Gamepad/pull/364)

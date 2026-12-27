@@ -228,9 +228,10 @@ function flashClick(port) {
   const s = short(port), b = S.boards.find((x) => x.port === port), info = b && b.info;
   const path = $("fl-" + s).value, sel = $("fs-" + s), slotTxt = sel ? sel.value : "";
   const slot = slotTxt === "" ? null : +slotTxt;
-  const send = (convert, q) => act({action: "flash", port, bundle: path, slot, convert}, q);
   // A composed whole-flash image always replaces the table and NVS; flash.py refuses it under --no-convert.
   const entry = S.bundles.find((x) => x.path === path) || {};
+  // manifest: the bundle this page's warnings were about; the server refuses if bundles/ has changed it since.
+  const send = (convert, q) => act({action: "flash", port, bundle: path, slot, convert, manifest: entry.manifest_sha256}, q);
   if (entry.erases_pairing === "always") {
     return send(true, "This bundle is a whole-flash image (every slot, the partition table and blank settings): " +
                       "writing it erases the board's pairing (use Forget & re-pair afterwards). Flash?");
