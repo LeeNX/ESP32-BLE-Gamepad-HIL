@@ -18,201 +18,104 @@ What a bump means:
 
 ## [Unreleased]
 
-### Fixed
-
-- **The desktop suite and soak wait for the BLE link after opening the serial port** (`desktop/conftest.py`,
-  `desktop/soak/test_desktop_soak.py`). Opening the port resets the board, and the `sdlpad` and `hidgamepad` fixtures
-  and the soak's start looked at the link once. On a Mac the bonded link is back within SerialDev's 2 s boot wait; on
-  Windows it isn't, so through `unattended.py` (whose board check is a second open, a second reset) every `-m sdl`
-  test skipped ("board not bonded/connected": 29 passed, not 41) and the soak ran no cycle. They now wait up to 25 s,
-  as the GATT fixture already did.
-- **`-m sdl` on Windows** (`desktop/requirements.txt`, `desktop/sdlgamepad.py`). Smart App Control blocks pygame-ce
-  2.5.9's `color` and `constants` modules (no cloud reputation yet), so on Windows the requirements pin 2.5.8, the
-  version the Macs run, which loads. And SDL on Windows names the board after its layout ("8 axis 64 button device
-  with hat switch"), without its HID strings, so `sdlgamepad.find()` never matched it by name: where SDL's name
-  lacks the firmware's manufacturer, it now takes a lone VID/PID match, and only when the board's address (`ADDR?`)
-  shows it's that board: the OS has HID devices for the address, and hidapi lists just one gamepad with the VID/PID.
-  So another board bonded to the PC isn't taken for one linked elsewhere. Two boards paired to one PC are still
-  refused.
-- **GATT after SDL on Windows** (`desktop/hostos/`, `desktop/gatt.py`, `desktop/tests/test_gatt.py`). Once SDL had
-  started, every bleak call failed ("Thread is configured for Windows GUI but callbacks are not working"): SDL makes
-  the main thread's COM apartment single-threaded, where bleak's WinRT callbacks never arrive. Bleak calls go through
-  the new `hostos.run_ble()`, which on Windows runs them on a thread of their own.
-- **The desktop suite runs where pygame won't load** (`desktop/sdlgamepad.py`, the four `-m sdl` test files,
-  `desktop/conftest.py`). On a Windows PC with Smart App Control on, pygame-ce's DLLs are blocked, and the `-m sdl`
-  files failed collection, so even `pytest -m serial_only` stopped with 4 errors (the first an ImportError, the rest a
-  misleading "partially initialized module 'pygame'"). They now skip, each with the real reason, and the rest runs.
-  `desktop/requirements.txt` needs pytest 8.2, where `importorskip(exc_type=)` came in.
-- **A desktop soak checks for someone at the computer before its first start-up press**
-  (`desktop/soak/test_desktop_soak.py`), not only before the second.
-- **A soak on a host with no `/sys/block` says its disk writes weren't measured** (`host/hil/soak.py`): macOS and
-  Windows sessions recorded 0 KiB a cycle and summed it as "0 KiB written". The CSV's `disk_write_kb` is now blank
-  there, the summary goes by the cycles' readings (a total with unmeasured cycles says it's incomplete), and an
-  older session with no devices and only zeros reads "not measured" too.
-- **HIL Desktop flashes the bundle it checked** (`desktop/hilgui.py`, `desktop/hilgui.html`, `tester/flash.py`).
-  Its USB-console and pairing-erase checks were on the bundle at a path, and a `fetch_release.py` refresh could put
-  other bytes there before the flash. The page sends the manifest's sha256 it showed, the server refuses a bundle
-  that has changed since, and `flash.py --expect-manifest` checks it again under the flash lock.
-- **`-m sdl`'s hats-at-open xfail applies to profiles with more than one hat** (`desktop/tests/test_hats.py`): SDL2's
-  DirectInput reads hat 1 right, so a one-hat profile passes.
-- **A board whose advertising lost its name and HID service gets them back within 5 s** (`firmware/src/hil_runner.cpp`).
-  On 2026-12-27 the Mac's S3 failed `test_gatt` in both overnight suite runs ("no BLE advertisement seen") while
-  `STATS?` read `adv=1 peers=1 live=1` and `adv_rescue=0`. It was advertising, but with an empty payload: a scan of
-  every advertiser found an unnamed one at the strongest signal that went away when the board's advertising was
-  stopped (`ALLOW` with a host connected) and came back when it restarted, still empty. NimBLE sends the advertising
-  data to the controller once and a restart doesn't send it again; its copy of the data was intact, and a host reset
-  does send it again, so the payload went missing below NimBLE. The board now sends NimBLE's copy again every 5 s
-  while advertising. `STATS?` gains `adv_refresh=` (resends since boot) and `adv_refresh_err=` (refused), and the
-  MCU-stats and soak CSVs record both.
-- **A firmware build after a commit no longer keeps the previous build's `built=` stamp** (`builder/build.sh`). The
-  stamp comes from `SOURCE_DATE_EPOCH`, an environment variable PlatformIO doesn't track, so a rebuild reused the
-  objects compiled under the old time: the S3 flashed with the fix above first reported main's `built=` time. The
-  builder now passes the time as a build flag too, which PlatformIO does rebuild on, and reads the firmware commit
-  time from the repo it builds rather than the current directory.
-- **A board linked to one host no longer stays dark after another host's connections** (`firmware/src/hil_runner.cpp`).
-  On 2026-12-26 the Mac's S3 stayed linked to the Mac but stopped advertising, and its suite run failed all of
-  `test_gatt` ("no BLE advertisement seen"). A banned host had connected 67 times since boot, each time dropped by the
-  board, and `adv_rescue=0`: no advertising restart had succeeded. `advRescue()`, like the library, counted room for
-  another host from the server's peer list, which keeps an entry until its disconnect event arrives. It now counts the peers NimBLE still has
-  a link for (the server's peers and the board's own link table), as does `ALLOW`'s restart of held advertising, and the ban and accept-list check walks every live link: a host that connects while the server's list is full of stale entries isn't recorded there, and a banned one would otherwise stay. Bans are now checked on every link, paired or not; before, the check waited for a paired host, so a banned host that never paired could hold a slot while no other host was connected. `STATS?` gains `adv=` (advertising as NimBLE's host sees it), `peers=` (the server's list) and `live=`
-  (those with a link). The next dark board then shows whether stale peers held it (`live` below `peers`); if not,
-  `adv=1` while scans keep finding nothing points at advertising stopped below NimBLE's host, without proving it. `link_ms` now times
-  the oldest live link: it read `na` while the Mac's link was up, because the dropped host's disconnect cleared it.
-  The soak CSVs and `results/mcu-*.csv` get the three new columns.
-- **A board no longer goes dark after an `ALLOW` change** (`firmware/src/hil_runner.cpp`). Nothing restarted
-  advertising that stopped by itself: NimBLE starts it on a disconnect, the library on a connect and `allowApply()`
-  after a list change, each once, and when that one start was missed the board stayed invisible until it reset. No
-  bonded host could reconnect and a GATT scan found nothing. On the Mac's C3 the soak's kept-bond reconnect (an
-  accept list that drops the Mac, then the old list again) hit it on 2026-12-24 and 12-26. The reconnect failed
-  ("macOS didn't bring it back in 120 s"), and the next suite runs failed `test_gatt` with "no BLE advertisement
-  seen" until the board was reset. A loop of that reconnect got it stuck on the third try. Now `advRescue()`
-  starts advertising again (loading a waiting list first) after 2 s off when the board has room for another host
-  and no list change is holding it off. With the fix, the same loop reconnected 30 of 30 times; the rescue fired
-  3 times, each one a 2.3 s reconnect instead of none. `STATS?` gains `adv_rescue=` (the restarts that worked, since boot),
-  which the MCU log and `soak.csv` record. A soak's `summary.md` says how many a session needed, counting from the
-  sample before cycle 1 to the one after the last (`session.json` `baseline` and `final_check`). Steps where the board
-  restarted are left out, because its counter starts again at 0, so the figure is a lower bound.
-- **`ALLOW` with the list the controller already has changes nothing.** It used to count as a change: with a host
-  connected, advertising stayed off until that host disconnected, so a GATT scan couldn't find the board meanwhile.
-  The soak's reconnect does this when the link doesn't drop in time and the old list goes back with the host still
-  connected (2026-12-24: that cycle's battery read over GATT failed). An `ALLOW` that cancels a pending list this way
-  tries to restart the advertising that list held off at once, when there's room for another host (else the rescue
-  does, 2 s on). A load NimBLE refused part of doesn't count as having the
-  list, so sending the same `ALLOW` again loads it again; one where an old address wouldn't come out leaves advertising
-  off and the change pending, and the rescue tries it again.
+Boards that stopped being visible over Bluetooth now recover by themselves, the desktop tester runs on Windows for
+the first time, and every release gets its full hardware validation automatically. `STATS?` gains fields; nothing is
+removed from the serial protocol or the bundle format.
 
 ### Added
 
-- **Desktop results ship by tar over ssh where there's no rsync** (`tester/receive-results.py`,
-  `desktop/unattended.py`, `desktop/hostos/`). Windows has `ssh` and Python but no rsync, so `hostos.SHIP_METHOD` is
-  `tar` there (`HIL_RESULTS_SHIP` overrides): each run directory, then `runs.jsonl`, goes as a gzip tar stream to
-  `ssh <host> hil-receive 1 <host id>`, and the far end's key runs `tester/receive-results.py` in place of rrsync. It
-  allows what `rrsync -wo -no-del` did (plain files and directories into the host's folder, no links, `..` or reads
-  back, no deletes), replaces a re-sent file through a rename, and gives files the account's umask mode so the
-  folder's default ACL keeps its readers. Offline tests (`tester/tests/`) run in CI's desktop-collect jobs on Linux and
-  Windows. A local `HIL_RESULTS_COPY_TO` such as `C:\results` is now local, not an ssh host named `C`, and is made
-  with `os.makedirs` (no `mkdir -p` on Windows).
-- **`tester/fetch_release.py` gets a release's firmware bundles** for a host that doesn't build, like a Windows PC:
-  the latest release (or `--tag`), checked against its SHA256SUMS and unpacked into `bundles/<tag>/`, where
-  `flash.py`, the desktop suite's `--bundle` and HIL Desktop find them. Python's standard library only, no `gh`.
-  An install is all or nothing (unpacked beside the destination, then swapped in under `flash.py`'s flash lock, which
-  `flash.py` now takes before it checks a bundle). The destination records its repo and tag, and is reused only for
-  the same ones, checked again under the lock before the swap. A failed swap puts the old tree back, and a run killed
-  mid-swap has it put back by the next. A directory it didn't make is never deleted, and `$GITHUB_TOKEN` goes to
-  api.github.com only.
-- **The desktop suite on a Windows PC, first run** (`docs/desktop/setup-windows.md`, `desktop/README.md`). On
-  2026-12-27, Windows 11 Pro with an ESP32-C3 on its USB-C port, over SSH: flashing, the serial-only (16 passed),
-  `hid` and `gatt` lanes, the BLE scan and pairing by hand in Settings worked, and Settings showed the battery level
-  following the board's sweep. `hostos.idle_seconds` over SSH reads the SSH session's idle time, not the console's;
-  a scheduled task with an Interactive logon reads the console's. The setup page gains what a PC needs first: a
-  board that talks on the cable it is on (a release's C3/S3 builds talk on UART0, so a USB-C board needs a
-  USB-console build flashed elsewhere, or a USB-serial adapter on its UART pins), PowerShell 7.6 as a machine install
-  for sshd's shell (7.7 installs per user), and Python installed machine-wide. With the fixes below, the full suite on
-  the PC: 41 passed, 1 xfailed, the rest skipped; `-m latency`: 3 passed, button p50 6.4 ms, p99 14.3 ms, at the
-  7.5 ms connection interval Windows granted. The xfail is an SDL2 bug: its DirectInput driver reads hats 2-4
-  from the wrong slot when it opens the joystick, so they read "up" until first moved (fixed in SDL 3.4.12, not in
-  SDL2). New `test_hats_centred_at_open` pins it (strict `xfail` where `sdlgamepad.dinput_pov_bug()` applies), and
-  there the direction tests move each hat once first.
-- **Soak sessions on Windows** (`desktop/hostos/windows.py`, `desktop/soak/test_desktop_soak.py`). `hostos.hid_paths`
-  and `hid_entries` find the board's HID devices by its address, which Windows puts in the device path, and the soak
-  no longer skips there. The first session, by hand (10 min, over SSH): button / axis / hat p50 6.4 / 6.7 / 6.8 ms,
-  nothing dropped, kept-bond reconnects 2/2 (median 0.8 s), battery read-back 10/10.
-
-- **Soak cycles record the connection's parameters** (`host/hil/soakcycle.py`, `host/hil/soak.py`). Each row of
-  `soak.csv` gains `peer_interval_ms`, `peer_latency` and `peer_timeout_ms` from `PEERINFO?`, sampled with `STATS?`
-  (the connection the cycle's latency is measured on; blank when it fails). `summary.md` lists the parameter sets a
-  session saw, with the cycles and the median button p50 of each. On the Mac, the classic ESP32 board gets one of two
-  kinds of connection: 30 ms / latency 0 (about 25 ms button p50) or the Mac's 15 ms / latency 22 (about 340 ms, 23
-  connection events of 15 ms: the board waits out the peripheral latency with a report queued). Which one depends on
-  whether the library's parameter request reaches the Mac before or after its connect callback
-  ([LeeNX/ESP32-BLE-Gamepad#9](https://github.com/LeeNX/ESP32-BLE-Gamepad/issues/9)). The C3 gets the second every
-  time and stays at about 12 ms. Rig, Pi and Mac soaks alike; day files gain the columns at
-  the end of their header, and a session's `soak.csv` left by an older version (an output directory reused, as the
-  Mac's manual command does) is rewritten under the widened header rather than appended to under its old one. The
-  restart check's times are still the `STATS?` sample's, so a slow `PEERINFO?` can't read as a restart.
-- **The release notes' desktop host line names the SDL3 that tested `sinput`** (`desktop/tests/test_sinput.py`,
-  `desktop/observe.py`, `host/hil/desktopruns.py`, `host/hil/sdl3probe.py`). It said only "SDL 2.32.10": pygame-ce's
-  SDL2, which the SDL tests on the library's profiles use. `test_sinput` drives the separate sdl3probe binary, and
-  nothing recorded its SDL. Now its `observations.json` records the probe's SDL (`sdl3`, the version the probe
-  reports as it starts) and its sdl3-sinput-probe release (`sdl3probe`, from the folder
-  `tester/bootstrap-sdl3.sh` installs it in), and the line reads e.g. "SDL 2.32.10 (pygame-ce) · SDL3 3.4.18
-  (sdl3probe v0.3.0, `sinput`)". The SDL3 part comes from the newest run that tested `sinput`, so a newer `default`
-  run doesn't hide it; a host with none shows only the SDL2 part.
+- **The desktop tester runs on Windows** (`docs/desktop/setup-windows.md`). First run on 2026-12-27: Windows 11 Pro
+  with an ESP32-C3 on USB-C, over SSH. The full suite gave 41 passed and 1 expected failure, the rest skipped.
+  Button latency was p50 6.4 ms and p99 14.3 ms, at the 7.5 ms connection interval Windows granted. What to know:
+  - Pairing and Forgetting are done by hand in Settings: `pair-assist.py` refuses `--auto` and `--forget` there, and
+    `unattended.py` never clears the board's bonds.
+  - A release's C3 and S3 builds talk on UART0, so a board on its USB-C port needs a USB-console build flashed
+    elsewhere, or a USB-serial adapter on its UART pins.
+  - The expected failure is an SDL2 bug: its DirectInput driver reads hats 2-4 as "up" until they first move (fixed
+    in SDL 3.4.12). The new `test_hats_centred_at_open` pins it, for profiles with more than one hat.
+- **Soak sessions on Windows** (`desktop/soak/test_desktop_soak.py`). The first one, 10 min by hand: button / axis /
+  hat p50 6.4 / 6.7 / 6.8 ms, nothing dropped, 2 of 2 kept-bond reconnects (median 0.8 s).
+- **A Windows PC ships its results to the rig**, so its runs count in the release notes' "Desktop runs"
+  (`desktop/unattended.py`, `tester/receive-results.py`; `docs/desktop/unattended.md`). Windows has no rsync, so results
+  go as a tar stream over ssh, and the PC's key on the rig runs the new receiver in place of rrsync. As before, a host
+  can only add files to its own folder: no reads back, deletes, links or paths outside it. `HIL_RESULTS_SHIP`
+  overrides the method. A local `HIL_RESULTS_COPY_TO` such as `C:\results` is no longer taken for an ssh host named `C`.
+- **`tester/fetch_release.py` gets a release's firmware bundles**, for a host that doesn't build. It takes the latest
+  release or `--tag`, checks it against its SHA256SUMS and unpacks it into `bundles/<tag>/`, where `flash.py`, the
+  desktop suite's `--bundle` and HIL Desktop find it. It needs only Python's standard library, an install is all or
+  nothing, and it never deletes a directory it didn't make.
+- **Soak cycles record the connection's parameters** (`host/hil/soakcycle.py`, `host/hil/soak.py`). `soak.csv` gains
+  `peer_interval_ms`, `peer_latency` and `peer_timeout_ms` from `PEERINFO?`, and `summary.md` gives the median button
+  p50 for each set of parameters a session saw. This shows why the classic ESP32 on a Mac is sometimes slow: about
+  25 ms at 30 ms / latency 0, but about 340 ms at the Mac's 15 ms / latency 22
+  ([LeeNX/ESP32-BLE-Gamepad#9](https://github.com/LeeNX/ESP32-BLE-Gamepad/issues/9)).
+- **The release notes' desktop host line names the SDL3 that tested `sinput`**, next to pygame-ce's SDL2
+  (`desktop/observe.py`, `host/hil/desktopruns.py`).
 
 ### Changed
 
-- **Releases: the full validation runs by itself and is checked, not trusted** (`.github/workflows/hil.yml`,
-  `hil-rig.yml`, `release.yml`, `scripts/release.sh`, new `scripts/validation-run.sh`; RELEASE.md). The release's
-  ~3 h validation (every target, board and profile, bench, the full observer matrix, arm64 on `minimal maxfeat
-  sinput`) was a hand-typed dispatch, and `release.sh --tag` took any successful dispatched run, so a narrowed one
-  passed too. Now the release pull request's merge (a push to `main` that changes `VERSION`) runs it, and so does the
-  Monday schedule, which ran a smaller set (no `default`/`maxbtn`, four profiles). By hand it's
-  `gh workflow run hil.yml -f full=true`.
-  `plan` decides whether a run is the full validation, and a `full validation` job passes only when it is, every
-  target did, and `scripts/validation-coverage.py` finds a PASS for every board and profile (a target skips an unwired
-  board and still passes); `release.sh --tag` and `release.yml`'s "Tested on" both find that run with `scripts/validation-run.sh`.
-  arm64's full-validation set grows from the dispatch's `maxfeat` to `minimal maxfeat sinput`. Runs from before this
-  have no such job: a release cut now needs a new full validation.
+- **Releases: the full validation runs by itself, and tagging checks it** ([RELEASE.md](RELEASE.md)). It covers every
+  target, board and profile, with bench and the full observer matrix, in about 3 h. It was started by hand, and
+  `release.sh --tag` accepted any successful run started that way, even a narrowed one.
+  - It runs on the release pull request's merge (a push to `main` that changes `VERSION`), on the Monday schedule, and
+    with `gh workflow run hil.yml -f full=true`.
+  - Its `full validation` job passes only when every target did and `scripts/validation-coverage.py` finds a PASS for
+    every board and profile, since a target skips an unwired board and still passes.
+  - `release.sh --tag` and the notes' "Tested on" find that run with `scripts/validation-run.sh`. Runs from before
+    this release don't count.
+  - arm64's part grows from `maxfeat` to `minimal maxfeat sinput`.
+- **CI: each change is tested once** (`.github/actions/same-tree-run`). lint ran twice per `hil-*` push, and every
+  merge repeated lint and ~45 min of HIL on `main`, though the files were nearly always the ones the pull request had
+  just passed with. A push whose files a parent commit already passed with now reuses that run and links it. lint and
+  the observer build run on pull requests and `main`, no longer on branch pushes. A dispatch always runs afresh.
+- **CI: only the rig jobs queue for the rig** (`.github/workflows/hil-rig.yml`). Planning and building no longer wait
+  for another run's rig time. The checks are now named `rig / x64 (rig as BLE host)` and so on; the test reports and
+  artifacts keep their names.
+- **CI: the macOS `desktop-collect` job is switched off** while GitHub's macOS runners stall, as it was blocking merges
+  (`.github/workflows/lint.yml`). The required check covers Linux and Windows. The repo variable `HIL_MACOS_CI=1`
+  turns the macOS job on, without making it required.
+- **What the desktop tester does differently on each OS is in one place, `desktop/hostos/`.** What it does on macOS is
+  unchanged. The macOS soak, `test_mac_soak.py`, is now `desktop/soak/test_desktop_soak.py`.
+- **The desktop tester's docs are split up.** `desktop/README.md` is now a status table and a short start per OS; the
+  setup, pairing, running and findings pages are in `docs/desktop/`.
 
-- **CI: each change is tested once** (`.github/workflows/lint.yml`, `hil.yml`, `observer.yml`, new
-  `.github/actions/same-tree-run`). lint ran twice for every `hil-*` push (the push and the PR, the same commit), and
-  every merge ran lint and the whole HIL again on `main`, ~45 min of rig time queued behind the branch's own run,
-  though 11 of the last 12 merge commits had the PR head's exact tree. lint and observer now run on the PR and on
-  `main` only, and a push whose tree a parent already passed reuses that run: the jobs are skipped and the summary
-  links it. A dispatch always runs afresh.
-- **CI: only the rig jobs queue for the rig** (`.github/workflows/hil.yml`, new `hil-rig.yml`). The `hil-rig`
-  concurrency group held whole HIL runs, so a run's plan and ~11 min build waited behind another run's rig time, and
-  a run that only needed to see it could reuse one queued too. The three targets move to `hil-rig.yml`, which the
-  `rig` job calls under the group; plan, build and observers go ahead at once. Checks are now named
-  `rig / x64 (rig as BLE host)` and so on; the test reports ("HIL x64", "HIL arm64") and artifacts keep their names.
+### Fixed
 
-- **CI: macOS no longer holds up `desktop-collect`** (`.github/workflows/lint.yml`). GitHub's macOS (arm64)
-  runners kept stalling on 2026-12-26: a job queued 15 min without a runner was cancelled, the required check failed,
-  and merges were blocked. macOS now runs the same steps as `desktop-collect-macos`, which reports but can't fail the
-  workflow, and the required gate waits only for Linux and Windows. The steps live in
-  `.github/actions/desktop-collect/` so the two jobs can't drift. On 2026-12-27 the macOS job was switched off
-  as well (it runs only with the repo variable `HIL_MACOS_CI=1`): it kept failing on PRs while GitHub's runners stalled. The Mac's own desktop runs cover
-  macOS meanwhile. Put macOS back into the gate once the runners recover (docs/TODO.md).
-- **The desktop tester's docs are split up** (`desktop/README.md`, `docs/desktop/`). The README was 687 lines of
-  setup, commands and research notes in one; it's now a status table per OS, a TL;DR per OS and a list of pages,
-  and the rest moved, with its wording, into `docs/desktop/`: `setup-macos.md` (TL;DR, the host checklist, HIL
-  Desktop), `setup-windows.md` (new: TL;DR, what works on Windows so far, the PC, SSH and RustDesk; not yet run on
-  a PC), `hardware.md`, `pairing.md`, `running.md`, `unattended.md`, `findings-macos.md` and `hostos.md`. Code
-  comments that named README sections point at the new pages. `tester/flash.py` loads on Windows (its flash lock uses `msvcrt` where there is
-  no `fcntl`), which the Windows TL;DR needs, and lint's `desktop-collect` loads it on every OS.
-- **What the desktop tester does differently on each OS is in one place, `desktop/hostos/`**, a step towards
-  Windows desktop hosts. The suite, the soak, `unattended.py`, `pair-assist.py` and `hilgui.py` call `hostos`, and
-  one module per OS says how: the idle time, staying awake, Bluetooth power and connects, which HID device is the
-  board's, the Bluetooth stack's memory, the run lock, and pairing or Forgetting with no one at the screen.
-  `hostos/macos.py` holds the macOS code that was spread over those files (blueutil, ioreg, caffeinate, the
-  AppleScript and Swift helpers, which stay where they are), unchanged in what it does. `hostos/windows.py` has the
-  idle time, staying awake and the lock. It hasn't run on a Windows host yet, and the rest (HID lookup, pairing)
-  waits for one. Where a host can't pair or Forget from code (`hostos.CAN_AUTO_PAIR` / `CAN_FORGET`; Windows so
-  far), `pair-assist.py` refuses `--auto` and `--forget` before touching the board, and `unattended.py` never clears
-  the board's bonds: a board with no link waits for a person to pair it. The macOS soak is now `desktop/soak/test_desktop_soak.py` (its link `DesktopLink`); a Mac's lane
-  is `<host>/macos/<board>` as before. `host/hil/hidraw.py` and `host/hil/soak.py` import `fcntl` only where it
-  exists, so desktop/ imports on Windows, and lint's `desktop-collect` job now collects the suite and the soak and
-  loads the scripts on Linux, Windows and macOS.
+Firmware (`firmware/src/hil_runner.cpp`). The first three made boards vanish from Bluetooth scans, and were seen on the
+Mac's boards:
+
+- **After an `ALLOW` change, a board could go dark until it was reset.** Each event restarts advertising only once, and
+  nothing tried again when that start was missed. The board now restarts it after 2 s off, when it has room for
+  another host. The soak's reconnect loop, which had got stuck on its third try, then passed 30 of 30. `STATS?` gains
+  `adv_rescue=`, the restarts that worked since boot.
+- **A board linked to one host could stay dark after another host's connections.** It counted hosts that had already
+  gone as still connected. It now counts only live links. `STATS?` gains `adv=`, `peers=` and `live=`, and `link_ms`
+  times the oldest live link.
+- **A board could advertise without its name and HID service.** The payload went missing below NimBLE, whose own copy
+  was intact. The board now sends it again every 5 s while advertising. `STATS?` gains `adv_refresh=` (sent again) and
+  `adv_refresh_err=` (refused).
+- **Bans apply to every link, paired or not.** A banned host that never paired could hold a connection slot while no
+  other host was connected.
+- **`ALLOW` with the list already loaded changes nothing.** It used to stop advertising until the connected host left.
+
+The soak CSVs and `results/mcu-*.csv` record the new `STATS?` fields.
+
+Builder, tester and desktop:
+
+- **A rebuild after a commit gets the new `built=` stamp** (`builder/build.sh`), not the previous build's.
+- **HIL Desktop flashes the bundle it checked** (`desktop/hilgui.py`, `tester/flash.py --expect-manifest`). A bundle
+  replaced between the check and the flash is now refused.
+- **A soak on macOS or Windows says its disk writes weren't measured** (`host/hil/soak.py`), instead of "0 KiB written".
+- **A desktop soak checks for someone at the computer before its first start-up press**, not only before the second.
+- **The desktop suite runs where pygame won't load.** Windows' Smart App Control can block pygame-ce, which stopped even
+  `pytest -m serial_only`; the `-m sdl` tests now skip with the reason. On Windows the requirements pin pygame-ce
+  2.5.8, which loads, and `desktop/requirements.txt` needs pytest 8.2.
+- **On Windows, `-m sdl` finds the board**, by VID/PID and its Bluetooth address, as SDL there doesn't give its name.
+  Two boards paired to one PC are still refused.
+- **The desktop suite and soak wait up to 25 s for the Bluetooth link after opening the serial port**, which resets the
+  board. Windows takes longer than a Mac to bring the link back, so `unattended.py` there skipped every `-m sdl` test
+  and its soak ran no cycle.
+- **On Windows, GATT tests work after SDL has started** (`hostos.run_ble()`).
 
 ## [0.17.0] — 2026-12-26
 
