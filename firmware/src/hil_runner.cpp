@@ -251,6 +251,32 @@ static void advRescue()
     if (allowPending ? allowLoad(adv) : adv->start()) advRescues++;
 }
 
+// Advertising-data refreshes advRefresh() sent since boot, and the ones the stack refused: STATS? adv_refresh=,
+// adv_refresh_err=.
+static uint32_t advRefreshes = 0;
+static uint32_t advRefreshErrs = 0;
+static const uint32_t HIL_ADV_REFRESH_MS = 5000;
+
+// NimBLE sends the advertising data (name, appearance, HID service) to the controller once, then starts advertising
+// with whatever the controller holds: a restart never sends it again. Seen on the Mac's S3 (2026-12-27), linked to
+// the Mac after ~50 connections from a banned host: advertising (adv=1, and a scan sees it come and go with a
+// stop/start) but with an empty payload, so no scan by name or HID service finds the board, while NimBLE's copy of
+// the data is intact. The cause is below NimBLE (a host reset sends the data again: onHostSync()). So while
+// advertising this sends NimBLE's copy again every HIL_ADV_REFRESH_MS: a payload the controller lost comes back
+// within that.
+static void advRefresh()
+{
+    static uint32_t last = 0;
+    if (!NimBLEDevice::isInitialized()) return;
+    NimBLEAdvertising *adv = NimBLEDevice::getAdvertising();
+    uint32_t now = millis();
+    if (now - last < HIL_ADV_REFRESH_MS) return;
+    last = now;
+    if (!adv->isAdvertising()) return;
+    if (adv->refreshAdvertisingData()) advRefreshes++;
+    else advRefreshErrs++;
+}
+
 // Upper bound on BURST iterations -- a tight sendReport() loop past this risks
 // overrunning the NimBLE notification queue / tripping the task watchdog.
 static const int HIL_BURST_MAX = 2000;
@@ -451,13 +477,14 @@ static void linkWatchStart()
 }
 
 // STATS <shared fields> conn=<0|1> stack_loop=<b> stack_ble=<b|na> reports=<n> rssi=<dBm|na> links=<n>
-//       link_ms=<ms|na> disc=<0xNN|hsN|na> adv_rescue=<n> adv=<0|1> peers=<n> live=<n> took_us=<us>
+//       link_ms=<ms|na> disc=<0xNN|hsN|na> adv_rescue=<n> adv=<0|1> peers=<n> live=<n>
+//       adv_refresh=<n> adv_refresh_err=<n> took_us=<us>
 // The loop task polls serial without sleeping, so its core reads ~100% busy whatever BLE is doing: bt= is the number
 // that tracks BLE load. Takes ~5 ms on the MCU (it walks the task list), so the host samples between tests.
 static void printStats()
 {
     int64_t t0 = esp_timer_get_time();
-    char buf[384];
+    char buf[448];
     int n = snprintf(buf, sizeof buf, "STATS ");
     n += hil_stats_body(&statsState, buf + n, sizeof buf - n, HIL_BT_TASKS);
     TaskHandle_t ble = xTaskGetHandle("nimble_host");
@@ -503,6 +530,9 @@ static void printStats()
                       server ? (int)server->getConnectedCount() : 0, liveLinks(nullptr, 0));
     }
     else if (n < (int)sizeof buf) n += snprintf(buf + n, sizeof buf - n, " adv=na peers=na live=na");
+    if (n < (int)sizeof buf)
+        n += snprintf(buf + n, sizeof buf - n, " adv_refresh=%lu adv_refresh_err=%lu", (unsigned long)advRefreshes,
+                      (unsigned long)advRefreshErrs);
     if (n < (int)sizeof buf)
         snprintf(buf + n, sizeof buf - n, " took_us=%lu", (unsigned long)(esp_timer_get_time() - t0));
     Serial.println(buf);
@@ -1657,5 +1687,6 @@ void loop()
     linkWatchStart();
     allowApply();
     advRescue();
+    advRefresh();
     banCheck();
 }

@@ -49,6 +49,8 @@ FIELDS = (
     "adv",  # 1 while NimBLE's host says the board advertises (hil_runner STATS? adv=)
     "peers",  # hosts on the board's server peer list, the count its room-for-another-host checks read
     "live",  # those peers NimBLE still has a link for: below peers = stale entries
+    "adv_refresh",  # advertising-data resends the board made since boot (hil_runner advRefresh())
+    "adv_refresh_err",  # those resends the stack refused
 )
 
 _INT_KEYS = {
@@ -70,6 +72,8 @@ _INT_KEYS = {
     "adv",
     "peers",
     "live",
+    "adv_refresh",
+    "adv_refresh_err",
 }
 _FLOAT_KEYS = {"temp", "cpu0", "cpu1", "bt"}
 
@@ -162,6 +166,8 @@ def row_from_stats(stats, board, profile, phase, test=""):
         "adv": stats.get("adv"),
         "peers": stats.get("peers"),
         "live": stats.get("live"),
+        "adv_refresh": stats.get("adv_refresh"),
+        "adv_refresh_err": stats.get("adv_refresh_err"),
     }
 
 
