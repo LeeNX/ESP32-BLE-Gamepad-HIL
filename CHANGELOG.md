@@ -82,7 +82,9 @@ What a bump means:
   a scheduled task with an Interactive logon reads the console's. The setup page gains what a PC needs first: a
   board that talks on the cable it is on (a release's C3/S3 builds talk on UART0, so a USB-C board needs a
   USB-console build flashed elsewhere, or a USB-serial adapter on its UART pins), PowerShell 7.6 as a machine install
-  for sshd's shell (7.7 installs per user), Python installed machine-wide, and Smart App Control off for `-m sdl`.
+  for sshd's shell (7.7 installs per user), and Python installed machine-wide. `-m sdl` on Windows: Smart App Control
+  blocks pygame-ce 2.5.9 but not 2.5.8; SDL names the board generically, so it isn't found by name; and with both
+  worked around by hand, one firmware hat moved three SDL hats. The page says what needs to change for each.
 
 - **Soak cycles record the connection's parameters** (`host/hil/soakcycle.py`, `host/hil/soak.py`). Each row of
   `soak.csv` gains `peer_interval_ms`, `peer_latency` and `peer_timeout_ms` from `PEERINFO?`, sampled with `STATS?`

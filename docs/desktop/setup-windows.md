@@ -46,8 +46,9 @@ Get-PnpDevice -Class Ports -PresentOnly            # the board's COM port: look 
 .venv\Scripts\pytest --no-flash --port=COM5 --profile=<the bundle's profile>
 ```
 
-Python 3.13, not 3.14: pygame-ce has no 3.14 wheel yet. With Smart App Control on ([below](#the-pc-itself)), the
-`-m sdl` files skip with "pygame won't load", and the rest runs. Next: [running.md](running.md) for the markers and lanes.
+Python 3.13, not 3.14: pygame-ce has no 3.14 wheel yet. Where Smart App Control blocks pygame-ce, the `-m sdl`
+files skip with "pygame won't load" and the rest runs; `-m sdl` itself needs the changes in
+[`-m sdl` on Windows](#-m-sdl-on-windows). Next: [running.md](running.md) for the markers and lanes.
 
 ## What works on Windows so far
 
@@ -64,7 +65,7 @@ only part done:
 | Battery level | ✅ tried: Settings shows it, and follows the board's battery sweep (`HIL_BATTERY_SWEEP_MS`) |
 | `-m hid` | ✅ tried: passed, over SSH |
 | `-m gatt` | ✅ tried: passed, over SSH (bleak warns that a WinRT call it makes is deprecated) |
-| `-m sdl` | blocked where Smart App Control is on: it blocks pygame-ce ([the PC](#the-pc-itself)); not yet tried with it off |
+| `-m sdl` | 🟡 not yet: needs a pygame-ce Smart App Control lets load, and a match by VID/PID ([below](#-m-sdl-on-windows)); with both by hand, 10 passed, 2 hat tests failed |
 | `-m latency` | expected to work once paired; not yet tried |
 | Finding the board's HID device by its address | not done: the soak skips, and pair-assist doesn't check for the HID device |
 | `-m sinput` | needs an sdl3-sinput-probe build for Windows (`--sdl3-probe=`) |
@@ -80,19 +81,17 @@ only part done:
   vendor's VCP driver. A C3 or S3 on its own USB-C port needs none ([hardware.md](hardware.md)).
 - **Bluetooth LE**: the built-in adapter, or a USB dongle, switched on in Settings. Off, bleak says "Bluetooth radio
   is not powered on" from any session.
-- **Smart App Control off**, for `-m sdl`. A fresh Windows 11 may have it on (Windows Security > App & browser
-  control > Smart App Control; `(Get-MpComputerStatus).SmartAppControlState` says `On`). It blocks pygame-ce's
-  unsigned DLLs: "DLL load failed while importing color: An Application Control policy has blocked this file".
-  pyserial, hidapi, bleak and esptool load with it on. On many builds turning it off can't be undone without
-  reinstalling Windows, so decide per PC; with it on, run the other lanes.
+- **Smart App Control** can stay on. A fresh Windows 11 may have it on (Windows Security > App & browser control >
+  Smart App Control; `(Get-MpComputerStatus).SmartAppControlState` says `On`). It blocked pygame-ce 2.5.9, not
+  2.5.8: see [`-m sdl` on Windows](#-m-sdl-on-windows). Everything else the suite loads passes it.
 - **Python for every user**: `winget install ... --scope machine` (TL;DR). A per-user install, the default for an
   admin's winget, lives in that admin's profile, and the test user can't run it.
 - **Power**: never sleep while plugged in (Settings > System > Power), and USB selective suspend off (Control Panel >
   Power Options > Change plan settings > Advanced > USB settings). Set Windows Update's active hours, so it doesn't
   restart the PC in the middle of a run.
 - **A user for the tests**: a standard (non-admin) account, say `hil`. For unattended runs later, sign it in at boot
-  (Sysinternals Autologon), because the idle check lives in the signed-in session (SDL and Unity input may too:
-  not yet tried over SSH).
+  (Sysinternals Autologon), because the idle check lives in the signed-in session (Unity input may too: not yet
+  tried).
 
 ## Remote access
 
@@ -152,4 +151,74 @@ Over SSH, commands run outside the signed-in desktop. Tried on 2026-12-27:
   console). A scheduled task with an Interactive logon runs in the signed-in session and reads the console's: tried
   with a one-off task (`New-ScheduledTaskPrincipal -UserId <user> -LogonType Interactive`). Unattended runs will need
   that.
-- **Not yet tried**: SDL and Unity input over SSH.
+- **SDL works over SSH too**: SDL lists the board and reads its input from an SSH session, the same as from the
+  signed-in one ([`-m sdl` on Windows](#-m-sdl-on-windows)).
+- **Not yet tried**: Unity input over SSH.
+
+## `-m sdl` on Windows
+
+Tried on 2026-12-27 on Windows 11 25H2 (build 26200.10251), Smart App Control on, the C3 paired, `default` profile.
+Three things stand between the PC and a passing `-m sdl`. The first is a requirements change, the second a code
+change, and the third a finding to look into.
+
+### 1. A pygame-ce that Smart App Control lets load
+
+Smart App Control (SAC) blocks a native module that has no reputation in Microsoft's cloud (the Intelligent Security
+Graph), signed or not: hidapi's and winrt's `.pyd` files aren't signed either, and they load. With the pygame-ce that
+`requirements.txt` picks today (`>=2.5.8`, so 2.5.9), SAC refuses two of its modules, `color` and `constants`, and
+`import pygame` fails with "DLL load failed while importing color: An Application Control policy has blocked this
+file". The blocks are logged in Event Viewer > Applications and Services Logs > Microsoft > Windows >
+CodeIntegrity > Operational (event 3077).
+
+The same day, each in a fresh venv on that PC:
+
+| Package | Under SAC |
+|---|---|
+| pygame-ce 2.5.9 | ❌ `color` blocked |
+| pygame-ce 2.5.8 | ✅ loads, SDL 2.32.10 |
+| pygame-ce 2.5.6 | ✅ loads, SDL 2.32.10 |
+| pygame 2.6.1 | ✅ loads, SDL 2.28.4 (but no use on macOS 27: [macos-sdl.md](../macos-sdl.md)) |
+
+**What needs to change**, one of:
+
+- **Pin pygame-ce 2.5.8 on Windows (recommended)**, in `desktop/requirements.txt`:
+
+  ```text
+  pygame-ce>=2.5.8 ; sys_platform != "win32"
+  pygame-ce==2.5.8 ; sys_platform == "win32"   # 2.5.9 is blocked by Smart App Control (setup-windows.md)
+  ```
+
+  2.5.8 is the version the Macs run and the one `requirements.txt` names as verified, so both OSes test with the
+  same SDL (2.32.10). Until that lands, in an existing venv: `.venv\Scripts\pip install pygame-ce==2.5.8`.
+  Reputation changes over time, both ways: a later pygame-ce may load once it is widely installed. Check a new one
+  in a scratch venv with `python -c "import pygame"` before moving the pin.
+- **Or turn Smart App Control off** on the PC. Since the April 2026 update for 25H2, it can be switched back on
+  without reinstalling Windows; before that, off was for good. If the switch is greyed out, install the updates
+  from 28 October 2026 or later, which fix that. Off, any pygame-ce loads, but the PC no longer stops unknown code,
+  and a lab PC that tests what users run is better left as they have it.
+
+Self-signing doesn't help: SAC has no allow-list and ignores certificates the PC was told to trust.
+
+### 2. Find the board without its name
+
+With pygame-ce 2.5.8, every `-m sdl` test still skipped: "SDL does not enumerate the DUT". SDL does list the board,
+over SSH and in the signed-in session alike, with the right VID and PID in its GUID, but under the name Windows
+gives a HID gamepad that has none: `'8 axis 64 button device with hat switch'`, not `LeeNX-HIL HILwin c3`.
+`sdlgamepad.find()` takes a joystick only if its name matches the board's advertised name, so it never matches on
+Windows.
+
+**What needs to change**: `sdlgamepad.find()` (called from the `sdlpad` fixture in `desktop/conftest.py`) needs
+another way to tell boards apart where SDL has no name. With one board paired, the single VID/PID match is safe,
+and that is what `find()` already does without a name. With several, it needs a key that the HID device has and SDL
+can see, such as its HID path, through `hostos/windows.py` (the HID lookup by address in
+[What works](#what-works-on-windows-so-far) is the same gap). The fallback should apply only when SDL's name for
+the device lacks the board's name, so a Mac never takes another board's joystick.
+
+### 3. Hats: one firmware hat moves three SDL hats
+
+With the match forced to VID/PID by hand (a local edit, not committed), `-m sdl` gave 10 passed and 2 failed:
+`test_each_hat_all_directions` and `test_hats_are_one_to_one` ("fw hat 1 moved SDL hats {1, 2, 3}"). The `default`
+profile has 4 hats, and SDL on Windows reports 4, but setting the first moves the last three, and SDL hat 0 doesn't
+move. Buttons, axes and rumble passed. This is a Windows finding to look into, in the same place as the hat
+mirroring the Unity lane was planned for (the table above): which SDL joystick driver (RawInput, WGI or DirectInput)
+SDL picks for the board, and what that driver does with several hat switches.
