@@ -24,6 +24,11 @@ Boards that stopped being visible over Bluetooth now recover by themselves, the 
 the first time, and every release gets its full hardware validation automatically. `STATS?` gains fields; nothing is
 removed from the serial protocol or the bundle format.
 
+Validated by the full HIL run [52121611506](https://github.com/LeeNX/ESP32-BLE-Gamepad-HIL/actions/runs/52121611506)
+on `8d35b34`, at the first attempt. All three boards passed on every target, each with its own profile set: x64 with
+`default specials minimal maxbtn maxfeat` and bench, the bp32 observer matrix and arm64 with `minimal maxfeat sinput`.
+The bench snapshot is refreshed from that run.
+
 ### Added
 
 - **The desktop tester runs on Windows** (`docs/desktop/setup-windows.md`). First run on 2026-12-27: Windows 11 Pro
