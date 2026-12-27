@@ -25,8 +25,9 @@ the first time, and every release gets its full hardware validation automaticall
 removed from the serial protocol or the bundle format.
 
 Validated by the full HIL run [52121611506](https://github.com/LeeNX/ESP32-BLE-Gamepad-HIL/actions/runs/52121611506)
-on `8d35b34`: every board and profile passed on all three targets, at the first attempt. The bench snapshot is
-refreshed from that run.
+on `8d35b34`, at the first attempt. All three boards passed on every target, each with its own profile set: x64 with
+`default specials minimal maxbtn maxfeat` and bench, the bp32 observer matrix and arm64 with `minimal maxfeat sinput`.
+The bench snapshot is refreshed from that run.
 
 ### Added
 
