@@ -93,10 +93,14 @@ export PLATFORMIO_BUILD_FLAGS="${PLATFORMIO_BUILD_FLAGS:-} -DHIL_LIB_SHA='\"${LI
 # library HEAD and the last firmware/ commit here; an explicit $SOURCE_DATE_EPOCH wins.
 if [[ -z "${SOURCE_DATE_EPOCH:-}" ]]; then
   lib_t=$(git -C "$LIB_DIR" log -1 --format=%ct 2>/dev/null || echo 0)
-  fw_t=$(git log -1 --format=%ct -- firmware/src firmware/include firmware/platformio.ini 2>/dev/null || echo 0)
+  fw_t=$(git -C "$REPO" log -1 --format=%ct -- firmware/src firmware/include firmware/platformio.ini 2>/dev/null || echo 0)
   SOURCE_DATE_EPOCH=$(( lib_t > fw_t ? lib_t : fw_t ))
 fi
 export SOURCE_DATE_EPOCH
+# PlatformIO rebuilds on a changed flag, not a changed environment variable: without this, a build after a commit
+# reuses objects compiled under the previous SOURCE_DATE_EPOCH and the image keeps the old "built=" stamp. The macro
+# itself is unused.
+export PLATFORMIO_BUILD_FLAGS="${PLATFORMIO_BUILD_FLAGS:-} -DHIL_SOURCE_DATE_EPOCH=${SOURCE_DATE_EPOCH}"
 echo "== SOURCE_DATE_EPOCH=$SOURCE_DATE_EPOCH ($(date -u -r "$SOURCE_DATE_EPOCH" +%FT%TZ 2>/dev/null || date -u -d "@$SOURCE_DATE_EPOCH" +%FT%TZ))"
 
 # Status LED GPIOs, per board: $HIL_LED_PIN_<BOARD> / $HIL_CONN_LED_PIN_<BOARD> or
