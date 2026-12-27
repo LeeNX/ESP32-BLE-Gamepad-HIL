@@ -20,6 +20,12 @@ What a bump means:
 
 ### Fixed
 
+- **The desktop suite and soak wait for the BLE link after opening the serial port** (`desktop/conftest.py`,
+  `desktop/soak/test_desktop_soak.py`). Opening the port resets the board, and the `sdlpad` and `hidgamepad` fixtures
+  and the soak's start looked at the link once. On a Mac the bonded link is back within SerialDev's 2 s boot wait; on
+  Windows it isn't, so through `unattended.py` (whose board check is a second open, a second reset) every `-m sdl`
+  test skipped ("board not bonded/connected": 29 passed, not 41) and the soak ran no cycle. They now wait up to 25 s,
+  as the GATT fixture already did.
 - **`-m sdl` on Windows** (`desktop/requirements.txt`, `desktop/sdlgamepad.py`). Smart App Control blocks pygame-ce
   2.5.9's `color` and `constants` modules (no cloud reputation yet), so on Windows the requirements pin 2.5.8, the
   version the Macs run, which loads. And SDL on Windows names the board after its layout ("8 axis 64 button device

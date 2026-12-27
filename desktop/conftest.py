@@ -230,7 +230,7 @@ def hidgamepad(dut, device_name):
     """
     hid = pytest.importorskip("hid", reason="pip install hidapi")
 
-    if not dut.connected():
+    if not _relinked(dut):
         OBS.add("hid.open", "no link")
         pytest.skip("board not bonded/connected -- run  python pair-assist.py --port <port>  first")
 
@@ -279,6 +279,17 @@ def gatt():
     return _gatt
 
 
+def _relinked(dut, timeout=25.0):
+    """True once the board reports its BLE link, waiting up to `timeout`: opening the serial port reset the ESP32,
+    and the host brings a bonded link back in its own time (within SerialDev's 2 s boot wait on a Mac; Windows can
+    take longer, so a fixture that looked once skipped every test of the first file to need the link)."""
+    try:
+        dut.wait_connected(timeout=timeout)
+        return True
+    except ConnectionTimeoutError:
+        return False
+
+
 @pytest.fixture(scope="session")
 def device_info(gatt, dut, device_name):
     """DIS strings + PnP + battery + power-state, read over GATT (not HID).
@@ -312,7 +323,7 @@ def sdlpad(dut, device_name):
     # sdlgamepad's ImportError says why pygame won't load
     sdlgamepad = pytest.importorskip("sdlgamepad", exc_type=ImportError)
 
-    if not dut.connected():
+    if not _relinked(dut):
         pytest.skip("board not bonded/connected -- run  python pair-assist.py --port <port>  first")
 
     # The board's controls at rest when SDL opens it, so sdlgamepad.hats_at_open() is what a game sees untouched.
