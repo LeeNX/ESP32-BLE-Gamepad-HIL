@@ -35,6 +35,7 @@ Get-PnpDevice -Class Ports -PresentOnly            # the board's COM port: look 
 
 # a bundle for the board: the latest release's (checked against SHA256SUMS, into ..\bundles\<tag>\),
 # or one you build (hardware.md); then the serial-only tests, which need no pairing
+# (for a C3 or S3, put esp32c3 or esp32s3 in place of esp32dev, here and in the name below)
 .venv\Scripts\python ..\tester\fetch_release.py --desktop --board esp32dev      # releases after v0.18.0
 .venv\Scripts\python ..\tester\flash.py <bundle> --port COM5
 # it advertises as "HILdev esp32dev". Two boards of one kind on this PC: give each its own name before pairing, or
