@@ -334,15 +334,10 @@ and the SInput lanes cover the SInput-only features. What's left:
   list back); macOS reconnects a bonded board by itself, about 2 s to the HID
   device. A dedicated `hil_runner` command (`ble_gap_terminate`) would still
   give every host the same board-side drop.
-- [ ] **Soak `sinput` on macOS.** macOS doesn't show the SInput device to
-  hidapi at all, so `test_desktop_soak.py` skips it. SDL3 reaches it
-  (`tests/test_sinput.py`, sdl3probe): a link that reads input through SDL3
-  would bring it in. Seen 2026-12-24: on the esp32dev's sinput build of
-  2026-12-17 (library `165dfb3`) macOS made no HID device for it at all, and
-  the suite's SDL tests skipped too ("SDL does not enumerate the DUT"), while
-  the 2026-12-16 build passed them; the `default` build on the same board
-  works. Not yet pinned to a commit (`06d1548`, report on open, is the one
-  between them).
+- [x] **Soak `sinput` on macOS.** Done: the missing HID device was on the
+  host's side (pairing, #193), and the soak reads the SInput reports through
+  hidapi like any other board's (#195). The esp32dev soaks on `sinput` every
+  night; 5 full sessions with no dropped input on 2026-12-27/28.
 - [ ] **Board stopped advertising while connected (library `ee5245f`,
   2026-12-15).** The C3 (`HILmac c3`, `default`) stayed connected to the Mac
   but no longer advertised, so every GATT test timed out ("no BLE advertisement
