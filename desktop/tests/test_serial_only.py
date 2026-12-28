@@ -102,7 +102,8 @@ def test_advertised_name(dut, profile, flashed):
     if flashed:
         prefix = "HILdev" if profile == "local" else "HILpad"
         expected = flashed.get("device_name") or f"{prefix} {flashed['board']}"
-        if "****" in expected:
+        # Equal already: a --name that really has the stars in it.
+        if name != expected and expected.endswith("-****"):
             addr = board_addr(dut)
             assert addr, "the name ends in the board's address, but ADDR? gave none"
             expected = expected.replace("****", addr.replace("-", "")[-4:].upper())

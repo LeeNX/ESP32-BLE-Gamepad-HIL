@@ -39,7 +39,8 @@ Get-PnpDevice -Class Ports -PresentOnly            # the board's COM port: look 
 .venv\Scripts\python ..\tester\fetch_release.py --desktop --board esp32dev      # releases after v0.18.0
 .venv\Scripts\python ..\tester\flash.py <bundle> --port COM5
 # it advertises as "HILdev esp32-2566" (c3-..., s3-...), ending in the last four digits of its own address, so two
-# boards of one kind differ. A name of your own, and setting its LED: ..\docs\desktop\firmware.md
+# boards of one kind differ (if yours ever end the same, give one its own name, or the tests can't tell them apart).
+# A name of your own, and setting its LED: ..\docs\desktop\firmware.md
 # (miniterm: .venv\Scripts\python -m serial.tools.miniterm COM5 115200, then type NAME HILwin esp32dev)
 .venv\Scripts\pytest -m serial_only --no-flash --port=COM5 --profile=<the bundle's profile>
 
