@@ -86,6 +86,7 @@ def run_sweep(
         },
         "report_bytes": sizes.get("report"),
         "descriptor_bytes": sizes.get("descriptor"),
+        "descriptor_limit": sizes.get("limit"),
         "buttons": cfg.get("buttons"),
         "conn_interval_ms": peer.get("interval_ms"),
         "conn_latency": peer.get("latency"),

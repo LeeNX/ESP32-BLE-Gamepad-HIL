@@ -24,8 +24,12 @@ No pytest test covers `sim` yet ([TODO](TODO.md#feature-coverage-gaps)).
 The same option works on the Linux rig and in `desktop/`:
 
 ```bash
+# Linux rig, from the repo root
 pytest --board esp32dev --profile maxfeat --no-flash --feature hats,battery
 ./run.sh --profiles default -- --feature axes
+
+# macOS / Windows, from desktop/
+pytest --port <port> --profile maxfeat --no-flash --feature hats,battery
 ```
 
 It picks tests by tag; it doesn't change the board's layout. A test for a feature the flashed profile lacks still

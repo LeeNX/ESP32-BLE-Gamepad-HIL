@@ -39,6 +39,8 @@ def endpoints(connected_dut, gamepad):
     """{tok: {"lo":(cmd,evdev), "mid":..., "hi":...}, absinfo}."""
     dev, cap = gamepad
     cfg = connected_dut.config()
+    if not cfg["axes"]:
+        pytest.skip("profile has no axes")
     lo, hi = cfg["axesMin"], cfg["axesMax"]
     mid = (lo + hi) // 2
     out = {}

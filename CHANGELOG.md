@@ -44,6 +44,7 @@ What a bump means:
 
 ### Fixed
 
+- **Axis tests skip on a profile without axes** (`maxbtn`). They passed without testing anything.
 - **The descriptor size checks use the library's real limit**, 512 bytes since library v0.8.0. The tests and
   `scripts/update-goldens.py` still had the 150 of older ones, so a layout with many features would have failed on a
   library that takes it. On an older library, or firmware that doesn't report `limit=`, it stays 150.

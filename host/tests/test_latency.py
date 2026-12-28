@@ -100,3 +100,4 @@ def test_env_recorded(sweep):
 
 def test_report_size_recorded(sweep):
     assert sweep["report_bytes"] and sweep["descriptor_bytes"]
+    assert sweep["descriptor_bytes"] <= sweep["descriptor_limit"]
