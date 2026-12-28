@@ -19,7 +19,7 @@ import pytest
 
 REPO = pathlib.Path(__file__).resolve().parent
 sys.path.insert(0, str(REPO / "host"))
-from hil import bluetooth, hidraw, identity  # noqa: E402
+from hil import bluetooth, features, hidraw, identity  # noqa: E402
 from hil.config import load as load_config  # noqa: E402
 from hil.evdev_utils import Capture, find_all_nodes, find_gamepad  # noqa: E402
 from hil.mcustats import McuLog  # noqa: E402
@@ -48,12 +48,18 @@ HIL_MISMATCH_EXIT = 90
 LAST_MODULES = ("test_reconnect.py",)
 
 
+def pytest_configure(config):
+    features.register(config)
+
+
 def pytest_collection_modifyitems(config, items):
+    features.select(config, items)
     # stable: the order within each group is kept
     items.sort(key=lambda item: item.path.name in LAST_MODULES)
 
 
 def pytest_addoption(parser):
+    features.add_option(parser)
     parser.addoption("--board", default=os.environ.get("HIL_BOARD", "esp32dev"))
     parser.addoption(
         "--port", default=os.environ.get("HIL_PORT"), help="serial command channel to hil_runner"
@@ -352,8 +358,8 @@ def dut(rigcfg, firmware, manifest, pytestconfig):
 def connected_dut(dut):
     dut.begin()
     time.sleep(1.0)
-    # begin() builds the HID report descriptor into a fixed 150-byte buffer with
-    # no bounds check -- an over-large descriptor corrupts the stack here. If the
+    # begin() builds the HID report descriptor into a fixed buffer (RSIZE?'s limit) and writes past
+    # its end if it doesn't fit -- an over-large descriptor corrupts memory here. If the
     # firmware stops answering right after BEGIN, that's the most likely cause.
     if not dut.ping():
         pytest.exit(

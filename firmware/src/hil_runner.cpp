@@ -1307,9 +1307,10 @@ static void handle(const String &cmd)
 
     if (c == "RSIZE?")
     {
-        Serial.printf("RSIZE report=%d descriptor=%d\n",
+        Serial.printf("RSIZE report=%d descriptor=%d limit=%d\n",
                       bleGamepad.getHidReportSize(),
-                      bleGamepad.getHidReportDescriptorSize());
+                      bleGamepad.getHidReportDescriptorSize(),
+                      HilDescriptorLimit<BleGamepadConfiguration>::value);
         return;
     }
 

@@ -17,6 +17,8 @@ reversal.
 import pytest
 from evdev import ecodes
 
+pytestmark = pytest.mark.feature("hats")
+
 # direction code (BleGamepadConfiguration.h DPAD_*) -> (x, y)
 DIR_VECTORS = {
     0: (0, 0),

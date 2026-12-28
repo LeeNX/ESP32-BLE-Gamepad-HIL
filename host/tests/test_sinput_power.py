@@ -21,6 +21,8 @@ import pytest
 
 from hil import hidraw, sinput_driver
 
+pytestmark = pytest.mark.feature("sinput.battery")
+
 SINPUT_VID, SINPUT_PID = 0x2E8A, 0x10C6
 REPORT_ID = 0x01
 # SInput plug status (BleSInput.h SINPUT_PLUG_STATUS_*)

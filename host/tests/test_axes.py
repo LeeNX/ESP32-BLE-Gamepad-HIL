@@ -16,6 +16,8 @@ from evdev import ecodes
 
 from hil.evdev_utils import HAT_ABS_CODES
 
+pytestmark = pytest.mark.feature("axes")
+
 KNOWN = {
     "x": ecodes.ABS_X,
     "y": ecodes.ABS_Y,

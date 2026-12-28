@@ -26,7 +26,7 @@ banner and any debug lines are skipped by the host.
 | `CONFIG?` | `CONFIG buttons=… hats=… axes=… special=… axesMin=… axesMax=… vid=… pid=… ver=… reportId=… feat=… out=… profile=… libsha=…` — `libsha` is the ESP32-BLE-Gamepad commit this build embeds (`-D HIL_LIB_SHA`, set by `builder/build.sh`; `"unknown"` for a from-source dev build). `conftest.py`'s `dut` fixture checks it against the flashed bundle's `manifest.json` `lib_sha` to catch a stale/wrong flash — same board/profile/layout can still be the wrong build |
 | `DIS?` | `DIS model=… serial=… fw=… hw=… sw=… mfr=…` — the DIS strings the firmware configured |
 | `PNP?` | `PNP vidsrc=1 vid=… pid=… ver=…` |
-| `RSIZE?` | `RSIZE report=<n> descriptor=<n>` |
+| `RSIZE?` | `RSIZE report=<n> descriptor=<n> limit=<n>`: the input report's and the HID descriptor's sizes, and the most the library's descriptor buffer holds (512 bytes since library v0.8.0, 150 before) |
 | `RMAP?` | `RMAP <len> <hex>` — the generated HID report descriptor bytes |
 | `PEERINFO?` | `PEER interval=<1.25ms units> latency=<n> timeout=<10ms units> mtu=<n>` / `ERR notconnected` — the live link, found by handle like `SEC?` (not `getPeerInfo()`, whose slot bug read all zeros) |
 | `SEC?` | `SEC enc=<0\|1> auth=<0\|1> bonded=<0\|1> keysize=<n>` / `ERR notconnected` — the live link's security state (`ble_gap_conn_find` by handle, not `getPeerInfo()`); `test_reconnect.py` checks a kept-bond reconnect comes back `enc=1 bonded=1` |

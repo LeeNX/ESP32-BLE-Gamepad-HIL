@@ -9,6 +9,8 @@ import time
 
 import pytest
 
+pytestmark = pytest.mark.feature("battery")
+
 LEVELS = [0, 1, 42, 99, 100]
 
 

@@ -24,6 +24,7 @@ SINPUT_PID = 0x10C6
 pytestmark = pytest.mark.gatt
 
 
+@pytest.mark.feature("device_info")
 def test_dis_matches_firmware(dut, device_info):
     fw = dut.device_info()  # DIS? -- what the firmware set
     host = device_info["device_info"]  # what the GATT read returned
@@ -32,6 +33,7 @@ def test_dis_matches_firmware(dut, device_info):
         assert host[key] == fw[key], f"DIS {key}: GATT {host[key]!r} != firmware {fw[key]!r}"
 
 
+@pytest.mark.feature("device_info")
 def test_dis_sentinels(device_info):
     di = device_info["device_info"]
     assert di["model"] == "HIL-MODEL"
@@ -40,6 +42,7 @@ def test_dis_sentinels(device_info):
     assert di["mfr"] == "LeeNX-HIL"
 
 
+@pytest.mark.feature("device_info")
 def test_pnp_id(device_info, profile):
     pnp = device_info["pnp"]
     if not pnp or "vendor_id" not in pnp:
@@ -51,6 +54,7 @@ def test_pnp_id(device_info, profile):
     assert pnp["vendor_id_source"] == 1  # Bluetooth SIG-assigned
 
 
+@pytest.mark.feature("device_info")
 def test_pnp_matches_firmware(dut, device_info):
     pnp = device_info["pnp"]
     if not pnp or "vendor_id" not in pnp:
@@ -61,6 +65,7 @@ def test_pnp_matches_firmware(dut, device_info):
     assert pnp["product_version"] == int(fw["ver"], 16)
 
 
+@pytest.mark.feature("battery")
 @pytest.mark.parametrize("level", [0, 1, 42, 99, 100])
 def test_battery_level_roundtrips(dut, gatt, device_name, level):
     dut.battery(level)

@@ -15,7 +15,7 @@ from hidgamepad import get_feature, open_dut, usb_ids
 
 from hil.serialdev import ConnectionTimeoutError
 
-pytestmark = pytest.mark.hid
+pytestmark = [pytest.mark.hid, pytest.mark.feature("reports.feature")]
 
 
 @pytest.fixture(scope="module")

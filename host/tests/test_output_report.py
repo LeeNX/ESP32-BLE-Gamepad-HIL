@@ -11,6 +11,8 @@ import pytest
 
 from hil import hidraw
 
+pytestmark = pytest.mark.feature("reports.output")
+
 
 @pytest.fixture(scope="module")
 def out(connected_dut, bt_mac):

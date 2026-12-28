@@ -66,6 +66,7 @@ def _tol(ai):
     return max(ai.flat * 2, (ai.max - ai.min) * 0.03, 2)
 
 
+@pytest.mark.feature("axes")
 def test_axis_endpoints_land_at_absinfo_extremes(endpoints):
     problems = []
     for tok, d in endpoints.items():
@@ -83,6 +84,7 @@ def test_axis_endpoints_land_at_absinfo_extremes(endpoints):
     assert not problems, "\n".join(problems)
 
 
+@pytest.mark.feature("axes")
 def test_axis_endpoints_are_ordered(endpoints):
     for tok, d in endpoints.items():
         lo = d["seen"]["lo"][1]
@@ -93,6 +95,7 @@ def test_axis_endpoints_are_ordered(endpoints):
         assert lo < mid < hi, f"{tok}: evdev values not ordered lo<mid<hi: {lo},{mid},{hi}"
 
 
+@pytest.mark.feature("axes")
 def test_signed_axis_reaches_negative_rail(connected_dut, endpoints, rigcfg):
     if connected_dut.config()["axesMin"] >= 0:
         pytest.skip("unsigned-axes profile")
@@ -118,6 +121,7 @@ def test_minimal_profile_is_minimal(connected_dut, gamepad):
     assert not abs_codes & HAT_ABS_CODES
 
 
+@pytest.mark.feature("buttons")
 def test_maxbtn_button_ceiling(connected_dut, gamepad):
     """The library advertises 128 buttons, but Linux's hid-input maps a
     gamepad-application Button usage to `BTN_GAMEPAD + n` and runs out of the

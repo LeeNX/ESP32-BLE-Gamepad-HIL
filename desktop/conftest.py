@@ -33,13 +33,23 @@ from hidgamepad import (  # noqa: E402  -- desktop/, on pythonpath
 )
 from observe import OBS  # noqa: E402  -- desktop/, on pythonpath
 
+from hil import features  # noqa: E402
 from hil.serialdev import ConnectionTimeoutError, SerialDev, SerialError  # noqa: E402
 
 GOLDEN_DIR = REPO / "firmware" / "golden"
 FLASH_PY = REPO / "tester" / "flash.py"
 
 
+def pytest_configure(config):
+    features.register(config)
+
+
+def pytest_collection_modifyitems(config, items):
+    features.select(config, items)
+
+
 def pytest_addoption(parser):
+    features.add_option(parser)
     parser.addoption("--port", default=os.environ.get("HIL_PORT"), help="hil_runner serial port")
     parser.addoption(
         "--flash-port",

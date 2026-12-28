@@ -13,6 +13,8 @@ import pytest
 
 from hil import bench
 
+pytestmark = pytest.mark.feature("latency")
+
 REPO = pathlib.Path(__file__).resolve().parents[2]
 
 
@@ -98,4 +100,3 @@ def test_env_recorded(sweep):
 
 def test_report_size_recorded(sweep):
     assert sweep["report_bytes"] and sweep["descriptor_bytes"]
-    assert sweep["descriptor_bytes"] <= 150

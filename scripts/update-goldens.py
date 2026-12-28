@@ -8,7 +8,7 @@ a wired ESP32). The reference rig can't build; do this on a dev box instead.
 
 Use it after an *intentional* descriptor change (a new profile, a changed
 layout). It refuses to write a descriptor that overruns the library's fixed
-150-byte buffer. Review `git diff firmware/golden/` and commit.
+buffer (`RSIZE?` limit). Review `git diff firmware/golden/` and commit.
 
     scripts/update-goldens.py specials minimal
     scripts/update-goldens.py "specials minimal"        # one quoted arg is fine too
@@ -29,7 +29,6 @@ import time
 
 REPO = pathlib.Path(__file__).resolve().parents[1]
 GOLDEN_DIR = REPO / "firmware" / "golden"
-BUFFER_LIMIT = 150  # BleGamepad's tempHidReportDescriptor[150], no bounds check
 
 
 def cfg(key):
@@ -135,16 +134,16 @@ def main():
             if f"profile={profile}" not in fid:
                 sys.exit(f"board reports {fid!r}, expected profile={profile}")
             desc = dev.report_descriptor()  # RMAP? -- serial, not BLE
-            size = dev.report_sizes()["descriptor"]
+            sizes = dev.report_sizes()
         finally:
             dev.close()
 
-        if len(desc) != size:
-            sys.exit(f"{profile}: RMAP? is {len(desc)} B but RSIZE? says {size} B")
-        if len(desc) > BUFFER_LIMIT:
+        if len(desc) != sizes["descriptor"]:
+            sys.exit(f"{profile}: RMAP? is {len(desc)} B but RSIZE? says {sizes['descriptor']} B")
+        if len(desc) > sizes["limit"]:
             sys.exit(
                 f"{profile}: descriptor is {len(desc)} B -- over the "
-                f"{BUFFER_LIMIT}-byte tempHidReportDescriptor buffer. Trim the profile "
+                f"{sizes['limit']}-byte tempHidReportDescriptor buffer. Trim the profile "
                 f"(fewer axes / no hat) before regenerating its golden."
             )
 

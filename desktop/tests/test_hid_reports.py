@@ -15,7 +15,7 @@ gamepad's input to the foreground app. Harmless on a dedicated tester
 import pytest
 from hidgamepad import drain, pressed_buttons, read_after, sinput_buttons
 
-pytestmark = pytest.mark.hid
+pytestmark = [pytest.mark.hid, pytest.mark.feature("buttons")]
 
 
 @pytest.fixture(autouse=True)

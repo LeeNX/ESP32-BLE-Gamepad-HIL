@@ -557,9 +557,13 @@ class SerialDev:
         return self._kv(self.command("PNP?"))
 
     def report_sizes(self):
-        """`RSIZE?` -> {report, descriptor} as ints."""
+        """`RSIZE?` -> {report, descriptor, limit} as ints. limit: the descriptor buffer of the library in the
+        firmware. Firmware from before it was reported gets the smaller, pre-0.8.0 one."""
         d = self._kv(self.command("RSIZE?"))
-        return {"report": int(d["report"]), "descriptor": int(d["descriptor"])}
+        return {
+            k: int(d.get(k, 150) if k == "limit" else d[k])
+            for k in ("report", "descriptor", "limit")
+        }
 
     def feature_report(self):
         """`FEATURE?` -> (received: bool, data: bytes)."""

@@ -28,7 +28,7 @@ change it freely. The details are below, by topic, in the same order; finished i
 | Idle soak: trend flags and history | Medium | High | started | [Idle soak](#idle-soak-long-run-testing-on-an-idle-rig) |
 | Check the desktop builds on the rig | Medium | Medium | - | [Infrastructure](#reporting--infrastructure) |
 | Self-healing Bluepad32 lane | Medium | Medium | - | [Infrastructure](#reporting--infrastructure) |
-| Feature tags and a coverage gate | Medium | Medium | - | [Infrastructure](#reporting--infrastructure) |
+| Feature tags and a coverage gate | Medium | Medium | started | [Infrastructure](#reporting--infrastructure) |
 | Live link RSSI on the host side | Medium | Medium | - | [Infrastructure](#reporting--infrastructure) |
 | arm64: controller and kernels | Medium | Medium | - | [Infrastructure](#reporting--infrastructure) |
 | Idle soak: stop on hardware faults | Medium | Medium | - | [Idle soak](#idle-soak-long-run-testing-on-an-idle-rig) |
@@ -36,6 +36,7 @@ change it freely. The details are below, by topic, in the same order; finished i
 | Idle soak: preemptible remote lock holder | Medium | Low | started | [Idle soak](#idle-soak-long-run-testing-on-an-idle-rig) |
 | Hard reset / power-cycle button | Medium | Low | needs parts | [Hardware](#rig-hardware) |
 | Windows as a full desktop host | Hard | High | started | [Infrastructure](#reporting--infrastructure) |
+| Test your own gamepad | Hard | High | started | [Your gamepad](#test-your-own-gamepad) |
 | One gamepad, several machines | Hard | High | - | [Features](#feature-coverage-gaps) |
 | Android as a host | Hard | High | needs a spare phone | [Infrastructure](#reporting--infrastructure) |
 | OTA and commands over Bluetooth (NuS) | Hard | Medium | - | [Infrastructure](#reporting--infrastructure) |
@@ -179,10 +180,11 @@ and the SInput lanes cover the SInput-only features. What's left:
   rather than either a red run or a hidden pass. A kernel-log check for
   `-121` / USB disconnects on the lane's ports would point at the hardware
   directly.
-- [ ] **Feature-tag markers + a generated coverage gate.** `@pytest.mark.feature("hats")`
-  on each test; a script diffs the tag set against a canonical feature list and
-  warns (or fails) on anything untested. Self-maintaining version of this
-  list.
+- [~] **Feature-tag markers + a generated coverage gate.** *Done:* the tests are
+  tagged (`@pytest.mark.feature("hats")`), `--feature` runs only some of them,
+  and an unknown tag fails the run ([features.md](features.md)). *Left:* a
+  script that diffs the tags against `host/hil/features.py` and warns (or
+  fails) on anything untested. Self-maintaining version of this list.
 - [ ] **Live link RSSI on the host side.** The host's view of a board is only
   its advertising RSSI, before a connect and after a disconnect
   (`hil/rssilog.py`); the connected link is only seen from the board's side
@@ -348,6 +350,40 @@ and the SInput lanes cover the SInput-only features. What's left:
   Left: a Unity licence for the container builds, a first run on the C3,
   then a flag-off / flag-on pair of firmware images in two OTA slots once
   the library has the gate, and release builds of the probe in CI.
+
+## Test your own gamepad
+
+The end goal: someone describes their gamepad in a text file, picks a library version, and learns whether every feature
+they use works. Today the layouts are ours, fixed in `firmware/include/hil_profile.h`. The file describes the gamepad,
+not the tests; the harness works out which tests apply, so renaming a test breaks nobody's file. A sketch:
+
+```toml
+[gamepad]
+buttons = 12
+hats = 1
+axes = ["x", "y", "z", "rz"]
+special = ["start", "select", "home"]
+
+[library]
+ref = "v0.9.1"
+
+[tests]
+skip = ["battery"]
+```
+
+The existing profiles, goldens and soak history stay as they are. In order:
+
+- [x] **Name the features** and tag the tests with them ([features.md](features.md)).
+- [ ] **A `custom` profile built from the file**, beside the existing ones. An environment variable
+  (`HIL_HAT_COUNT=2`) overrides the file, as with the LED pins. The build must refuse a layout whose descriptor is
+  over the library's buffer (`RSIZE?` `limit=`). First on one board and the user's own computer (`desktop/`): a
+  Linux rig is too much to ask of a first try.
+- [ ] **Ask library users**: which layout do you use, and what broke last time you upgraded? The answers decide the rest.
+- [ ] **A readable report**: per feature, on library X, and what changed between two versions.
+- [ ] **No compiling**: send the layout to a prebuilt firmware over serial. The library's layout settings are runtime
+  calls, but the runner's own code uses the `HIL_*` switches at compile time, so those come first.
+
+Not covered: the user's own sketch and wiring. This tests their layout on our runner firmware.
 
 ## Rig hardware
 

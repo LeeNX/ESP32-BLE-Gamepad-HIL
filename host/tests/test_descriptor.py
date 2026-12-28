@@ -43,8 +43,9 @@ def descriptors(connected_dut, bt_mac):
 
 def test_library_size_matches_bytes(connected_dut, descriptors):
     fw, _, _ = descriptors
-    assert len(fw) == connected_dut.report_sizes()["descriptor"]
-    assert len(fw) <= 150  # tempHidReportDescriptor[150]
+    sizes = connected_dut.report_sizes()
+    assert len(fw) == sizes["descriptor"]
+    assert len(fw) <= sizes["limit"]
 
 
 def test_kernel_received_intact(descriptors):

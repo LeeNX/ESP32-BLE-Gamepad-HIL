@@ -9,7 +9,7 @@ bonded to this host (`pair-assist.py`).
 
 import pytest
 
-pytestmark = pytest.mark.sdl
+pytestmark = [pytest.mark.sdl, pytest.mark.feature("axes")]
 
 sdlgamepad = pytest.importorskip("sdlgamepad", exc_type=ImportError)
 

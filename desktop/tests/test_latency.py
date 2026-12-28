@@ -14,7 +14,7 @@ import time
 import latency as lat
 import pytest
 
-pytestmark = pytest.mark.latency
+pytestmark = [pytest.mark.latency, pytest.mark.feature("latency")]
 
 RESULTS = pathlib.Path(__file__).resolve().parents[1] / "results"
 

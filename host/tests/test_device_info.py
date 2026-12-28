@@ -8,6 +8,8 @@ firmware configured (echoed via `DIS?` / `PNP?`).
 
 import pytest
 
+pytestmark = pytest.mark.feature("device_info")
+
 # hil_profile.h HIL_VID / HIL_PID / HIL_GUID_VERSION
 HIL_VID = 0x1D34
 HIL_PID = 0x8010

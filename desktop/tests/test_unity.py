@@ -15,7 +15,7 @@ both sides of the crash. Unity's own hat order is learnt, not assumed: SDL sees 
 import pytest
 import unityprobe
 
-pytestmark = pytest.mark.unity
+pytestmark = [pytest.mark.unity, pytest.mark.feature("hats")]
 
 # firmware HAT <idx> <v> -> Unity Dpad (sign x, sign y)   (v: 0=centre, 1=N, clockwise to 8=NW)
 DIR_TO_XY = {

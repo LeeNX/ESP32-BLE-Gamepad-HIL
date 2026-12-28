@@ -20,6 +20,10 @@ What a bump means:
 
 ### Added
 
+- **Features have names, and `--feature` runs only their tests** ([docs/features.md](docs/features.md)):
+  `--feature hats,battery`, on the Linux rig and in `desktop/`. Tests carry `@pytest.mark.feature(...)`; an unknown name
+  is an error. A run without the option is unchanged. First step of "Test your own gamepad" (`docs/TODO.md`).
+- **`RSIZE?` ends in `limit=`**: the size of the library's HID descriptor buffer.
 - **Ready-made desktop firmware in every release** (`…-desktop-firmware-vX.Y.Z.tar.gz`): `default`, `specials` and
   `sinput` for each board, with the C3 and S3 console on the chip's own USB port, so a desk board needs no build of its
   own. `tester/fetch_release.py --desktop` fetches it, and
@@ -40,6 +44,9 @@ What a bump means:
 
 ### Fixed
 
+- **The descriptor size checks use the library's real limit**, 512 bytes since library v0.8.0. The tests and
+  `scripts/update-goldens.py` still had the 150 of older ones, so a layout with many features would have failed on a
+  library that takes it. On an older library, or firmware that doesn't report `limit=`, it stays 150.
 - **The Bluepad32 observer leaves desk boards alone** (`firmware/observer`). Until the test gave it an address, it
   ignored only names starting with `HILpad`, so during bp32 jobs it kept trying to connect to `HILmac` / `HILwin`
   boards in range: up to 68 unasked-for connections in one 30 min desktop soak. It now ignores every name starting
