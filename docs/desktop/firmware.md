@@ -17,7 +17,7 @@ Then pair it: [pairing.md](pairing.md).
 | | Desktop bundle | Rig bundle |
 |---|---|---|
 | Fetch | `tester/fetch_release.py --desktop` | `tester/fetch_release.py` |
-| Bluetooth name | `HILdev <board>`: rigs leave it alone | `HILpad <board>`: the rig's own |
+| Bluetooth name | `HILdev c3-077A`: the chip and the end of the board's own address. Rigs leave it alone | `HILpad <board>`: the rig's own |
 | C3 / S3 console | the chip's own **USB** port | the **UART** pins, or the S3's UART port |
 | esp32dev console | its USB-UART bridge (it has no other) | the same |
 | Profiles | `default` `specials` `sinput` | all six |
@@ -70,14 +70,17 @@ python3 -m serial.tools.miniterm <port> 115200        # Ctrl+] leaves; type a co
 |---|---|
 | `PING` | `PONG`: the console works |
 | `ID?` | `ID hil_runner profile=default board=esp32c3 …`: the board type and profile you flashed |
-| `NAME?` | `NAME HILdev esp32c3`: what to look for in the computer's Bluetooth list |
+| `NAME?` | `NAME HILdev c3-077A`: what to look for in the computer's Bluetooth list. The last four digits are your board's own |
 | `STATS?` | `… adv=1 …`: it is advertising |
 
 | If | Then |
 |---|---|
 | nothing comes back | the console is on the other port: compare the USB ID with the table above, and flash the other kind of bundle (or move the cable) |
 | the port comes and goes every few seconds | the chip restarts in a loop: a blank chip, or a bundle for another flash size. Flash it again, holding BOOT |
-| two of your boards have the same name | `NAME HILdev kitchen` (18 characters at most) on one of them: it restarts under that name and keeps it |
+| you want a name you'll recognise | `NAME HILdev kitchen` (18 characters at most): the board restarts under that name and keeps it. `NAME -` goes back to the built-in one |
+
+The four digits are the end of the board's **Bluetooth** address, the one `ADDR?` and Bluetooth scanners show. The MAC
+that esptool prints is the chip's base address, which is 2 lower: `…:78` there is `…:7A` here.
 
 ## 4. Set the LED (optional)
 

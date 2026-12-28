@@ -68,7 +68,8 @@ def main():
         default="",
         help="advertised BLE name this image was built with, when overridden "
         "(builder/build.sh --name / $HIL_DEVICE_NAME). Recorded in the manifest "
-        "so the tester can assert NAME? against it. Empty = firmware default.",
+        "so the tester can assert NAME? against it; **** stands for the last four digits of the board's "
+        "address. Empty = firmware default.",
     )
     ap.add_argument(
         "--console",

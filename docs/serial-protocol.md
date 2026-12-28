@@ -12,7 +12,7 @@ banner and any debug lines are skipped by the host.
 | `STATE?` | `STATE src=serial buttons=0x<hex> x=<n> y=<n> …` — the state the serial commands have set: buttons as a hex bitmask (bit 0 = button 1, at least two digits), then each axis the profile enables (`CONFIG?` `axes=`), by its `AXIS` name. The same format as the Perfect Open Gamepad firmware's `STATE?`, where `src=gpio` means wired inputs |
 | `REBOOT` | `OK`, then the board restarts. The name, accept and ban lists and bonds persist (they are in NVS); the input state the serial commands set (buttons, axes, hats) does not: it starts over |
 | `ID?` | `ID hil_runner profile=… board=… built=…` |
-| `NAME?` | `NAME <advertised BLE name>` — `getDeviceName()`; `HILpad <board>`, or `HILdev <board>` / a `-D HIL_DEVICE_NAME` override for the `local` profile |
+| `NAME?` | `NAME <advertised BLE name>` — `getDeviceName()`; `HILpad <board>`, or `HILdev <board>` / a `-D HIL_DEVICE_NAME` override for the `local` profile; `HILdev c3-077A` on a desktop build, ending in the last four digits of `ADDR?` |
 | `NAME <text>` / `NAME -` | `OK name=<name> restarting` (or `… unchanged`) — store (or clear) the advertised name in NVS, ≤ 18 printable chars, and restart to apply it; `ERR range` / `ERR args` / `ERR nvs`. Set by the harness from `[board.<b>] ble_name` (`hil/identity.py`) |
 | `ALLOW <addr>[,<addr>…]` / `ALLOW -` | `OK allow=<addrs\|->` — only these hosts may connect (or any host): NimBLE's filter accept list + an advertising connect filter, stored in NVS (the `OK` confirms the stored list), ≤ 4 addresses (each as public and random). Applied at once with no host connected; with one connected, a host the list leaves out is disconnected and the list goes into the controller once nothing is connected (advertising stays off until then, so no host joins under the old list). Setting the list the controller already has changes nothing. If advertising is off for 2 s when the board has room for another host and no list is waiting, the board starts it again (`STATS?` `adv_rescue=`); `ERR args` / `ERR range`. Set by the harness to the host under test |
 | `BAN CURRENT` / `BAN <addr>` / `UNBAN <addr>` / `BAN -` | `OK ban=<addrs\|->` — keep a host off: the connected one (by identity address, so a host with changing private addresses is caught once it has paired) or an address, ≤ 4, stored in NVS; `BAN -` clears them. A banned host is disconnected as soon as it connects and its bond dropped (enforced by the firmware: the accept list can only allow). The harness lifts a ban on its own host. `ERR notconnected` / `ERR args` / `ERR range` |
@@ -82,7 +82,8 @@ appearance and HID service UUID, and NimBLE drops the service UUID (then the
 name) once it overruns. The `local` profile defaults to `HILdev <board>`;
 override it per box with `$HIL_DEVICE_NAME` or `builder/build.sh --name "…"` —
 so a developer's board never collides with the rig, or with another dev, in a
-shared BLE space.
+shared BLE space. A desktop build (`builder/build.sh --desktop`) without a name
+of its own ends it in the last four digits of the board's BLE address.
 
 Two boards of the same kind on one site (a spare on another host in range)
 still share the built-in name, so a host pairing by name can take the wrong

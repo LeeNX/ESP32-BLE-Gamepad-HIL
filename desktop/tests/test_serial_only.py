@@ -16,6 +16,8 @@ import pytest
 
 pytestmark = pytest.mark.serial_only
 
+from hidgamepad import board_addr  # noqa: E402
+
 from hil import hidraw  # noqa: E402  -- decode_items only, pure stdlib
 
 GOLDEN_DIR = pathlib.Path(__file__).resolve().parents[2] / "firmware" / "golden"
@@ -89,7 +91,8 @@ def test_advertised_name(dut, profile, flashed):
     NOT use the rig's "HILpad " prefix, or a dev board clashes with the rig.
 
     When we flashed a bundle we know the exact name to expect: the build-time
-    override from the manifest if there was one, else "<HILpad|HILdev> <board>".
+    override from the manifest if there was one (**** in it: the last four digits
+    of the board's address), else "<HILpad|HILdev> <board>".
     Without a bundle (--no-flash) we can only sanity-check length + the prefix."""
     name = dut.device_name()
     assert name, "NAME? returned nothing"
@@ -99,6 +102,10 @@ def test_advertised_name(dut, profile, flashed):
     if flashed:
         prefix = "HILdev" if profile == "local" else "HILpad"
         expected = flashed.get("device_name") or f"{prefix} {flashed['board']}"
+        if "****" in expected:
+            addr = board_addr(dut)
+            assert addr, "the name ends in the board's address, but ADDR? gave none"
+            expected = expected.replace("****", addr.replace("-", "")[-4:].upper())
         assert name == expected, f"advertised name {name!r} != expected {expected!r}"
 
 

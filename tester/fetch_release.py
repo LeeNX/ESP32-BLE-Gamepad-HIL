@@ -18,8 +18,8 @@ is reused only for that same repo and tag. A directory fetch_release didn't make
 --dest.
 
 Without --desktop the bundles are the rig's own: they advertise as `HILpad <board>`, and the C3 and S3 ones talk on the
-UART pins, not the chip's USB port. The desktop ones advertise as `HILdev <board>` and have the C3 and S3 console on the
-chip's USB port. docs/desktop/firmware.md says which one a board needs and how to check it.
+UART pins, not the chip's USB port. The desktop ones advertise as `HILdev <chip>-<end of address>` and have the C3 and S3
+console on the chip's USB port. docs/desktop/firmware.md says which one a board needs and how to check it.
 """
 
 import argparse
@@ -199,7 +199,7 @@ def main():
     ap.add_argument(
         "--desktop",
         action="store_true",
-        help="the desktop builds (docs/desktop/firmware.md): named HILdev <board>, C3 and S3 console on the chip's USB port",
+        help="the desktop builds (docs/desktop/firmware.md): named HILdev, C3 and S3 console on the chip's USB port",
     )
     ap.add_argument("--board", help="list only this board's bundles (esp32dev, esp32c3, esp32s3)")
     ap.add_argument(

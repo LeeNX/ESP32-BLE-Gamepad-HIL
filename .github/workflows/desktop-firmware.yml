@@ -1,5 +1,5 @@
 # Build hil_runner for a board on somebody's desk (builder/build.sh --desktop): a C3's or S3's console on the chip's own
-# USB port, and the name "HILdev <board>" so no rig takes it for one of its own. docs/desktop/firmware.md says how to
+# USB port, and a name starting "HILdev" so no rig takes it for one of its own. docs/desktop/firmware.md says how to
 # flash and check one.
 #
 # release.yml calls it for the release's desktop tarball. By hand (Actions > Desktop firmware > Run workflow, or
@@ -22,7 +22,7 @@ on:
         description: space-separated profiles (default specials minimal maxbtn maxfeat sinput local)
         default: default specials sinput
       name:
-        description: 'Bluetooth name, at most 18 characters (blank = "HILdev <board>"; NAME on the console changes it later)'
+        description: 'Bluetooth name, at most 18 characters (blank = "HILdev c3-077A", the end of its address; NAME on the console changes it later)'
         default: ""
       lib_repo:
         description: ESP32-BLE-Gamepad git URL (blank = repo var HIL_LIB_REPO, else LeeNX)
