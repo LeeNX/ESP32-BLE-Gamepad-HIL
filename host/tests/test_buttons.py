@@ -4,6 +4,8 @@ key up, and the whole set is a one-to-one mapping onto distinct key codes."""
 import pytest
 from evdev import ecodes
 
+pytestmark = pytest.mark.feature("buttons")
+
 
 @pytest.fixture(scope="module")
 def button_sweep(connected_dut, gamepad):

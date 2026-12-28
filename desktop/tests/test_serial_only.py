@@ -125,6 +125,7 @@ def test_config_matches_profile(dut, profile):
     assert cfg["axesMax"] == want["axesMax"]
 
 
+@pytest.mark.feature("device_info")
 def test_dis_matches_firmware_constants(dut, profile):
     dis = dut.device_info()
     for k, v in DIS_EXPECTED.items():
@@ -133,6 +134,7 @@ def test_dis_matches_firmware_constants(dut, profile):
     assert dis.get("fw") == f"HIL-FW-{profile}"
 
 
+@pytest.mark.feature("device_info")
 def test_pnp_matches_firmware_constants(dut, profile):
     pnp = dut.pnp()
     assert pnp.get("vidsrc") == "1"
@@ -143,10 +145,10 @@ def test_pnp_matches_firmware_constants(dut, profile):
 # --- HID report descriptor (the library's own output, over serial) ------
 def test_report_sizes_within_buffer(dut):
     sizes = dut.report_sizes()
-    # BleGamepad assembles the descriptor into a fixed tempHidReportDescriptor[150]
-    # with no bounds check -- begin() corrupts the stack if it overruns.
-    assert 0 < sizes["descriptor"] <= 150, (
-        f"descriptor {sizes['descriptor']}B nears the 150B buffer"
+    # BleGamepad assembles the descriptor into a fixed buffer (limit) without
+    # checking that it fits -- begin() corrupts memory if it overruns.
+    assert 0 < sizes["descriptor"] <= sizes["limit"], (
+        f"descriptor {sizes['descriptor']}B is over the library's {sizes['limit']}B buffer"
     )
     assert 0 < sizes["report"] <= 63, f"unexpected input report size {sizes['report']}"
 
@@ -154,7 +156,6 @@ def test_report_sizes_within_buffer(dut):
 def test_descriptor_size_matches_bytes(dut):
     desc = dut.report_descriptor()  # RMAP?
     assert len(desc) == dut.report_sizes()["descriptor"]
-    assert len(desc) <= 150
 
 
 def test_descriptor_matches_golden(dut, profile):
@@ -167,6 +168,7 @@ def test_descriptor_matches_golden(dut, profile):
 
 
 # --- serial protocol round-trips ---------------------------------------
+@pytest.mark.feature("buttons")
 def test_button_press_release_roundtrip(dut):
     cfg = dut.config()
     dut.press(1)
@@ -175,6 +177,7 @@ def test_button_press_release_roundtrip(dut):
     dut.release(cfg["buttons"])
 
 
+@pytest.mark.feature("buttons")
 def test_button_out_of_range_rejected(dut):
     from hil.serialdev import SerialError
 
@@ -185,6 +188,7 @@ def test_button_out_of_range_rejected(dut):
         dut.press(0)
 
 
+@pytest.mark.feature("axes")
 def test_axis_roundtrip(dut):
     cfg = dut.config()
     if not cfg["axes"]:
@@ -195,6 +199,7 @@ def test_axis_roundtrip(dut):
         dut.axis(name, cfg["axesMax"])
 
 
+@pytest.mark.feature("hats")
 def test_hat_roundtrip(dut):
     cfg = dut.config()
     if not cfg["hats"]:

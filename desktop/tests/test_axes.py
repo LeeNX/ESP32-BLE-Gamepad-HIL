@@ -9,7 +9,7 @@ bonded to this host (`pair-assist.py`).
 
 import pytest
 
-pytestmark = pytest.mark.sdl
+pytestmark = [pytest.mark.sdl, pytest.mark.feature("axes")]
 
 sdlgamepad = pytest.importorskip("sdlgamepad", exc_type=ImportError)
 
@@ -37,6 +37,8 @@ def test_each_axis_endpoints_and_centre(dut, sdlpad):
     """min -> ~-1.0, centre -> ~0.0, max -> ~+1.0, on the matching SDL axis and
     no other."""
     cfg = dut.config()
+    if not cfg["axes"]:
+        pytest.skip("profile has no axes")
     lo, hi = cfg["axesMin"], cfg["axesMax"]
     mid = (lo + hi) // 2
     for i, name in enumerate(cfg["axes"]):

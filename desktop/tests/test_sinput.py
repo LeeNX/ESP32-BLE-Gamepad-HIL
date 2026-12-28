@@ -248,11 +248,13 @@ def sdl3pad(sdl3_exe, dut, device_name):
         p.stop()
 
 
+@pytest.mark.feature("sinput")
 def test_sdl_uses_its_sinput_driver(sdl3pad):
     f = sdl3pad.facts
     judge("fact:driver", f.get("driver") == "hidapi", f"{f.get('driver')} via {f.get('path')}")
 
 
+@pytest.mark.feature("sinput.imu")
 def test_sdl_sees_sensors(sdl3pad):
     f = sdl3pad.facts
     judge(
@@ -262,23 +264,27 @@ def test_sdl_sees_sensors(sdl3pad):
     )
 
 
+@pytest.mark.feature("sinput.touchpad")
 def test_sdl_sees_touchpad(sdl3pad):
     f = sdl3pad.facts
     judge("fact:touchpad", (f.get("touchpads") or 0) >= 1, f"touchpads={f.get('touchpads')}")
 
 
+@pytest.mark.feature("sinput")
 def test_sdl_output_caps(sdl3pad):
     f = sdl3pad.facts
     caps = {k: f.get(f"cap.{k}") for k in ("rumble", "rgb_led", "player_led")}
     assert all(v == 1 for v in caps.values()), caps
 
 
+@pytest.mark.feature("sinput")
 def test_triggers_at_rest(sdl3pad):
     f = sdl3pad.facts
     rest = {k: f.get(f"state.{k}") for k in ("lefttrigger", "righttrigger")}
     judge("fact:trigger_rest", all(v == 0 for v in rest.values()), f"{rest}")
 
 
+@pytest.mark.feature("sinput")
 @pytest.mark.parametrize("step", sp.STEPS, ids=[c for c, _ in sp.STEPS])
 def test_step(sdl3pad, dut, step):
     c, expect = step
@@ -347,6 +353,7 @@ def _await_power(probe, t0, before, want, timeout=2.0, settle=0.6):
         time.sleep(0.05)
 
 
+@pytest.mark.feature("sinput.battery")
 @pytest.mark.parametrize(
     "state, power, battery",
     POWER_STEPS,
@@ -366,6 +373,7 @@ def test_power_state_reaches_sdl(sdl3pad, dut, state, power, battery):
     )
 
 
+@pytest.mark.feature("sinput.battery")
 @pytest.mark.parametrize("level", [0, 1, 100, 77])
 def test_battery_level_reaches_sdl(sdl3pad, dut, level):
     """BATTERY alone, with the power state unknown, reaches SDL as on_battery at that level."""
@@ -408,6 +416,7 @@ def sdl3_outputs(sdl3_exe, sdl3pad, dut):
     return got, op.facts
 
 
+@pytest.mark.feature("sinput.battery")
 def test_battery_reaches_sdl(sdl3_outputs, sdl3pad):
     f = sdl3pad.facts
     judge(
@@ -417,18 +426,21 @@ def test_battery_reaches_sdl(sdl3_outputs, sdl3pad):
     )
 
 
+@pytest.mark.feature("sinput.rumble")
 def test_rumble_reaches_board(sdl3_outputs):
     got, f = sdl3_outputs
     r = got["RUMBLE?"] or ""
     judge("out:rumble", "recv=1 left=200 right=40" in r, f"sdl={f.get('rumble')} board={r!r}")
 
 
+@pytest.mark.feature("sinput.rgb")
 def test_rgb_led_reaches_board(sdl3_outputs):
     got, f = sdl3_outputs
     r = got["RGB?"] or ""
     judge("out:led", "recv=1 r=10 g=20 b=30" in r, f"sdl={f.get('led')} board={r!r}")
 
 
+@pytest.mark.feature("sinput.player_led")
 def test_player_led_reaches_board(sdl3_outputs):
     # SDL's player index is 0-based, SInput's player LED 1-based: --player 2 arrives as LED 3.
     got, f = sdl3_outputs
@@ -475,6 +487,7 @@ def battery_at_open(sdl3_exe, sdl3_outputs, dut):
     return at_open, soon, after_hb
 
 
+@pytest.mark.feature("sinput.battery")
 def test_battery_known_soon_after_open(battery_at_open, dut):
     """The battery was set before SDL opened the gamepad; SDL only learns it from an input report read after the
     open, which the library sends on a host's FEATURES request (report on open) or else with the next input or
@@ -489,6 +502,7 @@ def test_battery_known_soon_after_open(battery_at_open, dut):
     judge("fact:battery_at_open", ok, f"at open {at_open}, 1 s in {soon}", lib)
 
 
+@pytest.mark.feature("sinput.battery")
 def test_heartbeat_brings_battery_after_open(battery_at_open):
     """Idle after the open, the battery reaches SDL by the heartbeat at the latest (4 s here, 60 s by default)."""
     _, _, after_hb = battery_at_open

@@ -16,6 +16,8 @@ from evdev import ecodes
 
 from hil.evdev_utils import HAT_ABS_CODES
 
+pytestmark = pytest.mark.feature("axes")
+
 KNOWN = {
     "x": ecodes.ABS_X,
     "y": ecodes.ABS_Y,
@@ -32,6 +34,8 @@ LINUX_UNMAPPED = {"s2"}
 def axis_sweep(connected_dut, gamepad):
     dev, cap = gamepad
     cfg = connected_dut.config()
+    if not cfg["axes"]:
+        pytest.skip("profile has no axes")
     lo, hi = cfg["axesMin"], cfg["axesMax"]
     span = hi - lo
     probes = [lo + int(span * f) for f in (0.15, 0.5, 0.85)]

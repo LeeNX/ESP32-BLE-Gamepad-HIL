@@ -10,12 +10,11 @@
  * changes) and re-pairs. See README "Compile profiles".
  *
  * Keep every profile's descriptor within BleGamepad's fixed
- * tempHidReportDescriptor[150] buffer -- it has no bounds check and begin()
- * will corrupt the stack / crash if the descriptor overruns it. That's why
- * `default` mirrors TestAll.ino (known good) and special buttons live in their
- * own smaller-button-count profile. `RSIZE?` reports the descriptor size the
- * library computed (needs ESP32-BLE-Gamepad's getHidReportDescriptorSize());
- * test_connection.py::test_descriptor_within_buffer fails if it nears 150.
+ * tempHidReportDescriptor buffer: 512 bytes since library v0.8.0, 150 before.
+ * begin() writes past its end if the descriptor doesn't fit. The profiles
+ * below date from the 150-byte buffer and still fit it, so they run on either.
+ * `RSIZE?` reports the size the library computed and the buffer's (limit);
+ * test_connection.py::test_descriptor_within_buffer compares them.
  *
  * The set of profiles is also deliberately spread across HID input-report
  * sizes (minimal ~2 bytes .. maxbtn 16 bytes of buttons) so the latency
@@ -31,7 +30,7 @@
  *               negative-rail check rides here), AND the Output + Feature
  *               reports (separate HID report types -- host exercises them over
  *               hidraw). Trimmed to X/Y axes, no hat, to keep the descriptor
- *               clear of the 150-byte buffer (~122 B; it's the biggest one).
+ *               inside the 150-byte buffer of libraries before v0.8.0.
  *   maxbtn   -- the largest layout the HID transport currently supports: the
  *               library's 128-button ceiling. Also the bench high-end anchor.
  *   minimal  -- 2 btn / X-Y, smallest input report -- the bench low-end anchor.
@@ -121,7 +120,7 @@
 // rail check rides here), AND Output + Feature reports (separate HID report
 // types the host drives over hidraw: test_feature_report / test_output_report).
 // Trimmed to X/Y axes and no hat -- special buttons + O/F reports push the
-// descriptor toward the fixed tempHidReportDescriptor[150] buffer, and the
+// descriptor toward the 150-byte buffer of libraries before v0.8.0, and the
 // full 8-axis / 4-hat ground truth is already covered by `default`.
 #define HIL_PROFILE_NAME "specials"
 #define HIL_BUTTON_COUNT 16
@@ -160,7 +159,7 @@
 #define HIL_AX_S2 0
 #elif HIL_PROFILE == HIL_PROFILE_MAXBTN
 // The library's hard ceiling: 128 buttons (_buttons[16]). No hats/axes so the
-// generated descriptor stays well inside tempHidReportDescriptor[150].
+// generated descriptor stays well inside the library's buffer.
 #define HIL_PROFILE_NAME "maxbtn"
 #define HIL_BUTTON_COUNT 128
 #define HIL_HAT_COUNT 0
@@ -349,6 +348,19 @@ static inline bool hilAxisEnabled(int idx)
         HIL_AX_RY, HIL_AX_RZ, HIL_AX_S1, HIL_AX_S2};
     return idx >= 0 && idx < 8 && en[idx];
 }
+
+// Size of the library's private descriptor buffer (RSIZE? limit=). It went from 150 to 512 bytes in the commit that
+// added setGamepadMode() (library v0.8.0), so having that method is what tells the two apart.
+template <typename Config, typename = void>
+struct HilDescriptorLimit
+{
+    static constexpr int value = 150;
+};
+template <typename Config>
+struct HilDescriptorLimit<Config, decltype((void)&Config::setGamepadMode)>
+{
+    static constexpr int value = 512;
+};
 
 static inline void hilApplyProfile(BleGamepadConfiguration &cfg)
 {

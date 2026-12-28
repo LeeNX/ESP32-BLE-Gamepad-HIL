@@ -9,6 +9,8 @@ import time
 import pytest
 from evdev import ecodes
 
+pytestmark = pytest.mark.feature("special")
+
 SPECIALS = {
     0: "start",
     1: "select",

@@ -131,7 +131,8 @@ runs all six with the bench and the full matrix; the release ships every
 profile ([RELEASE.md](RELEASE.md)).
 `specials` absorbed the old `signed-axes` and `reports` profiles (signed range +
 O/F reports cost descriptor bytes, not input-report bytes) and is trimmed to X/Y
-with no hat to stay clear of the fixed 150-byte descriptor buffer. `local` is
+with no hat to fit the 150-byte descriptor buffer of libraries before v0.8.0
+(512 bytes since). `local` is
 developer-only — never built by CI or a release.
 
 Each profile is a distinct HID report descriptor; the host caches the descriptor
@@ -184,7 +185,8 @@ tester/test.sh ~/hil-bundles/esp32dev-default-<sha>/ --bench
 
 Useful pytest options: `--bundle <dir>` (flash a bundle via esptool),
 `--no-flash`, `--no-pair`, `--repair` (drop bond + pair fresh), `--profile`,
-`--bench` (latency / throughput sweep), `--update-golden` (rewrite the HID
+`--feature hats,battery` (only the tests for those
+[features](docs/features.md)), `--bench` (latency / throughput sweep), `--update-golden` (rewrite the HID
 descriptor golden files), `--device-name` (the advertised name, for a board
 built with a name override and tested with `--no-flash`).
 
@@ -192,7 +194,7 @@ After an **intentional descriptor change** (a new profile, a changed layout),
 regenerate the goldens with [`scripts/update-goldens.py`](scripts/update-goldens.py) —
 it builds, flashes one board, reads the descriptor back over serial (`RMAP?` —
 no BLE, no Linux), and writes `firmware/golden/<profile>.hiddesc`, refusing any
-that overruns the 150-byte buffer. Runs on any dev box with PlatformIO + a wired
+that overruns the library's descriptor buffer (`RSIZE?` `limit=`). Runs on any dev box with PlatformIO + a wired
 board (the tester has no PlatformIO; it only flashes prebuilt bundles):
 
 ```bash
@@ -361,6 +363,7 @@ kinds of run side by side.
 | [`docs/rig-hardware.md`](docs/rig-hardware.md) | wiring the status LEDs |
 | [`docs/boards.md`](docs/boards.md) | the ESP32-C3 serial bridge and the ESP32-S3's two USB-C ports |
 | [`docs/serial-protocol.md`](docs/serial-protocol.md) | every `hil_runner` command, and how pairing works |
+| [`docs/features.md`](docs/features.md) | the gamepad features by name: their firmware switches, and running only their tests |
 | [`docs/sinput.md`](docs/sinput.md) | the `sinput` profile: hid-generic, the kernel driver, SDL3 |
 | [`docs/observer-matrix.md`](docs/observer-matrix.md) | Bluepad32 as a second host |
 | [`docs/remote-ble-host.md`](docs/remote-ble-host.md) | testing from a second Linux BLE host, by hand and as CI's arm64 target |

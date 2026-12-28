@@ -63,12 +63,12 @@ def test_config_matches_profile(dut, rigcfg):
 
 
 def test_descriptor_within_buffer(connected_dut):
-    """BleGamepad assembles the HID report descriptor into a fixed 150-byte
-    buffer with no bounds check. RSIZE? reports the size the library computed."""
+    """BleGamepad assembles the HID report descriptor into a fixed buffer without checking that it fits.
+    RSIZE? reports the size the library computed, and that buffer's size (limit)."""
     sizes = connected_dut.report_sizes()
-    assert 0 < sizes["descriptor"] <= 150, (
+    assert 0 < sizes["descriptor"] <= sizes["limit"], (
         f"HID report descriptor is {sizes['descriptor']} bytes -- "
-        f"tempHidReportDescriptor[150] overflow risk"
+        f"over the library's {sizes['limit']}-byte tempHidReportDescriptor"
     )
     assert 0 < sizes["report"] <= 63, f"unexpected input report size {sizes['report']}"
 

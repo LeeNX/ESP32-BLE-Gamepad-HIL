@@ -13,7 +13,7 @@ import pytest
 
 from hil import sinput_bits
 
-pytestmark = pytest.mark.sdl
+pytestmark = [pytest.mark.sdl, pytest.mark.feature("buttons")]
 
 sdlgamepad = pytest.importorskip("sdlgamepad", exc_type=ImportError)
 
@@ -105,6 +105,7 @@ def test_two_buttons_combine(dut, sdlpad):
     assert _btns(sdlpad, set()) == set()
 
 
+@pytest.mark.feature("special")
 @pytest.mark.skipif(
     hostos.NAME != "macos", reason="which specials SDL shows is measured on macOS only"
 )

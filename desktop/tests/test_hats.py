@@ -16,7 +16,7 @@ hat once first there, so they check the mapping, not that stale state.
 
 import pytest
 
-pytestmark = pytest.mark.sdl
+pytestmark = [pytest.mark.sdl, pytest.mark.feature("hats")]
 
 from hil import sinput_bits  # noqa: E402
 
