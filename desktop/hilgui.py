@@ -703,7 +703,7 @@ def job_identify(job, port):
             kind, gpio = d.led_kind()
             if not kind:
                 job.log(
-                    "this build has no activity LED: build it with HIL_LED_PIN_<BOARD>, see docs/rig-hardware.md"
+                    "no activity LED set: LED PIN <gpio> on the console sets one, see docs/desktop/firmware.md"
                 )
                 return False
             job.log(f"blinking the {kind} LED on GPIO{gpio} for 5 s")

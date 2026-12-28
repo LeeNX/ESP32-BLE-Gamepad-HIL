@@ -2,12 +2,16 @@
 
 The rig is versioned independently of the ESP32-BLE-Gamepad library (see the
 [CHANGELOG](CHANGELOG.md) intro for what a bump means). A release is a git tag, a
-GitHub Release, and two attached tarballs:
+GitHub Release, and three attached tarballs:
 
 - **`esp32-ble-gamepad-hil-firmware-vX.Y.Z.tar.gz`** — the full `board × profile`
   firmware-bundle set (prebuilt `.bin`s + manifests), the golden HID descriptors,
   and `index.json` (rig + library provenance). This is what lets anyone
   reproduce a run without the rig — see [REPRODUCE.md](REPRODUCE.md).
+- **`esp32-ble-gamepad-hil-desktop-firmware-vX.Y.Z.tar.gz`** — the desktop bundles (`builder/build.sh --desktop`):
+  `default`, `specials` and `sinput` for a board on someone's desk, with the C3 and S3 console on the chip's USB port
+  ([docs/desktop/firmware.md](docs/desktop/firmware.md)). `desktop-firmware.yml` builds them against the same library
+  commit. **The full validation doesn't cover them**: the rig's boards use the UART console.
 - **`esp32-ble-gamepad-hil-suite-vX.Y.Z.tar.gz`** — a standalone copy of the
   pytest suite + `tester/` scripts.
 

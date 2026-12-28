@@ -11,12 +11,17 @@ in [rig-hardware.md](../rig-hardware.md); the boards themselves in [boards.md](.
 - **A USB data cable** to it, for the serial command channel and flashing. A charge-only cable shows no port.
 - **A USB-serial driver** for the board's bridge, if it has one (CP210x / CH34x on most esp32dev boards: usually
   built into macOS; Windows Update often installs it, or the vendor's VCP driver). A C3 or S3 on its own USB-C port
-  needs no driver, but does need a USB-console build (below).
+  needs no driver, but does need a desktop bundle ([firmware.md](firmware.md)).
 - **Bluetooth LE** on the computer: the BLE host under test. Any recent Mac has it; on a PC, the built-in adapter or
   a USB dongle.
 - **A name of its own** for each board (below), so it isn't taken for the rig's boards or another desk's.
 
-## Firmware — use the `local` profile
+## Firmware: ready-made, or your own
+
+**Start with a release's desktop bundle: [firmware.md](firmware.md).** No build tools needed. The rest of this page is
+for building your own.
+
+## The `local` profile
 
 The tester never compiles (same rule as the rig) — it flashes a **bundle**.
 Build one for the **`local`** profile: it's a small classic-gamepad layout
@@ -70,7 +75,8 @@ PLATFORMIO_BUILD_FLAGS="-DARDUINO_USB_MODE=1 -DARDUINO_USB_CDC_ON_BOOT=1 -DHIL_B
 - **A C3 or S3 on its USB-C port** needs the USB-console flags. A build without them talks on the UART pins and
   goes silent over the cable; the page hides such bundles for a board on its USB port.
 - **Release bundles** (the release's firmware tarball) are rig builds: `HILpad` names and UART-console C3/S3. They
-  work on an esp32dev; rename it afterwards with `NAME <text>`.
+  work on an esp32dev; rename it afterwards with `NAME <text>`. The release's desktop bundles ([firmware.md](firmware.md))
+  need neither.
 - **Another profile changes the HID layout** the Mac has stored: after flashing or booting one, use **Forget &
   re-pair** (or `pair-assist.py --reconnect`, step 4 of
   [Re-flashing a board on the Mac](unattended.md#re-flashing-a-board-on-the-mac)).
@@ -79,7 +85,8 @@ PLATFORMIO_BUILD_FLAGS="-DARDUINO_USB_MODE=1 -DARDUINO_USB_CDC_ON_BOOT=1 -DHIL_B
 
 The rig's C3 and S3 bundles put hil_runner's console on UART0 (on the C3, GPIO21/20). A C3 or S3 on its USB-C port
 alone needs the USB-console flags, or the build talks on the UART pins and goes silent over the cable (HIL Desktop
-hides such bundles for a board on its USB port). For a C3, from the repo root (the builder's setup:
+hides such bundles for a board on its USB port). A release's desktop bundles have them, and so does
+`builder/build.sh --desktop` ([firmware.md](firmware.md)). By hand, for a C3, from the repo root (the builder's setup:
 [rig-setup.md](../rig-setup.md)):
 
 ```bash

@@ -91,6 +91,33 @@ def test_led_kind(dut):
     assert reply == ("OK" if kind == "rgb" else "ERR unsupported")
 
 
+def test_led_pin_setting(dut):
+    """`LED PIN` stores another activity LED and applies it at once; DEFAULT goes back to the build's own. No LED is
+    driven that the board doesn't have: only NONE, DEFAULT and refused settings are sent."""
+    if dut.settings()["led"] is None:
+        pytest.skip("firmware without LED PIN")
+    if dut.settings()["led_stored"]:
+        pytest.skip("this board has a stored LED setting: left alone")
+    built = dut.led_config()
+    try:
+        assert dut.led_config("NONE") == "none"
+        assert dut.led_kind() == (None, None)
+        assert dut.command("LED ON") == "ERR unsupported"
+        st = dut.settings()
+        assert (st["led"], st["led_stored"]) == ("none", True)
+        # The USB port, the flash and pins no chip has: refused, and the setting stays as it was.
+        flash_or_usb = {"esp32dev": 6, "esp32c3": 18, "esp32s3": 19}.get(st["board"])
+        for pin in filter(None, (flash_or_usb, 99)):
+            assert dut.command(f"LED PIN {pin}") == "ERR range"
+        for bad in ("", " x", " 2junk", " RGB", " RGB8 INV", " NONE INV", " DEFAULT INV", " 2 UP"):
+            assert dut.command(f"LED PIN{bad}") == "ERR args", bad
+        assert dut.led_config() == "none"
+    finally:
+        assert dut.led_config("DEFAULT") == built
+    st = dut.settings()
+    assert (st["led"], st["led_stored"]) == (built, False)
+
+
 def test_led_rgb_colours(dut):
     # Only an RGB build has colours to test. A single-colour LED (esp32dev, esp32c3) is the expected case there, and
     # test_led_kind already checks it rejects colours; a board with no LED configured is flagged by test_led_kind.

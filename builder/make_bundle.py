@@ -71,6 +71,13 @@ def main():
         "so the tester can assert NAME? against it. Empty = firmware default.",
     )
     ap.add_argument(
+        "--console",
+        choices=("uart", "usb"),
+        default="uart",
+        help="where the firmware's console is: UART0 (the board's USB-UART bridge) or the chip's own USB port. Recorded "
+        "in the manifest, so tester/flash.py can say when the board is plugged in the other way",
+    )
+    ap.add_argument(
         "--name-suffix",
         default="",
         help="extra component for the bundle dir name, after the library sha (build-observers.sh: the rig sha, "
@@ -143,6 +150,7 @@ def main():
         "chip": args.chip,
         "pio_env": args.env,
         "profile": args.profile,
+        "console": args.console,
         "lib_sha": lib_sha,
         "lib_describe": lib_describe,
         "rig_sha": rig_sha,

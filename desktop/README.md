@@ -40,6 +40,7 @@ Both need a board with a bundle on it, and a name of its own: [hardware.md](../d
 |---|---|
 | [setup-macos.md](../docs/desktop/setup-macos.md) | TL;DR, Python, the host checklist (permissions), HIL Desktop |
 | [setup-windows.md](../docs/desktop/setup-windows.md) | TL;DR, what works on Windows so far, the PC, SSH and RustDesk |
+| [firmware.md](../docs/desktop/firmware.md) | ready-made firmware: which bundle, flashing, checking the console, setting the LED |
 | [hardware.md](../docs/desktop/hardware.md) | boards, cables, drivers; the `local` profile; building bundles; USB-console C3/S3; names |
 | [pairing.md](../docs/desktop/pairing.md) | `pair-assist.py`: first pairing, with no clicks, Forget, after a re-flash, "I don't see my board" |
 | [running.md](../docs/desktop/running.md) | the test levels and markers, commands, `-m unity`, `-m sinput` |

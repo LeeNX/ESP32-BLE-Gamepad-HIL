@@ -261,6 +261,8 @@ tags, a [CHANGELOG](CHANGELOG.md), and a GitHub Release per tag carrying:
   (`firmware-bundles/matrix/`), `golden/*.hiddesc`, and `index.json` (rig,
   library and Bluepad32 commits). Flash it and run the suite with no PlatformIO — see
   [REPRODUCE.md](REPRODUCE.md).
+- **`…-desktop-firmware-vX.Y.Z.tar.gz`** — ready-made firmware for a board on your desk
+  ([docs/desktop/firmware.md](docs/desktop/firmware.md)); built from the same source, not run on the rig.
 - **`…-suite-vX.Y.Z.tar.gz`** — a standalone copy of the pytest suite.
 
 Cut one with `scripts/release.sh X.Y.Z --pr`, then `--tag --push` once that pull
@@ -367,5 +369,5 @@ kinds of run side by side.
 | [`docs/suite-vs-soak.md`](docs/suite-vs-soak.md) | suite runs and soak sessions: what each checks, when each runs, how to read them |
 | [`docs/multislot-ota.md`](docs/multislot-ota.md) | OTA slots: flashing without a full write |
 | [`docs/bluez-cache-fsync.md`](docs/bluez-cache-fsync.md) | the BlueZ input stall on slow storage, root-caused |
-| [`docs/TODO.md`](docs/TODO.md) | coverage gaps and ideas, easiest first |
+| [`docs/TODO.md`](docs/TODO.md) | what is open, ranked easy to hard, and what is done |
 | [`RELEASE.md`](RELEASE.md), [`REPRODUCE.md`](REPRODUCE.md), [`CONTRIBUTING.md`](CONTRIBUTING.md) | cutting a release, re-running one, contributing |

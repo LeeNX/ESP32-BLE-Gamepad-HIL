@@ -117,8 +117,17 @@ jobs:
           name: firmware-bundles
           path: bundles/
 
+  # The builds for a tester's own board (docs/desktop/firmware.md), against the same library commit as `firmware`. Not
+  # run on the rig: its boards have the console on UART0.
+  desktop:
+    needs: firmware
+    uses: ./.github/workflows/desktop-firmware.yml
+    with:
+      ref: ${{ inputs.tag || github.ref_name }}
+      lib_ref: ${{ needs.firmware.outputs.lib_sha }}
+
   release:
-    needs: [firmware, observers]
+    needs: [firmware, observers, desktop]
     if: github.repository == 'LeeNX/ESP32-BLE-Gamepad-HIL' || vars.HIL_RIG_ENABLED == 'true'
     runs-on: ubuntu-latest
     env:
@@ -157,6 +166,14 @@ jobs:
         with:
           name: observer-bundles
           path: bundles/matrix/
+
+      # Their own tarball. None when re-releasing a tag from before builder/build.sh --desktop.
+      - name: Fetch the desktop bundles
+        if: needs.desktop.outputs.built == 'true'
+        uses: actions/download-artifact@v8
+        with:
+          name: desktop-firmware
+          path: desktop-bundles/
 
       - name: Assemble release artifacts
         env:

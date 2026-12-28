@@ -35,10 +35,10 @@ Get-PnpDevice -Class Ports -PresentOnly            # the board's COM port: look 
 
 # a bundle for the board: the latest release's (checked against SHA256SUMS, into ..\bundles\<tag>\),
 # or one you build (hardware.md); then the serial-only tests, which need no pairing
-.venv\Scripts\python ..\tester\fetch_release.py --board esp32dev
+.venv\Scripts\python ..\tester\fetch_release.py --desktop --board esp32dev      # releases after v0.18.0
 .venv\Scripts\python ..\tester\flash.py <bundle> --port COM5
-# a release bundle advertises as "HILpad esp32dev", like the rig's boards: rename yours on the console, then
-# check with NAME? (miniterm: .venv\Scripts\python -m serial.tools.miniterm COM5 115200, then type NAME HILwin esp32dev)
+# it advertises as "HILdev esp32dev". To give it a name of its own, or set its LED: ..\docs\desktop\firmware.md
+# (miniterm: .venv\Scripts\python -m serial.tools.miniterm COM5 115200, then type NAME HILwin esp32dev)
 .venv\Scripts\pytest -m serial_only --no-flash --port=COM5 --profile=<the bundle's profile>
 
 # pair once by hand: Settings > Bluetooth & devices > Add device > Bluetooth > the name pair-assist prints

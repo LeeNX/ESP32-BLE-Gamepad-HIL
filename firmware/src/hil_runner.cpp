@@ -550,28 +550,65 @@ static void printTasks()
     Serial.printf("TASKS %s\n", buf);
 }
 
-// Two opt-in status LEDs -- neither wired on any board by default, both
-// compile out to no-ops when their pin macro is undefined. Wiring guide:
-// docs/rig-hardware.md. Pin comes in via -D HIL_LED_PIN / -D
-// HIL_CONN_LED_PIN, set per board from hil_config.toml or a
-// $HIL_LED_PIN_<BOARD> / $HIL_CONN_LED_PIN_<BOARD> env var (docs/TODO.md
-// "Rig hardware") -- never hardcoded here or in platformio.ini.
+// Two opt-in status LEDs, both off unless configured. Wiring guide: docs/rig-hardware.md; finding a desk board's LED
+// over serial: docs/desktop/firmware.md.
 //
-// Activity LED (HIL_LED_PIN): one brief, non-blocking pulse per command
-// handled, plus an explicit LED ON/OFF override for a wiring check with no
-// BLE pairing needed. Must stay non-blocking -- this firmware also runs the
-// --bench latency/throughput sweep, and a delay() here would skew exactly
-// the timing numbers that measures.
+// Activity LED: which GPIO, what kind and which polarity are settings, so one prebuilt image fits any board. The build
+// gives the default (-D HIL_LED_PIN=<gpio>, plus -D HIL_LED_RGB for an RGB one, set per board from hil_config.toml or
+// $HIL_LED_PIN_<BOARD>: never hardcoded here or in platformio.ini); without it the default is no LED. `LED PIN ...`
+// stores another in NVS (ledLoad()) and applies it at once.
 //
-// RGB variant (-D HIL_LED_RGB, set by builder/build.sh when the led_pin
-// value is `RGB<gpio>`): HIL_LED_PIN is a WS2812-style addressable LED
-// (the S3 DevKitC-1's onboard one is GPIO48 on v1.0 boards, GPIO38 on
-// v1.1), and the one LED shows state *and* activity -- see RGB_* below and
-// docs/rig-hardware.md "RGB status LED". rgbLedWrite() blocks for ~30-50us
-// on the RMT peripheral, so ledPulse()/ledError() only record what to show;
-// the write happens in ledService() from loop(), after the command (and
-// its sendReport()) is done, and only when the colour actually changes.
+// Mono: one brief, non-blocking pulse per command handled, plus an explicit LED ON/OFF override for a wiring check
+// with no BLE pairing needed. `INV` is for an LED wired to 3V3 (lit when the pin is LOW), e.g. a C3 SuperMini's. Must
+// stay non-blocking -- this firmware also runs the --bench latency/throughput sweep, and a delay() here would skew
+// exactly the timing numbers that measures.
+//
+// RGB: a WS2812-style addressable LED (the S3 DevKitC-1's onboard one is GPIO48 on v1.0 boards, GPIO38 on v1.1), and
+// the one LED shows state *and* activity -- see RGB_* below and docs/rig-hardware.md "RGB status LED". rgbLedWrite()
+// blocks for ~30-50us on the RMT peripheral, so ledPulse()/ledError() only record what to show; the write happens in
+// ledService() from loop(), after the command (and its sendReport()) is done, and only when the colour changes.
+enum LedKind : uint8_t { LED_NONE, LED_MONO, LED_RGB };
+struct LedConfig
+{
+    LedKind kind;
+    int gpio;
+    bool inverted;  // mono only
+};
 #if defined(HIL_LED_PIN) && defined(HIL_LED_RGB)
+static const LedConfig LED_DEFAULT = {LED_RGB, HIL_LED_PIN, false};
+#elif defined(HIL_LED_PIN)
+static const LedConfig LED_DEFAULT = {LED_MONO, HIL_LED_PIN, false};
+#else
+static const LedConfig LED_DEFAULT = {LED_NONE, -1, false};
+#endif
+static LedConfig led = LED_DEFAULT;
+static bool ledStored = false;  // `led` came from NVS, not the build
+
+// A GPIO `LED PIN` may take over: an output that isn't the flash's, the console's or the USB port's. Driving one of
+// those would hang the board or cut off the serial channel needed to undo it, and the setting outlives a restart.
+static bool ledPinUsable(int pin)
+{
+    if (pin < 0 || !GPIO_IS_VALID_OUTPUT_GPIO(pin)) return false;
+#if CONFIG_IDF_TARGET_ESP32
+    return !(pin == 1 || pin == 3 || (pin >= 6 && pin <= 11));  // UART0; flash
+#elif CONFIG_IDF_TARGET_ESP32C3
+    return pin <= 10;  // 11-17 flash, 18/19 USB, 20/21 UART0
+#elif CONFIG_IDF_TARGET_ESP32S3
+    return !(pin == 19 || pin == 20 || (pin >= 26 && pin <= 37) || pin == 43 || pin == 44);  // USB; flash/PSRAM; UART0
+#else
+    return true;
+#endif
+}
+
+// "none" | "mono <gpio>" | "mono <gpio> inv" | "rgb <gpio>": LED?'s reply and the stored form.
+static String ledText(const LedConfig &c)
+{
+    if (c.kind == LED_NONE) return "none";
+    return String(c.kind == LED_RGB ? "rgb " : "mono ") + c.gpio + (c.inverted ? " inv" : "");
+}
+
+static void ledWriteMono(bool on) { digitalWrite(led.gpio, on != led.inverted ? HIGH : LOW); }
+
 struct HilRgb
 {
     uint8_t r, g, b;
@@ -584,9 +621,10 @@ static const HilRgb RGB_CONNECTED = {0, 20, 0};    // green: BLE-connected (mirr
 static const HilRgb RGB_ACTIVITY = {24, 24, 24};   // white flash: a command was handled
 static const HilRgb RGB_ERROR = {40, 0, 0};        // red flash: a command replied ERR
 static const HilRgb RGB_BOOTSLOT = {32, 20, 0};    // yellow/amber: BOOT <n> slot switch, about to restart
-static const uint32_t RGB_ACTIVITY_MS = 30;
+static const uint32_t LED_ACTIVITY_MS = 30;
 static const uint32_t RGB_ERROR_MS = 200;
 
+static uint32_t ledOffAtMs = 0;  // mono: when the pulse ends, 0 = no pulse showing
 static HilRgb rgbShown = RGB_OFF;
 static bool rgbShownValid = false;
 static HilRgb rgbFlash = RGB_OFF;
@@ -602,7 +640,7 @@ static HilRgb rgbOverrideColour = RGB_OFF;
 static void rgbShow(const HilRgb &c)
 {
     if (rgbShownValid && c == rgbShown) return;
-    rgbLedWrite(HIL_LED_PIN, c.r, c.g, c.b);
+    rgbLedWrite(led.gpio, c.r, c.g, c.b);
     rgbShown = c;
     rgbShownValid = true;
 }
@@ -614,24 +652,87 @@ static void rgbRequestFlash(const HilRgb &c, uint32_t ms, bool isError)
     rgbFlashIsError = isError;
 }
 
-static void ledSetup() { rgbShow(RGB_OFF); }
+// Start driving `led`, dark.
+static void ledSetup()
+{
+    ledOffAtMs = 0;
+    rgbFlashPendingMs = 0;
+    rgbFlashUntilMs = 0;
+    rgbFlashIsError = false;
+    rgbOverride = false;
+    rgbShownValid = false;
+    if (led.kind == LED_RGB) rgbShow(RGB_OFF);
+    if (led.kind != LED_MONO) return;
+    pinMode(led.gpio, OUTPUT);
+    ledWriteMono(false);
+}
+
+// Drive another LED: the old one goes dark and its pin is let go.
+static void ledUse(const LedConfig &next)
+{
+    if (led.kind == LED_RGB) rgbShow(RGB_OFF);
+    if (led.kind == LED_MONO) ledWriteMono(false);
+    if (led.kind != LED_NONE && led.gpio != next.gpio && ledPinUsable(led.gpio)) pinMode(led.gpio, INPUT);
+    led = next;
+    ledSetup();
+}
+
+// The stored setting, if there is one this chip can use.
+static void ledLoad()
+{
+    Preferences p;
+    if (!p.begin("hil", false)) return;
+    const String v = p.getString("led", "");
+    p.end();
+    LedConfig c = {LED_NONE, -1, false};
+    if (v.startsWith("mono ") || v.startsWith("rgb "))
+    {
+        c.kind = v[0] == 'r' ? LED_RGB : LED_MONO;
+        c.gpio = v.substring(v.indexOf(' ') + 1).toInt();
+        c.inverted = c.kind == LED_MONO && v.endsWith(" inv");
+        if (!ledPinUsable(c.gpio)) return;
+    }
+    else if (v != "none")
+        return;
+    led = c;
+    ledStored = true;
+}
 
 // Any command ends a manual LED override (LED ON/OFF/<r g b>): the override
 // is for a wiring check from miniterm, not something a test run can leave
 // stuck on. The LED command itself re-applies its override after this.
 static void ledPulse()
 {
+    if (led.kind == LED_MONO)
+    {
+        ledWriteMono(true);
+        ledOffAtMs = (millis() + LED_ACTIVITY_MS) | 1;  // | 1: never 0, which means "no pulse"
+    }
+    if (led.kind != LED_RGB) return;
     rgbOverride = false;
     // Don't let the next command's white flash cut an error flash short.
     if (rgbFlashIsError && (rgbFlashPendingMs || rgbFlashUntilMs)) return;
-    rgbRequestFlash(RGB_ACTIVITY, RGB_ACTIVITY_MS, false);
+    rgbRequestFlash(RGB_ACTIVITY, LED_ACTIVITY_MS, false);
 }
 
-static void ledError() { rgbRequestFlash(RGB_ERROR, RGB_ERROR_MS, true); }
+static void ledError()
+{
+    if (led.kind == LED_RGB) rgbRequestFlash(RGB_ERROR, RGB_ERROR_MS, true);
+}
 
 static void ledService()
 {
+    if (led.kind == LED_NONE) return;
     uint32_t now = millis();
+    if (led.kind == LED_MONO)
+    {
+        if (ledOffAtMs && (int32_t)(now - ledOffAtMs) >= 0)
+        {
+            ledWriteMono(false);
+            ledOffAtMs = 0;
+        }
+        return;
+    }
     if (rgbFlashPendingMs)
     {
         rgbFlashUntilMs = (now + rgbFlashPendingMs) | 1;  // | 1: never 0, which means "no flash"
@@ -647,8 +748,15 @@ static void ledService()
     else rgbShow(bleGamepad.isConnected() ? RGB_CONNECTED : RGB_ADVERTISING);
 }
 
+// On a single-colour LED any non-zero colour is "on".
 static void ledSet(uint8_t r, uint8_t g, uint8_t b)
 {
+    if (led.kind == LED_MONO)
+    {
+        ledWriteMono(r | g | b);
+        ledOffAtMs = 0;
+        return;
+    }
     rgbOverride = true;
     rgbOverrideColour = {r, g, b};
     rgbFlashPendingMs = 0;
@@ -657,44 +765,40 @@ static void ledSet(uint8_t r, uint8_t g, uint8_t b)
 }
 
 // Shown synchronously: BOOT restarts straight after, loop() never runs again.
-static void ledBootSlot() { rgbShow(RGB_BOOTSLOT); }
-#elif defined(HIL_LED_PIN)
-static uint32_t ledOffAtMs = 0;
-
-static void ledSetup() { pinMode(HIL_LED_PIN, OUTPUT); digitalWrite(HIL_LED_PIN, LOW); }
-
-static void ledPulse()
+static void ledBootSlot()
 {
-    digitalWrite(HIL_LED_PIN, HIGH);
-    ledOffAtMs = millis() + 30;
+    if (led.kind == LED_RGB) rgbShow(RGB_BOOTSLOT);
 }
 
-static void ledService()
+// LED PIN <gpio> [INV] | LED PIN RGB<gpio> | LED PIN NONE | LED PIN DEFAULT (the build's own setting)
+static void ledPinCommand(const String *t, int n)
 {
-    if (ledOffAtMs && (int32_t)(millis() - ledOffAtMs) >= 0)
+    if (n < 3 || n > 4) { reply("ERR args"); return; }
+    String v = t[2];
+    v.toUpperCase();
+    LedConfig next = {LED_NONE, -1, false};
+    if (v == "DEFAULT")
+        next = LED_DEFAULT;
+    else if (v != "NONE")
     {
-        digitalWrite(HIL_LED_PIN, LOW);
-        ledOffAtMs = 0;
+        next.kind = v.startsWith("RGB") ? LED_RGB : LED_MONO;
+        if (next.kind == LED_RGB) v = v.substring(3);
+        bool digits = v.length() >= 1 && v.length() <= 2;
+        for (unsigned k = 0; digits && k < v.length(); k++) digits = isDigit(v[k]);
+        if (!digits) { reply("ERR args"); return; }
+        next.gpio = v.toInt();
     }
+    if (n == 4)
+    {
+        if (!t[3].equalsIgnoreCase("INV") || next.kind != LED_MONO || v == "DEFAULT") { reply("ERR args"); return; }
+        next.inverted = true;
+    }
+    if (v != "DEFAULT" && next.kind != LED_NONE && !ledPinUsable(next.gpio)) { reply("ERR range"); return; }
+    if (!identityStore("led", v == "DEFAULT" ? String("") : ledText(next))) { reply("ERR nvs"); return; }
+    ledStored = v != "DEFAULT";
+    ledUse(next);
+    Serial.printf("OK led=%s\n", ledText(led).c_str());
 }
-
-static void ledError() {}
-
-// Single-colour LED: any non-zero colour is "on".
-static void ledSet(uint8_t r, uint8_t g, uint8_t b)
-{
-    digitalWrite(HIL_LED_PIN, (r | g | b) ? HIGH : LOW);
-    ledOffAtMs = 0;
-}
-
-static void ledBootSlot() {}
-#else
-static void ledSetup() {}
-static void ledPulse() {}
-static void ledService() {}
-static void ledError() {}
-static void ledBootSlot() {}
-#endif
 
 // Battery sweep (-D HIL_BATTERY_SWEEP_MS=<ms>, opt-in, off in rig builds):
 // steps the battery level 100 -> 0 -> 100 by 10 every <ms>, so a host's
@@ -887,6 +991,7 @@ static void printHelp()
         "# BATTERY <0-100>|SWEEP|SWEEP? | POWERSTATE <info> <discharging> <charging> <level> | FEATURE? | FEATURE SET <hex> | OUTPUT?",
         "# MOTION <gx> <gy> <gz> <ax> <ay> <az> | TOUCH <0|1> <x> <y> <p> | RUMBLE? | RGB? | PLED? | HEARTBEAT <ms>|? (sinput)",
         "# SLOTS? | BOOT <n> [WIPE] | TEMP? | STATS? | TASKS? | LED? | LED ON|OFF | LED <r> <g> <b>",
+        "# LED PIN <gpio> [INV] | LED PIN RGB<gpio> | LED PIN NONE|DEFAULT (stored)",
         "# a command this profile leaves out replies ERR disabled: CONFIG? says what it has",
         "# docs/serial-protocol.md has the replies",
     };
@@ -976,18 +1081,21 @@ static void handle(const String &cmd)
     if (c == "SETTINGS?")
     {
         // One line with every setting: the build, the running OTA slot, the stored identity and the bonds. The name
-        // goes last, as it may contain spaces: everything after "name=" is the name.
-        Serial.printf("SETTINGS board=%s profile=%s slot=%d bonds=%d allow=%s ban=%s stored=%d name=%s\n",
+        // goes last, as it may contain spaces: everything after "name=" is the name. led= is LED?'s reply with ':' for
+        // the spaces (mono:8:inv).
+        String ledField = ledText(led);
+        ledField.replace(' ', ':');
+        Serial.printf("SETTINGS board=%s profile=%s slot=%d bonds=%d allow=%s ban=%s led=%s led_stored=%d stored=%d name=%s\n",
                       HIL_BOARD_NAME, HIL_PROFILE_NAME, hil_slot_index(esp_ota_get_running_partition()),
                       NimBLEDevice::getNumBonds(), allowList.length() ? allowList.c_str() : "-",
-                      banList.length() ? banList.c_str() : "-", storedName.length() ? 1 : 0,
-                      bleGamepad.getDeviceName().c_str());
+                      banList.length() ? banList.c_str() : "-", ledField.c_str(), ledStored ? 1 : 0,
+                      storedName.length() ? 1 : 0, bleGamepad.getDeviceName().c_str());
         return;
     }
 
     if (c == "FACTORYRESET")
     {
-        // Back to the built-in defaults: erase the whole NVS partition -- the stored name, the host accept list and
+        // Back to the built-in defaults: erase the whole NVS partition -- the stored name and LED, the host accept list and
         // every bond -- and restart, the way BOOT <n> WIPE does (a raw erase, then a restart before anything writes
         // the old state back). The OTA slot to boot isn't in NVS: the board comes back on the same slot.
         const esp_partition_t *nvs =
@@ -1222,50 +1330,35 @@ static void handle(const String &cmd)
 
     if (c == "LED?")
     {
-        // LED? -> LED rgb <gpio> | LED mono <gpio> | LED none: which kind of
-        // activity LED this build has, so a test knows whether LED <r> <g> <b> applies.
-#if defined(HIL_LED_PIN) && defined(HIL_LED_RGB)
-        Serial.printf("LED rgb %d\n", (int)HIL_LED_PIN);
-#elif defined(HIL_LED_PIN)
-        Serial.printf("LED mono %d\n", (int)HIL_LED_PIN);
-#else
-        reply("LED none");
-#endif
+        // LED? -> LED rgb <gpio> | LED mono <gpio> [inv] | LED none: the activity LED in use, so a test knows whether
+        // LED <r> <g> <b> applies.
+        Serial.printf("LED %s\n", ledText(led).c_str());
         return;
     }
 
     if (c == "LED")
     {
+        if (n >= 2 && t[1] == "PIN") { ledPinCommand(t, n); return; }
         // LED ON|OFF on any LED; LED <r> <g> <b> (0..255 each) on an RGB one.
         // Held until the next non-LED command (see ledPulse()).
-#if defined(HIL_LED_PIN)
+        if (led.kind == LED_NONE) { reply("ERR unsupported"); return; }
         if (n == 2 && t[1] == "ON") { ledSet(64, 64, 64); reply("OK"); return; }
         if (n == 2 && t[1] == "OFF") { ledSet(0, 0, 0); reply("OK"); return; }
-        if (n == 4)
+        if (n != 4) { reply("ERR args"); return; }
+        if (led.kind != LED_RGB) { reply("ERR unsupported"); return; }
+        int v[3];
+        for (int i = 0; i < 3; i++)
         {
-#if defined(HIL_LED_RGB)
-            int v[3];
-            for (int i = 0; i < 3; i++)
-            {
-                // Every character a digit (String::toInt() would take "12junk" as 12), at most 3 of them.
-                const String &tok = t[i + 1];
-                bool digits = tok.length() >= 1 && tok.length() <= 3;
-                for (unsigned k = 0; digits && k < tok.length(); k++) digits = isDigit(tok[k]);
-                if (!digits) { reply("ERR args"); return; }
-                v[i] = t[i + 1].toInt();
-                if (v[i] < 0 || v[i] > 255) { reply("ERR range"); return; }
-            }
-            ledSet(v[0], v[1], v[2]);
-            reply("OK");
-#else
-            reply("ERR unsupported");
-#endif
-            return;
+            // Every character a digit (String::toInt() would take "12junk" as 12), at most 3 of them.
+            const String &tok = t[i + 1];
+            bool digits = tok.length() >= 1 && tok.length() <= 3;
+            for (unsigned k = 0; digits && k < tok.length(); k++) digits = isDigit(tok[k]);
+            if (!digits) { reply("ERR args"); return; }
+            v[i] = t[i + 1].toInt();
+            if (v[i] < 0 || v[i] > 255) { reply("ERR range"); return; }
         }
-        reply("ERR args");
-#else
-        reply("ERR unsupported");
-#endif
+        ledSet(v[0], v[1], v[2]);
+        reply("OK");
         return;
     }
 
@@ -1646,6 +1739,7 @@ void setup()
 {
     Serial.begin(115200);
     line.reserve(64);
+    ledLoad();
     ledSetup();
     connLedSetup();
     identityLoad();

@@ -6,6 +6,7 @@ firmware/observer/dependencies.lock
 firmware/observer/managed_components/
 results/
 bundles/
+desktop-bundles/
 dist/
 hil_config.local.toml
 __pycache__/

@@ -3,6 +3,7 @@
 
     tester/fetch_release.py                         # the latest release -> bundles/<tag>/
     tester/fetch_release.py --tag v0.17.0           # a given one
+    tester/fetch_release.py --desktop               # the desktop builds, for a board on your desk -> bundles/<tag>-desktop/
     tester/fetch_release.py --board esp32dev        # list only that board's bundles (all are unpacked)
 
 It downloads the release's firmware tarball and SHA256SUMS, checks the tarball against the sum, and unpacks it into
@@ -16,10 +17,9 @@ lock so no flash reads a bundle mid-swap. The destination records which release 
 is reused only for that same repo and tag. A directory fetch_release didn't make is never deleted: pick another
 --dest.
 
-A release bundle is a rig build: it advertises as `HILpad <board>`, and its C3 and S3 builds talk on the UART pins,
-not the USB-C port. On a desk board, rename it after flashing (`NAME HILwin esp32dev` on the serial console: kept
-in NVS) so it isn't taken for a rig board; a C3 or S3 on its USB-C port needs a USB-console build of your own
-(docs/desktop/hardware.md).
+Without --desktop the bundles are the rig's own: they advertise as `HILpad <board>`, and the C3 and S3 ones talk on the
+UART pins, not the chip's USB port. The desktop ones advertise as `HILdev <board>` and have the C3 and S3 console on the
+chip's USB port. docs/desktop/firmware.md says which one a board needs and how to check it.
 """
 
 import argparse
@@ -42,6 +42,7 @@ REPO = pathlib.Path(__file__).resolve().parent.parent
 MARK = ".fetch_release.json"  # in the destination: the release it holds, written last
 GITHUB_REPO = "LeeNX/ESP32-BLE-Gamepad-HIL"
 ASSET_PREFIX = "esp32-ble-gamepad-hil-firmware-"
+DESKTOP_ASSET_PREFIX = "esp32-ble-gamepad-hil-desktop-firmware-"
 TOP = "firmware-bundles/"
 
 
@@ -181,7 +182,7 @@ def install(tarball, dest, mark, expect):
 def bundles(root):
     for m in sorted(root.rglob("manifest.json")):
         info = json.loads(m.read_text())
-        yield m.parent, info.get("board", "?"), info.get("profile", "?")
+        yield m.parent, info
 
 
 def main():
@@ -191,7 +192,14 @@ def main():
         "--repo", default=GITHUB_REPO, help=f"GitHub owner/name (default {GITHUB_REPO})"
     )
     ap.add_argument(
-        "--dest", type=pathlib.Path, help="unpack here (default: bundles/<tag>/ in this checkout)"
+        "--dest",
+        type=pathlib.Path,
+        help="unpack here (default: bundles/<tag>/, or <tag>-desktop/, in this checkout)",
+    )
+    ap.add_argument(
+        "--desktop",
+        action="store_true",
+        help="the desktop builds (docs/desktop/firmware.md): named HILdev <board>, C3 and S3 console on the chip's USB port",
     )
     ap.add_argument("--board", help="list only this board's bundles (esp32dev, esp32c3, esp32s3)")
     ap.add_argument(
@@ -202,10 +210,15 @@ def main():
     rel = release(args.repo, args.tag)
     tag = rel["tag_name"]
     assets = {a["name"]: a["browser_download_url"] for a in rel.get("assets", [])}
-    name = f"{ASSET_PREFIX}{tag}.tar.gz"
+    name = f"{DESKTOP_ASSET_PREFIX if args.desktop else ASSET_PREFIX}{tag}.tar.gz"
+    if args.desktop and name not in assets:
+        sys.exit(
+            f"fetch_release: release {tag} has no desktop firmware (releases after v0.18.0 do): build it with the "
+            '"Desktop firmware" workflow or builder/build.sh --desktop (docs/desktop/firmware.md)'
+        )
     if name not in assets or "SHA256SUMS" not in assets:
         sys.exit(f"fetch_release: release {tag} has no {name} and SHA256SUMS")
-    dest = (args.dest or REPO / "bundles" / tag).absolute()
+    dest = (args.dest or REPO / "bundles" / (f"{tag}-desktop" if args.desktop else tag)).absolute()
     recover(dest)
     have = held(dest)
     if have is None:
@@ -213,13 +226,13 @@ def main():
             f"fetch_release: {dest} is there and isn't one fetch_release made (no {MARK}): not touching it; "
             "remove it yourself or pick another --dest"
         )
-    same = have.get("repo") == args.repo and have.get("tag") == tag
+    same = (have.get("repo"), have.get("tag"), have.get("asset")) == (args.repo, tag, name)
 
     if same and not args.force:
         print(f"{tag}: already in {dest} (--force to fetch again)", file=sys.stderr)
     elif have and not same and not args.force:
         sys.exit(
-            f"fetch_release: {dest} holds {have.get('repo')} {have.get('tag')}, not {args.repo} {tag}: "
+            f"fetch_release: {dest} holds {have.get('repo')} {have.get('asset')}, not {args.repo} {name}: "
             "--force to replace it, or pick another --dest"
         )
     else:
@@ -253,7 +266,8 @@ def main():
             )
         print(f"{tag}: checked against SHA256SUMS, unpacked into {dest}", file=sys.stderr)
 
-    for path, board, profile in bundles(dest):
+    for path, info in bundles(dest):
+        board, profile = info.get("board", "?"), info.get("profile", "?")
         if args.board and board != args.board:
             continue
         try:
