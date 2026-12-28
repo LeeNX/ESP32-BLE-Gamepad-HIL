@@ -340,10 +340,10 @@ booted = bp.mark()
 bp.release_reset()
 section("Bluepad32 pairs with the gamepad")
 if addr:
-    # The observer ignores HILpad* names until told otherwise; its filter runs on every advertisement. Until `allow`
-    # arrives it takes any other gamepad in range (a desk board named "HILmac c3" did, on 2026-12-17), so send it as
-    # soon as the console is up: "HIL init-complete", or 2.5 s on a board that doesn't reset here. The observer drops
-    # a device that connected before it, and refuses any other at ready.
+    # The observer ignores HIL* names until told otherwise; its filter runs on every advertisement. Until `allow`
+    # arrives it takes any other gamepad in range, so send it as soon as the console is up: "HIL init-complete", or
+    # 2.5 s on a board that doesn't reset here. The observer drops a device that connected before it, and refuses any
+    # other at ready.
     bp.wait_for("HIL init-complete", booted, timeout=2.5)
     bp.set_want_addr(addr)
     m = bp.mark()

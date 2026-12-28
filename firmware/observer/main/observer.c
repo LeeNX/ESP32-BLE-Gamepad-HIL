@@ -38,12 +38,12 @@
 //   tasks?              one-line "top": HIL tasks span_ms=<n> <task>:<cpu %>:<least free stack> ...
 //
 // Pairing filter: with an allowed address set, only that device is accepted. Otherwise devices whose name starts
-// with "HILpad" (the rig's gamepads), or that advertise no name at all (which a rig gamepad can do before its scan
-// response arrives), are ignored, so the observer only takes the gamepad bp32_hil.py allows. A default address can be
-// baked in with -DHIL_ALLOW_ADDR="AA:BB:..".
+// with "HIL" (the rig's HILpad boards, and desk boards: HILdev, HILmac, HILwin), or that advertise no name at all
+// (which a rig gamepad can do before its scan response arrives), are ignored, so the observer only takes the gamepad
+// bp32_hil.py allows. A default address can be baked in with -DHIL_ALLOW_ADDR="AA:BB:..".
 // The address is checked three times: at discovery (scan), at ready (which also covers a connection that didn't come
 // from the scan), and when `allow` is set (dropping a device taken before it: any other gamepad in range that isn't
-// named HILpad*, such as a developer's desk board, can connect in the moments between boot and `allow`).
+// named HIL* can connect while no address is set: from boot until `allow`).
 //
 // Device names are printed with '"', '\' and non-printable characters replaced by '?', so a nearby device's name
 // can't break a line or inject one. The observer is a BLE central only: it doesn't enable Bluepad32's BLE service.
@@ -73,7 +73,7 @@
 #ifndef HIL_ALLOW_ADDR
 #define HIL_ALLOW_ADDR ""
 #endif
-#define HIL_IGNORE_NAME_PREFIX "HILpad"
+#define HIL_IGNORE_NAME_PREFIX "HIL"
 #define HIL_LINE_MAX 256
 
 static char g_allow_addr[18] = HIL_ALLOW_ADDR;

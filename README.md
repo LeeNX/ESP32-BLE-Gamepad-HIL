@@ -8,6 +8,10 @@ axes / hats / special buttons map correctly, does the Device Information / PnP /
 battery data reach a GATT client, does the generated HID report descriptor
 arrive intact, and how fast do reports get through the air.
 
+## TODO
+
+What's in progress, and ideas to pick up next: **[docs/TODO.md](docs/TODO.md)**.
+
 ## Built on
 
 This rig exists because of two open-source projects, and it tests both of them:
