@@ -21,9 +21,12 @@ What a bump means:
 ### Added
 
 - **Ready-made desktop firmware in every release** (`…-desktop-firmware-vX.Y.Z.tar.gz`): `default`, `specials` and
-  `sinput` for each board, named `HILdev <board>`, with the C3 and S3 console on the chip's own USB port, so a desk board
-  needs no build of its own. `tester/fetch_release.py --desktop` fetches it, and
+  `sinput` for each board, with the C3 and S3 console on the chip's own USB port, so a desk board needs no build of its
+  own. `tester/fetch_release.py --desktop` fetches it, and
   [docs/desktop/firmware.md](docs/desktop/firmware.md) says how to pick, flash and check one. The rig doesn't run these.
+- **Desktop builds name themselves after the board's address**: `HILdev esp32-2566`, `HILdev c3-077A`, `HILdev s3-8679`
+  end in the last four digits of `ADDR?`, so two boards of one kind differ without being named. A stored name (`NAME`)
+  still wins, and rig builds keep `HILpad <board>`.
 - **"Desktop firmware" workflow** (`desktop-firmware.yml`): builds them by hand for any profile and library branch, on
   GitHub's runners. Locally: `builder/build.sh --desktop`.
 - **`LED PIN <gpio> [INV]`, `LED PIN RGB<gpio>`, `LED PIN NONE|DEFAULT`**: the activity LED is a setting stored on the

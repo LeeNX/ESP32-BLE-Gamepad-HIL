@@ -8,7 +8,7 @@
 #   builder/build.sh --boards "esp32dev" --profiles "default specials"
 #   PUSH=1 builder/build.sh                            # also rsync bundles to [tester].ssh_host
 #   builder/build.sh --desktop --boards "esp32c3"       # for a desk board: console on a C3's or S3's own USB port,
-#                                                      # named "HILdev <board>" (docs/desktop/firmware.md)
+#                                                      # named "HILdev c3-<end of its address>" (docs/desktop/firmware.md)
 #   HIL_LED_PIN_ESP32DEV=2 builder/build.sh             # activity LED for one board, no config edit
 #   HIL_CONN_LED_PIN_ESP32DEV=4 builder/build.sh        # connection LED, same idea
 #   HIL_LED_PIN_ESP32S3=RGB48 builder/build.sh          # RGB (WS2812) activity LED -- docs/rig-hardware.md
@@ -134,8 +134,12 @@ for board in "${BOARDS[@]}"; do
       board_flags="$board_flags -DARDUINO_USB_MODE=1 -DARDUINO_USB_CDC_ON_BOOT=1"
     fi
     if [[ -z $name ]]; then
-      name="HILdev $board"
-      board_flags="$board_flags -DHIL_DEVICE_NAME='\"$name\"'"
+      # Short, as the board adds the last four digits of its address ("HILdev c3-077A") and 18 characters is the most.
+      # The manifest has **** for them: they differ per board.
+      name=${chip#esp32}  # c3, s3; empty for the classic ESP32
+      name="HILdev ${name:-esp32}"
+      board_flags="$board_flags -DHIL_DEVICE_NAME='\"$name\"' -DHIL_NAME_ADDR"
+      name="$name-****"
     fi
     bundle_args=(--console "$console" --name-suffix desktop)
     echo "== $board desktop build: console on $console, named $name"

@@ -23,6 +23,7 @@
 #include <BleGamepad.h>
 #include <NimBLEDevice.h>
 #include <Preferences.h>
+#include <esp_mac.h>
 #include <new>
 #include <soc/soc_caps.h>
 #include "hil_profile.h"
@@ -30,7 +31,8 @@
 #include "hil_stats.h"
 
 // HIL_DEVICE_NAME (hil_profile.h): "HILpad <board>" for CI/release, "HILdev
-// <board>" for the `local` profile, or a -D override. Keep it <= 18 chars --
+// <board>" for the `local` profile, or a -D override; a desktop build adds the
+// end of its address (builtInName(), below). Keep it <= 18 chars --
 // it has to fit the 31-byte legacy BLE advertising packet alongside flags +
 // appearance + the HID service UUID or NimBLE drops the UUID then the name.
 // hil_runner reports the live value over serial via `NAME?`.
@@ -58,7 +60,7 @@ static BleGamepadConfiguration bleGamepadConfig;
 // The harness sets both for the host under test (host/hil/identity.py); a flash that wipes NVS clears both.
 static const size_t HIL_NAME_MAX = 18;  // the legacy advertising packet's room, see above
 static const int HIL_ALLOW_MAX = 4;
-static String storedName;  // "" = HIL_DEVICE_NAME
+static String storedName;  // "" = builtInName()
 static String allowList;   // "" = any host
 static String banList;     // "" = nobody banned
 static std::string padName;
@@ -67,6 +69,23 @@ static String allowLoaded;         // the list NimBLE has (its accept list and c
 // allowLoaded after a load NimBLE refused part of: no ALLOW list equals it, so the next ALLOW loads again.
 static const char *const ALLOW_PARTIAL = "?";
 static bool advHeld = false;  // allowApply() stopped advertising for a pending list while a host is connected
+
+// The name with none stored: HIL_DEVICE_NAME. A desktop build (HIL_NAME_ADDR, builder/build.sh --desktop) adds the last
+// four digits of the board's BLE address, "HILdev c3-077A", so two boards of one kind differ without being named.
+// Read from the efuses, as BleGamepad takes the name before NimBLE is up: the same address ADDR? gives.
+static std::string builtInName()
+{
+#ifdef HIL_NAME_ADDR
+    static_assert(sizeof(HIL_DEVICE_NAME) - 1 + 5 <= HIL_NAME_MAX, "HIL_DEVICE_NAME is too long for HIL_NAME_ADDR");
+    uint8_t mac[6];
+    char end[6];
+    if (esp_read_mac(mac, ESP_MAC_BT) != ESP_OK) return HIL_DEVICE_NAME;
+    snprintf(end, sizeof end, "-%02X%02X", mac[4], mac[5]);
+    return std::string(HIL_DEVICE_NAME) + end;
+#else
+    return HIL_DEVICE_NAME;
+#endif
+}
 
 static void identityLoad()
 {
@@ -1125,7 +1144,7 @@ static void handle(const String &cmd)
             return;
         }
         if (!identityStore("name", v)) { reply("ERR nvs"); return; }
-        Serial.printf("OK name=%s restarting\n", v.length() ? v.c_str() : HIL_DEVICE_NAME);
+        Serial.printf("OK name=%s restarting\n", v.length() ? v.c_str() : builtInName().c_str());
         Serial.flush();
         delay(100);
         ESP.restart();
@@ -1744,7 +1763,7 @@ void setup()
     ledSetup();
     connLedSetup();
     identityLoad();
-    padName = storedName.length() ? std::string(storedName.c_str()) : std::string(HIL_DEVICE_NAME);
+    padName = storedName.length() ? std::string(storedName.c_str()) : builtInName();
     new (bleGamepadStorage) BleGamepad(padName, HIL_DIS_MANUFACTURER);
     allowPending = allowList.length() > 0;
     hilApplyProfile(bleGamepadConfig);
