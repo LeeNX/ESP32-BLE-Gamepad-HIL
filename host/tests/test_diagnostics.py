@@ -94,9 +94,10 @@ def test_led_kind(dut):
 def test_led_pin_setting(dut):
     """`LED PIN` stores another activity LED and applies it at once; DEFAULT goes back to the build's own. No LED is
     driven that the board doesn't have: only NONE, DEFAULT and refused settings are sent."""
-    if dut.settings()["led"] is None:
+    st = dut.settings()
+    if st is None or st["led"] is None:
         pytest.skip("firmware without LED PIN")
-    if dut.settings()["led_stored"]:
+    if st["led_stored"]:
         pytest.skip("this board has a stored LED setting: left alone")
     built = dut.led_config()
     try:

@@ -588,7 +588,8 @@ static bool ledStored = false;  // `led` came from NVS, not the build
 // those would hang the board or cut off the serial channel needed to undo it, and the setting outlives a restart.
 static bool ledPinUsable(int pin)
 {
-    if (pin < 0 || !GPIO_IS_VALID_OUTPUT_GPIO(pin)) return false;
+    // The range first: the IDF macro shifts a 64-bit mask by the pin, so on an S3 pin 99 would read as pin 35.
+    if (pin < 0 || pin >= GPIO_NUM_MAX || !GPIO_IS_VALID_OUTPUT_GPIO(pin)) return false;
 #if CONFIG_IDF_TARGET_ESP32
     return !(pin == 1 || pin == 3 || (pin >= 6 && pin <= 11));  // UART0; flash
 #elif CONFIG_IDF_TARGET_ESP32C3

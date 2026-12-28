@@ -27,7 +27,7 @@ Then pair it: [pairing.md](pairing.md).
 
 ```bash
 python3 -m serial.tools.list_ports -v         # the ports, with their USB IDs (VID:PID)
-python3 -m esptool --port <port> chip-id      # the chip on that port
+python3 -m esptool --port <port> chip_id      # the chip on that port
 ```
 
 The chip decides the bundle, whatever the board is called: `ESP32-D0WD` / `ESP32-WROOM` → `esp32dev`, `ESP32-C3` →
@@ -47,7 +47,7 @@ always has a bridge, and either kind of bundle answers on it.
 `tester/flash.py` checks this too and warns when the bundle's console won't be on the port you flash through.
 
 **Flash size**: the bundles need 4 MB (`esp32dev`, `esp32c3`) or 8 MB (`esp32s3`). `python3 -m esptool --port <port>
-flash-id` shows it.
+flash_id` shows it.
 
 ## 2. Fetch and flash
 

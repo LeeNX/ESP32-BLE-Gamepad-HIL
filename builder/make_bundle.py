@@ -73,9 +73,8 @@ def main():
     ap.add_argument(
         "--console",
         choices=("uart", "usb"),
-        default="uart",
         help="where the firmware's console is: UART0 (the board's USB-UART bridge) or the chip's own USB port. Recorded "
-        "in the manifest, so tester/flash.py can say when the board is plugged in the other way",
+        "in the manifest, so tester/flash.py can say when the board is plugged in the other way. Left out when not given",
     )
     ap.add_argument(
         "--name-suffix",
@@ -150,7 +149,7 @@ def main():
         "chip": args.chip,
         "pio_env": args.env,
         "profile": args.profile,
-        "console": args.console,
+        **({"console": args.console} if args.console else {}),
         "lib_sha": lib_sha,
         "lib_describe": lib_describe,
         "rig_sha": rig_sha,

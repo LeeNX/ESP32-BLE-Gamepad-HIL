@@ -83,7 +83,20 @@ if compgen -G "$REPO/desktop-bundles/*/manifest.json" >/dev/null; then
   desktop="esp32-ble-gamepad-hil-desktop-firmware-${TAG}.tar.gz"
   mkdir "$stage/desktop"
   cp -r "$REPO/desktop-bundles" "$stage/desktop/firmware-bundles"
-  cp "$REPO/docs/desktop/firmware.md" "$stage/desktop/README.md"
+  # Its relative links point into the repo, which the tarball doesn't have: make them links to this tag.
+  python3 - "$REPO/docs/desktop/firmware.md" "$TAG" > "$stage/desktop/README.md" <<'PY'
+import posixpath, re, sys
+
+path, tag = sys.argv[1:]
+base = f"https://github.com/LeeNX/ESP32-BLE-Gamepad-HIL/blob/{tag}/"
+
+
+def absolute(m):
+    return f"]({base}{posixpath.normpath('docs/desktop/' + m[1])}{m[2] or ''})"
+
+
+print(re.sub(r"\]\((?!https?:|#)([^)#\s]+)(#[^)\s]*)?\)", absolute, open(path, encoding="utf-8").read()), end="")
+PY
   write_index desktop-bundles > "$stage/desktop/index.json"
   tar -C "$stage/desktop" -czf "$REPO/dist/$desktop" firmware-bundles index.json README.md
   assets+=("$desktop")

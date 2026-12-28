@@ -122,11 +122,13 @@ for board in "${BOARDS[@]}"; do
   [[ "$LED_RGB" == 1 ]] && board_flags="$board_flags -DHIL_LED_RGB"
   [[ -n "$CONN_LED_GPIO" ]] && board_flags="$board_flags -DHIL_CONN_LED_PIN=$CONN_LED_GPIO"
   name=$DEVICE_NAME
-  bundle_args=()
+  # Where the console is, for the manifest: USB when the caller's own flags put it there (docs/desktop/hardware.md).
+  console=uart
+  [[ $chip != esp32 && $board_flags == *ARDUINO_USB_CDC_ON_BOOT=1* ]] && console=usb
+  bundle_args=(--console "$console")
   if [[ $DESKTOP == 1 ]]; then
     # A desk board: the console where its USB cable is. The C3 and S3 have USB of their own (Serial on the USB-Serial/
     # JTAG port instead of UART0); the classic ESP32 only has its board's UART bridge.
-    console=uart
     if [[ $chip != esp32 ]]; then
       console=usb
       board_flags="$board_flags -DARDUINO_USB_MODE=1 -DARDUINO_USB_CDC_ON_BOOT=1"
