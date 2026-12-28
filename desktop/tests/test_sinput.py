@@ -175,11 +175,12 @@ def cmd(dut, c):
     return dut.command(c, prefixes=OUT_PREFIXES)
 
 
-def judge(check, ok, detail):
-    """Pass, xfail with the rig's KNOWN reason, or fail."""
+def judge(check, ok, detail, lib=None):
+    """Pass, xfail with the rig's KNOWN reason, or fail. lib: the board's library commit, so that a gap its library
+    has the fix for fails."""
     if ok:
         return
-    why = sp.known(LABEL, check, detail)
+    why = sp.known(LABEL, check, detail, lib)
     if why:
         pytest.xfail(f"known: {why} ({detail})")
     pytest.fail(f"{check}: {detail}")
@@ -474,7 +475,7 @@ def battery_at_open(sdl3_exe, sdl3_outputs, dut):
     return at_open, soon, after_hb
 
 
-def test_battery_known_soon_after_open(battery_at_open):
+def test_battery_known_soon_after_open(battery_at_open, dut):
     """The battery was set before SDL opened the gamepad; SDL only learns it from an input report read after the
     open, which the library sends on a host's FEATURES request (report on open) or else with the next input or
     heartbeat."""
@@ -483,7 +484,9 @@ def test_battery_known_soon_after_open(battery_at_open):
         pytest.skip(
             f"SDL took too long to open the gamepad to tell this from the heartbeat (at open {at_open})"
         )
-    judge("fact:battery_at_open", soon == ("on_battery", 55), f"at open {at_open}, 1 s in {soon}")
+    ok = soon == ("on_battery", 55)
+    lib = None if ok else dut.config().get("libsha")
+    judge("fact:battery_at_open", ok, f"at open {at_open}, 1 s in {soon}", lib)
 
 
 def test_heartbeat_brings_battery_after_open(battery_at_open):

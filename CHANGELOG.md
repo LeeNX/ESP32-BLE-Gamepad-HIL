@@ -48,6 +48,8 @@ What a bump means:
   the button, axis and rumble tests skipped, and the raw HID ones could open another board bonded to the same host. The
   ID now comes from the board (`CONFIG?`), buttons are checked in SInput's order (`-m latency` too), a new test
   covers the d-pad, and the `CONFIG?` layout check has a `sinput` entry.
+- **SDL's battery at open is no longer a known gap on a library that has the fix** (ESP32-BLE-Gamepad#375). If it
+  comes back there, `test_battery_known_soon_after_open` fails; an older library still gets the known reason.
 - **The release notes no longer call a Windows desktop host a Mac** (`.github/workflows/release.yml`), in the idle soak
   and desktop runs sections.
 - **A Windows host's line in "Desktop runs" gives its OS and SDL** (`host/hil/desktopruns.py`), as a Mac's does. The
