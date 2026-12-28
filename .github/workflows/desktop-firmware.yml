@@ -1,0 +1,120 @@
+# Build hil_runner for a board on somebody's desk (builder/build.sh --desktop): a C3's or S3's console on the chip's own
+# USB port, and the name "HILdev <board>" so no rig takes it for one of its own. docs/desktop/firmware.md says how to
+# flash and check one.
+#
+# release.yml calls it for the release's desktop tarball. By hand (Actions > Desktop firmware > Run workflow, or
+# `gh workflow run desktop-firmware.yml`) it builds any boards and profiles against any library ref, e.g. a fix that
+# isn't merged yet. GitHub-hosted runners only: it never touches the rig, so nothing here has run on hardware.
+name: Desktop firmware
+
+on:
+  pull_request:  # a change to how they're built: build them, so a break shows here and not at release time
+    paths:
+      - .github/workflows/desktop-firmware.yml
+      - builder/build.sh
+      - builder/make_bundle.py
+  workflow_dispatch:
+    inputs:
+      boards:
+        description: space-separated boards (esp32dev esp32c3 esp32s3)
+        default: esp32dev esp32c3 esp32s3
+      profiles:
+        description: space-separated profiles (default specials minimal maxbtn maxfeat sinput local)
+        default: default specials sinput
+      name:
+        description: 'Bluetooth name, at most 18 characters (blank = "HILdev <board>"; NAME on the console changes it later)'
+        default: ""
+      lib_repo:
+        description: ESP32-BLE-Gamepad git URL (blank = repo var HIL_LIB_REPO, else LeeNX)
+        default: ""
+      lib_ref:
+        description: library branch, tag or commit (blank = repo var HIL_LIB_REF, else master)
+        default: ""
+  workflow_call:
+    inputs:
+      ref:
+        description: this repo's ref to build (release.yml's tag)
+        type: string
+        default: ""
+      lib_ref:
+        description: library ref
+        type: string
+        default: ""
+    outputs:
+      built:
+        description: '"true" when there is a desktop-firmware artifact'
+        value: ${{ jobs.build.outputs.built }}
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    outputs:
+      built: ${{ steps.build.outputs.built }}
+    env:
+      BOARDS: ${{ inputs.boards || 'esp32dev esp32c3 esp32s3' }}
+      PROFILES: ${{ inputs.profiles || 'default specials sinput' }}
+      DEVICE_NAME: ${{ inputs.name }}
+      LIB_REPO: ${{ inputs.lib_repo || vars.HIL_LIB_REPO || 'https://github.com/LeeNX/ESP32-BLE-Gamepad.git' }}
+      LIB_REF: ${{ inputs.lib_ref || vars.HIL_LIB_REF || 'master' }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref }}
+          fetch-depth: 0  # make_bundle.py records `git describe` as rig_describe
+          persist-credentials: false
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: Install PlatformIO
+        run: pip install --upgrade platformio
+
+      - name: Cache PlatformIO
+        uses: actions/cache@v6
+        with:
+          path: ~/.platformio
+          key: pio-${{ runner.os }}-${{ hashFiles('firmware/platformio.ini') }}
+
+      - name: Checkout the library
+        run: |
+          git clone "$LIB_REPO" "$HOME/lib"
+          git -C "$HOME/lib" checkout "$LIB_REF"
+
+      - name: Build the desktop bundles
+        id: build
+        run: |
+          if ! grep -q -e '--desktop)' builder/build.sh; then
+            echo "::notice::this ref's builder/build.sh has no --desktop: no desktop firmware"
+            exit 0
+          fi
+          cat > hil_config.local.toml <<EOF
+          [rig]
+          lib_dir = "$HOME/lib"
+          pio = "$(command -v pio)"
+          EOF
+          unset LIB_REF  # checked out above: build.sh would fetch and check it out again
+          HIL_DEVICE_NAME="$DEVICE_NAME" ./builder/build.sh --desktop --boards "$BOARDS" --profiles "$PROFILES"
+          echo "built=true" >> "$GITHUB_OUTPUT"
+          {
+            echo "### Desktop firmware"
+            echo
+            echo "Library: \`$(git -C "$HOME/lib" describe --tags --always)\`. Not run on hardware."
+            echo
+            echo "| Bundle | Board | Profile | Console | Name |"
+            echo "|---|---|---|---|---|"
+            for m in bundles/*/manifest.json; do
+              python3 -c 'import json,sys,pathlib as p; m=p.Path(sys.argv[1]); d=json.loads(m.read_text()); print("|", " | ".join([m.parent.name, d["board"], d["profile"], d["console"], d["device_name"]]), "|")' "$m"
+            done
+            echo
+            echo "Fetch it with \`gh run download ${{ github.run_id }} -n desktop-firmware -D bundles/desktop-${{ github.run_id }}\`, then see docs/desktop/firmware.md."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v7
+        if: steps.build.outputs.built == 'true'
+        with:
+          name: desktop-firmware
+          path: bundles/

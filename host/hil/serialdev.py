@@ -356,9 +356,9 @@ class SerialDev:
         return self.device_name()
 
     def settings(self):
-        """`SETTINGS?` -> {"board", "profile", "slot", "bonds", "allow": [...], "ban": [...], "stored", "name"}: every
-        setting in one line; the name is the rest of the line after "name=" (it may contain spaces). None from
-        firmware without it."""
+        """`SETTINGS?` -> {"board", "profile", "slot", "bonds", "allow": [...], "ban": [...], "led", "led_stored",
+        "stored", "name"}: every setting in one line; the name is the rest of the line after "name=" (it may contain
+        spaces). "led" is led_config()'s text (None from firmware before `LED PIN`). None from firmware without it."""
         r = self.command("SETTINGS?")
         if not r.startswith("SETTINGS ") or " name=" not in r:
             return None
@@ -371,6 +371,8 @@ class SerialDev:
             "bonds": int(kv.get("bonds", 0)),
             "allow": _addrs(kv.get("allow")),
             "ban": _addrs(kv.get("ban")),
+            "led": kv["led"].replace(":", " ") if "led" in kv else None,
+            "led_stored": kv.get("led_stored") == "1",
             "stored": kv.get("stored") == "1",
             "name": name,
         }
@@ -429,8 +431,8 @@ class SerialDev:
         return float(r.split(" ", 1)[1])
 
     def led(self, on):
-        """`LED ON|OFF` -> True if applied, False if HIL_LED_PIN isn't wired/
-        configured for this board (firmware replies ERR unsupported)."""
+        """`LED ON|OFF` -> True if applied, False if no activity LED is configured
+        for this board (firmware replies ERR unsupported)."""
         r = self.command(f"LED {'ON' if on else 'OFF'}")
         return r == "OK"
 
@@ -438,9 +440,23 @@ class SerialDev:
         """`LED?` -> ("rgb"|"mono", gpio), or (None, None) when no activity LED is
         configured (`LED none`, or an older firmware that replies ERR unknown)."""
         parts = self.command("LED?").split()
-        if len(parts) == 3 and parts[0] == "LED" and parts[1] in ("rgb", "mono"):
+        if len(parts) >= 3 and parts[0] == "LED" and parts[1] in ("rgb", "mono"):
             return parts[1], int(parts[2])
         return None, None
+
+    def led_config(self, setting=None):
+        """The activity LED in use, as "none", "mono <gpio>", "mono <gpio> inv" or "rgb <gpio>". With a setting
+        (`LED PIN`'s argument: "<gpio>", "<gpio> INV", "RGB<gpio>", "NONE", "DEFAULT" for the build's own), stores
+        that first: it applies at once and is kept over restarts and flashes that leave NVS alone."""
+        if setting is None:
+            r = self.command("LED?")
+            if not r.startswith("LED "):
+                raise SerialError(f"LED? -> {r!r}")
+            return r[4:]
+        r = self.command(f"LED PIN {setting}")
+        if not r.startswith("OK led="):
+            raise SerialError(f"LED PIN {setting} -> {r!r}")
+        return r[7:]
 
     def led_rgb(self, r, g, b):
         """`LED <r> <g> <b>` -> True if applied (RGB builds only; held until the next non-LED command)."""

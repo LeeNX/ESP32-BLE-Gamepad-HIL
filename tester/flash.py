@@ -547,6 +547,34 @@ def multislot(args, manifest, base, rec):
     return done(slot, action, "esptool", nbytes, wipe)
 
 
+ESPRESSIF_VID = 0x303A  # the C3's / S3's own USB port; a board's UART bridge has the bridge maker's (CP210x, CH34x)
+
+
+def console_hint(manifest, port, console_port=""):
+    """What to say when the bundle's console won't be on the port the board is plugged in by, else "". Only when the
+    manifest says where the console is, no separate console port was named, and the port's USB ID is known."""
+    console = manifest.get("console")
+    if not console or manifest["chip"] == "esp32" or (console_port and console_port != port):
+        return ""
+    try:
+        from serial.tools import list_ports
+    except ImportError:
+        return ""
+    real = os.path.realpath(port)
+    vid = next((p.vid for p in list_ports.comports() if os.path.realpath(p.device) == real), None)
+    if vid is None or (vid == ESPRESSIF_VID) == (console == "usb"):
+        return ""
+    if console == "uart":
+        return (
+            f"{port} is the chip's own USB port, and this bundle's console is on the UART pins: it will flash and then "
+            "not answer here. Use a desktop bundle (tester/fetch_release.py --desktop), or the board's UART port"
+        )
+    return (
+        f"{port} is a UART bridge, and this bundle's console is on the chip's own USB port: it will flash and then "
+        "not answer here. Move the cable to the USB port, or use a rig bundle (tester/fetch_release.py)"
+    )
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("bundle", type=pathlib.Path)
@@ -635,6 +663,9 @@ def main():
         if got != img["sha256"]:
             raise SystemExit(f"sha256 mismatch for {img['file']}: {got} != {img['sha256']}")
 
+    hint = console_hint(manifest, args.port, args.console_port)
+    if hint:
+        print(f"flash: WARNING: {hint}", file=sys.stderr)
     base = esptool_cmd() + ["--chip", chip, "--port", args.port, "--baud", str(baud)]
     rec = {
         "board": manifest["board"],

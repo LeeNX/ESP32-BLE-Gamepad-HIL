@@ -2,6 +2,8 @@
 # Assemble the release payload from an already-built bundles/ tree into dist/:
 #
 #   dist/esp32-ble-gamepad-hil-firmware-<tag>.tar.gz   firmware-bundles/ + golden/ + index.json + REPRODUCE.md
+#   dist/esp32-ble-gamepad-hil-desktop-firmware-<tag>.tar.gz   the same for the desktop builds (builder/build.sh
+#                                                      --desktop), when there is a desktop-bundles/ tree
 #   dist/esp32-ble-gamepad-hil-suite-<tag>.tar.gz      a standalone copy of the pytest suite
 #   dist/SHA256SUMS
 #
@@ -39,16 +41,18 @@ cp -r "$REPO/host" "$REPO/tester" "$stage/suite/"
 cp    "$REPO/conftest.py" "$REPO/pytest.ini" "$REPO/hil_config.toml" "$stage/suite/"
 find "$stage/suite" -name __pycache__ -type d -prune -exec rm -rf {} +
 
-python3 - "$TAG" "$RIG_SHA" "$LIB_REPO" "$LIB_SHA" "$LIB_DESCRIBE" > "$stage/index.json" <<'PY'
+write_index() {  # <bundle tree>: its index.json, on stdout
+python3 - "$TAG" "$RIG_SHA" "$LIB_REPO" "$LIB_SHA" "$LIB_DESCRIBE" "$1" <<'PY'
 import datetime as dt, json, pathlib, sys
-tag, rig_sha, lib_repo, lib_sha, lib_describe = sys.argv[1:6]
+tag, rig_sha, lib_repo, lib_sha, lib_describe, tree = sys.argv[1:7]
 bundles = []
 # matrix/ holds the bundles test-all.sh doesn't run (sinput); they ship too.
-root = pathlib.Path("bundles")
+root = pathlib.Path(tree)
 for m in sorted([*root.glob("*/manifest.json"), *root.glob("matrix/*/manifest.json")]):
     d = json.loads(m.read_text())
     bundles.append({k: d[k] for k in ("board", "chip", "profile", "pio_env",
                                       "lib_sha", "lib_describe")}
+                   | ({"console": d["console"]} if "console" in d else {})
                    | {"dir": str(m.parent.relative_to(root))})
 # Observer bundles (matrix/<board>-bp32obs-*) are Bluepad32 builds: their lib_sha is the Bluepad32 commit, not the
 # ESP32-BLE-Gamepad library's, so it gets its own provenance entry.
@@ -67,12 +71,37 @@ print(json.dumps({
     "bundles": bundles,
 }, indent=2))
 PY
+}
+write_index bundles > "$stage/index.json"
 
 fw="esp32-ble-gamepad-hil-firmware-${TAG}.tar.gz"
 suite="esp32-ble-gamepad-hil-suite-${TAG}.tar.gz"
 tar -C "$stage" -czf "$REPO/dist/$fw"    firmware-bundles golden index.json REPRODUCE.md
 tar -C "$stage" -czf "$REPO/dist/$suite" suite index.json REPRODUCE.md
-( cd "$REPO/dist" && sha256sum "$fw" "$suite" > SHA256SUMS )
+assets=("$fw" "$suite")
+if compgen -G "$REPO/desktop-bundles/*/manifest.json" >/dev/null; then
+  desktop="esp32-ble-gamepad-hil-desktop-firmware-${TAG}.tar.gz"
+  mkdir "$stage/desktop"
+  cp -r "$REPO/desktop-bundles" "$stage/desktop/firmware-bundles"
+  # Its relative links point into the repo, which the tarball doesn't have: make them links to this tag.
+  python3 - "$REPO/docs/desktop/firmware.md" "$TAG" > "$stage/desktop/README.md" <<'PY'
+import posixpath, re, sys
+
+path, tag = sys.argv[1:]
+base = f"https://github.com/LeeNX/ESP32-BLE-Gamepad-HIL/blob/{tag}/"
+
+
+def absolute(m):
+    return f"]({base}{posixpath.normpath('docs/desktop/' + m[1])}{m[2] or ''})"
+
+
+print(re.sub(r"\]\((?!https?:|#)([^)#\s]+)(#[^)\s]*)?\)", absolute, open(path, encoding="utf-8").read()), end="")
+PY
+  write_index desktop-bundles > "$stage/desktop/index.json"
+  tar -C "$stage/desktop" -czf "$REPO/dist/$desktop" firmware-bundles index.json README.md
+  assets+=("$desktop")
+fi
+( cd "$REPO/dist" && sha256sum "${assets[@]}" > SHA256SUMS )
 rm -rf "$stage"
 
 echo "== dist/"

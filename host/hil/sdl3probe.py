@@ -239,8 +239,11 @@ KNOWN = [
         "*",
         "fact:battery_at_open",
         "1 s in ('unknown', -1)",
-        "SDL learns the battery only from an input report after it opens the gamepad: the library sends none on"
-        " open, so it waits for input or the SInput heartbeat (60 s by default)",
+        "library before the report-on-open change (LeeNX/ESP32-BLE-Gamepad#375): SDL learns the battery only from an"
+        " input report after it opens the gamepad, and that library sends none on open, so it waits for input or the"
+        " SInput heartbeat (60 s by default)",
+        OLDER_LIBRARY,
+        "06d1548fdd69ee1395aa73faea2684af9cd39820",  # #375's own commit, so a build of its branch counts too
     ),
     # SDL's evdev backend reads sensors from a separate accelerometer input device (INPUT_PROP_ACCELEROMETER) whose
     # uniq (EVIOCGUNIQ) equals the gamepad node's. Under hid-generic there's no such device. The sinput driver makes one,

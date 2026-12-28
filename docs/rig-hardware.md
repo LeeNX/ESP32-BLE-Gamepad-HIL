@@ -10,6 +10,10 @@ until you wire one up and set its GPIO. See `firmware/src/hil_runner.cpp`
 | Activity | `HIL_LED_PIN` | Brief pulse (~30ms) on every serial command received. Explicit `LED ON`/`LED OFF` override — lets you check the wiring with `miniterm` alone, no BLE pairing needed. With an `RGB<gpio>` value it drives an RGB LED with state colours instead — see "RGB status LED" below. |
 | Connection | `HIL_CONN_LED_PIN` | Steady on while bonded+connected over BLE, off otherwise (mirrors `CONN?`). No serial override — it's state-driven, so verify it by actually pairing. |
 
+The activity LED can also be set on a running board, with no rebuild: `LED PIN <gpio> [INV]` or `LED PIN RGB<gpio>` on
+the console ([desktop/firmware.md](desktop/firmware.md#4-set-the-led-optional)). It is stored on the board and wins over
+the build's. The rig's boards use the build setting below, which also reaches the observer firmware.
+
 Setting the GPIO for either one is a config/env change, not a firmware edit —
 see hil_config.toml `[board.*].led_pin` / `.conn_led_pin`, or an env var (the
 latter wins, no config edit needed — handy from a CI runner: a GitHub Actions
@@ -212,8 +216,8 @@ timing requirement that would rule out an otherwise-ordinary GPIO.
 
 ## Why "default not wired up" matters
 
-Both LEDs compile out to no-ops (`ledSetup()`/`ledPulse()`/`ledService()` and
-their `connLed*` equivalents become empty functions) when their macro is
-undefined, and `LED ON`/`OFF` falls back to `ERR unsupported`. So this code
-is safe to carry on every board, every fork, every CI build — it costs
-nothing until someone actually solders an LED and sets its GPIO.
+With no GPIO set the firmware drives no pin: the connection LED's code compiles
+out (`connLed*`), the activity LED's returns at once, and `LED ON`/`OFF` replies
+`ERR unsupported`. So it's safe on every board, every fork and every CI build
+until someone sets a GPIO. `LED PIN` refuses the pins that would hang the board
+or cut off its console.

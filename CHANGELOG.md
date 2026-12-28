@@ -20,6 +20,17 @@ What a bump means:
 
 ### Added
 
+- **Ready-made desktop firmware in every release** (`…-desktop-firmware-vX.Y.Z.tar.gz`): `default`, `specials` and
+  `sinput` for each board, named `HILdev <board>`, with the C3 and S3 console on the chip's own USB port, so a desk board
+  needs no build of its own. `tester/fetch_release.py --desktop` fetches it, and
+  [docs/desktop/firmware.md](docs/desktop/firmware.md) says how to pick, flash and check one. The rig doesn't run these.
+- **"Desktop firmware" workflow** (`desktop-firmware.yml`): builds them by hand for any profile and library branch, on
+  GitHub's runners. Locally: `builder/build.sh --desktop`.
+- **`LED PIN <gpio> [INV]`, `LED PIN RGB<gpio>`, `LED PIN NONE|DEFAULT`**: the activity LED is a setting stored on the
+  board, so one prebuilt image fits boards with different LEDs, including one wired the other way round. The build's
+  `HIL_LED_PIN` is now its default. `LED?` ends in `inv` for the latter; `SETTINGS?` adds `led=` and `led_stored=`.
+- **`tester/flash.py` warns** when a C3 or S3 bundle's console won't be on the port it is flashed through; a bundle's
+  manifest says where it is (`console`).
 - **Desktop suite: special buttons through SDL** (`-m sdl`, macOS). `test_each_special_is_its_own_button` presses each
   special of a `specials` / `maxfeat` board and checks that SDL shows it as a button of its own; `menu` is pinned as
   the one SDL doesn't show.
@@ -37,6 +48,8 @@ What a bump means:
   the button, axis and rumble tests skipped, and the raw HID ones could open another board bonded to the same host. The
   ID now comes from the board (`CONFIG?`), buttons are checked in SInput's order (`-m latency` too), a new test
   covers the d-pad, and the `CONFIG?` layout check has a `sinput` entry.
+- **SDL's battery at open is no longer a known gap on a library that has the fix** (ESP32-BLE-Gamepad#375). If it
+  comes back there, `test_battery_known_soon_after_open` fails; an older library still gets the known reason.
 - **The release notes no longer call a Windows desktop host a Mac** (`.github/workflows/release.yml`), in the idle soak
   and desktop runs sections.
 - **A Windows host's line in "Desktop runs" gives its OS and SDL** (`host/hil/desktopruns.py`), as a Mac's does. The

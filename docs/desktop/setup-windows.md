@@ -13,11 +13,11 @@ Part of the [desktop tester](../../desktop/README.md) docs. Commands run from `d
 talk to it on the cable you use:
 
 - **An esp32dev** talks through its USB-serial bridge: any bundle works, a release's included. Nothing to do first.
-- **A C3 or S3 on its USB-C port** needs a USB-console build, and no release has one. Flash one before you connect
-  it to the PC, from a machine that builds ([hardware.md](hardware.md#a-c3-or-s3-on-its-usb-c-port)); copy that
-  bundle into `bundles\` too, for re-flashing. A release build flashes fine over USB-C, but then goes silent on it.
-- **A C3 or S3 with a release build** talks on its UART pins instead (UART0; on the C3, GPIO21 TX / GPIO20 RX):
-  wire a 3.3 V USB-serial adapter to them and GND. Flash over USB-C (`.venv\Scripts\python ..\tester\flash.py
+- **A C3 or S3 on its USB-C port** needs a USB-console build: a release's desktop bundle, from v0.18.0's successor on
+  (`fetch_release.py --desktop`, below). Until that release is out, take one from the "Desktop firmware" workflow or
+  build it on another machine ([firmware.md](firmware.md)) and copy it into `bundles\`.
+- **A C3 or S3 with a rig bundle** (a release's plain firmware) flashes over USB-C and then talks on its UART pins
+  (UART0; on the C3, GPIO21 TX / GPIO20 RX): wire a 3.3 V USB-serial adapter to them and GND. Flash over USB-C (`.venv\Scripts\python ..\tester\flash.py
   <bundle> --port <USB-C COM> --console-port <adapter COM>`), then give the suite the adapter's port (`pytest --port=<adapter COM>`), the rig's
   layout.
 
@@ -35,10 +35,12 @@ Get-PnpDevice -Class Ports -PresentOnly            # the board's COM port: look 
 
 # a bundle for the board: the latest release's (checked against SHA256SUMS, into ..\bundles\<tag>\),
 # or one you build (hardware.md); then the serial-only tests, which need no pairing
-.venv\Scripts\python ..\tester\fetch_release.py --board esp32dev
+# (for a C3 or S3, put esp32c3 or esp32s3 in place of esp32dev, here and in the name below)
+.venv\Scripts\python ..\tester\fetch_release.py --desktop --board esp32dev      # releases after v0.18.0
 .venv\Scripts\python ..\tester\flash.py <bundle> --port COM5
-# a release bundle advertises as "HILpad esp32dev", like the rig's boards: rename yours on the console, then
-# check with NAME? (miniterm: .venv\Scripts\python -m serial.tools.miniterm COM5 115200, then type NAME HILwin esp32dev)
+# it advertises as "HILdev esp32dev". Two boards of one kind on this PC: give each its own name before pairing, or
+# the tests can't tell them apart. Naming it, and setting its LED: ..\docs\desktop\firmware.md
+# (miniterm: .venv\Scripts\python -m serial.tools.miniterm COM5 115200, then type NAME HILwin esp32dev)
 .venv\Scripts\pytest -m serial_only --no-flash --port=COM5 --profile=<the bundle's profile>
 
 # pair once by hand: Settings > Bluetooth & devices > Add device > Bluetooth > the name pair-assist prints

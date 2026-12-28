@@ -14,8 +14,9 @@ git clone https://github.com/LeeNX/ESP32-BLE-Gamepad-HIL.git && cd ESP32-BLE-Gam
 python3.13 -m venv .venv && .venv/bin/pip install -r requirements.txt
 ls /dev/cu.usb*                        # the board's port
 
-# a bundle for the board: a release's firmware tarball, or one you build (hardware.md);
+# a bundle for the board: the release's desktop build (firmware.md), or one you build (hardware.md);
 # then the serial-only tests, which need no pairing
+.venv/bin/python ../tester/fetch_release.py --desktop --board esp32dev
 .venv/bin/python ../tester/flash.py <bundle> --port /dev/cu.usbserial-110
 .venv/bin/pytest -m serial_only --no-flash --port=/dev/cu.usbserial-110 --profile=<the bundle's profile>
 

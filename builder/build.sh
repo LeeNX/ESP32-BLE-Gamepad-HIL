@@ -7,6 +7,8 @@
 #   LIB_REF=some-branch builder/build.sh               # check the library out first
 #   builder/build.sh --boards "esp32dev" --profiles "default specials"
 #   PUSH=1 builder/build.sh                            # also rsync bundles to [tester].ssh_host
+#   builder/build.sh --desktop --boards "esp32c3"       # for a desk board: console on a C3's or S3's own USB port,
+#                                                      # named "HILdev <board>" (docs/desktop/firmware.md)
 #   HIL_LED_PIN_ESP32DEV=2 builder/build.sh             # activity LED for one board, no config edit
 #   HIL_CONN_LED_PIN_ESP32DEV=4 builder/build.sh        # connection LED, same idea
 #   HIL_LED_PIN_ESP32S3=RGB48 builder/build.sh          # RGB (WS2812) activity LED -- docs/rig-hardware.md
@@ -33,12 +35,14 @@ OUT_ROOT=${HIL_BUNDLES:-$REPO/bundles}
 # "HILdev <board>" for the local profile).
 DEVICE_NAME=${HIL_DEVICE_NAME:-$(cfg rig.local_device_name)}
 
+DESKTOP=0
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --boards) BOARDS=($2); shift 2 ;;
     --profiles) PROFILES=($2); shift 2 ;;
     --name) DEVICE_NAME=$2; shift 2 ;;
     --out) OUT_ROOT=$2; shift 2 ;;
+    --desktop) DESKTOP=1; shift ;;
     *) echo "unknown arg: $1" >&2; exit 2 ;;
   esac
 done
@@ -117,6 +121,25 @@ for board in "${BOARDS[@]}"; do
   [[ -n "$LED_GPIO" ]] && board_flags="$board_flags -DHIL_LED_PIN=$LED_GPIO"
   [[ "$LED_RGB" == 1 ]] && board_flags="$board_flags -DHIL_LED_RGB"
   [[ -n "$CONN_LED_GPIO" ]] && board_flags="$board_flags -DHIL_CONN_LED_PIN=$CONN_LED_GPIO"
+  name=$DEVICE_NAME
+  # Where the console is, for the manifest: USB when the caller's own flags put it there (docs/desktop/hardware.md).
+  console=uart
+  [[ $chip != esp32 && $board_flags == *ARDUINO_USB_CDC_ON_BOOT=1* ]] && console=usb
+  bundle_args=(--console "$console")
+  if [[ $DESKTOP == 1 ]]; then
+    # A desk board: the console where its USB cable is. The C3 and S3 have USB of their own (Serial on the USB-Serial/
+    # JTAG port instead of UART0); the classic ESP32 only has its board's UART bridge.
+    if [[ $chip != esp32 ]]; then
+      console=usb
+      board_flags="$board_flags -DARDUINO_USB_MODE=1 -DARDUINO_USB_CDC_ON_BOOT=1"
+    fi
+    if [[ -z $name ]]; then
+      name="HILdev $board"
+      board_flags="$board_flags -DHIL_DEVICE_NAME='\"$name\"'"
+    fi
+    bundle_args=(--console "$console" --name-suffix desktop)
+    echo "== $board desktop build: console on $console, named $name"
+  fi
   for profile in "${PROFILES[@]}"; do
     env="${board}$(profile_suffix "$profile")"
     echo "== build $env  (board=$board chip=$chip profile=$profile)"
@@ -128,12 +151,12 @@ for board in "${BOARDS[@]}"; do
     # `sinput` bundles are for the SInput / matrix runners (tester/sinput_hil.py, tester/bp32_hil.py), not the
     # BlueZ pytest suite: they go under matrix/, which test-all.sh skips (no manifest.json at that level).
     out_root=$OUT_ROOT
-    [[ $profile == sinput ]] && out_root=$OUT_ROOT/matrix
+    [[ $profile == sinput && $DESKTOP == 0 ]] && out_root=$OUT_ROOT/matrix
     python3 builder/make_bundle.py \
       --build-dir "$REPO/firmware/.pio/build/$env" \
       --idedata "$ide" --env "$env" --profile "$profile" \
       --board "$board" --chip "$chip" --lib-dir "$LIB_DIR" --out-root "$out_root" \
-      --device-name "$DEVICE_NAME"
+      --device-name "$name" ${bundle_args[@]+"${bundle_args[@]}"}
     rm -f "$ide"
   done
 done
