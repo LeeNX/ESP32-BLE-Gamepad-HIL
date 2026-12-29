@@ -170,8 +170,8 @@ HIL_PORT=/dev/cu.usbserial-1120 .venv/bin/python unattended.py --soak --watch --
 ```
 
 Each cycle moves button 1, then the first axis, then the last hat, and then rests until the next one. Every fifth
-cycle reconnects the board, so it can leave the page for a moment. The agents' own soaks never share the board. On
-Windows hidapi always shares it: its input shows during any soak, `--watch` or not.
+cycle reconnects the board, so it can leave the page for a moment. The agents' own soaks never use
+`--watch`, so on a Mac they hide the board. On Windows hidapi always shares it: its input shows during any soak.
 
 Windows has a tester of its own: run `joy.cpl`, pick the board, then Properties. It draws the first 32 buttons only.
 
