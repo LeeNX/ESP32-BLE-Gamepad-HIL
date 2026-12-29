@@ -6,7 +6,7 @@ that takes turns with it ([remote-ble-host.md](remote-ble-host.md)), and a Mac (
 
 | | Suite run | Soak session |
 |---|---|---|
-| What it runs | the whole pytest suite once: HID layout, SDL, GATT, battery, reports, the profile's own checks | one short cycle, repeated about once a minute for the session: 60 min by default from `tester/soak-scheduler.sh` (`SOAK_RUN_MIN`), 15 from `tester/idle-soak.sh` run by hand (`--run-min`), 30 on a Mac (`--soak-min`) |
+| What it runs | the whole pytest suite once: HID layout, SDL, GATT, battery, reports, the profile's own checks | one short cycle, repeated about once a minute (every 15 s at a desktop's [harder levels](desktop/unattended.md#how-hard-a-soak-works-the-board)) for the session: 60 min by default from `tester/soak-scheduler.sh` (`SOAK_RUN_MIN`), 15 from `tester/idle-soak.sh` run by hand (`--run-min`), 30 on a Mac (`--soak-min`) |
 | Each test or cycle | pass, fail or skip, with the reason | paced button / axis / hat input timed to the host, a `STATS?` sample (heap, uptime, links), a battery level read back, the Output / Feature round trip on a profile that has them, an idle wait on the open link, and a kept-bond reconnect every few cycles where the host can do one |
 | Result | JUnit XML, `observations.json`; on a Mac one line in `runs.jsonl` | `session.json` and `soak.csv` (a row per cycle), `summary.md`; filed into day records by `host/hil/soak.py` |
 | Read as | pass / fail per test | trends: heap and lowest heap, latency p50 / p99, dropped events, link drops, reconnects, board temperature, the host's `bluetoothd` memory, card writes |

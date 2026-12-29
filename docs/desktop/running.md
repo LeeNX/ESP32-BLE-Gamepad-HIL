@@ -148,3 +148,25 @@ descriptor and SDL treats the board as a plain joystick.
 First run, 2026-12-16 (esp32dev, `sinput` from v0.13.0, SDL 3.4.22, macOS 27.2): 26 passed and 1 xfailed in 14 s.
 The xfail is the rig's known released trigger, which reads 16383. The battery, a known gap on the rig, reaches SDL
 here as `charging 77`, once an input report arrives after SDL opens the gamepad.
+
+## Watch a board in a browser
+
+A gamepad tester page such as <https://hardwaretester.com/gamepad> shows what the board sends. Keep its tab in front:
+browsers only pass gamepad input to the page you're looking at, and list a gamepad after its first press. Then send
+commands over serial (`PRESS 1`, `RELEASE 1`, `AXIS x 16384`, `HAT 1 3`;
+[serial-protocol.md](../serial-protocol.md)) while no test is using the board.
+
+**On a Mac, a soak hides its board from browsers and games** for the whole session, and the suite does during the tests
+that read raw HID reports. hidapi opens the gamepad for itself alone there, so its input reaches only the test. The
+board is fine: its LED blinks with every command. Other boards stay visible. hidapi has no such setting on Windows, so
+a board should stay visible there during a soak (not checked yet).
+
+What looks wrong on such a page but isn't:
+
+- **Sticks resting in the top-left corner (-1).** The `default` profile's axes run from 0 to 32767 and rest at 0. The
+  middle is 16384. `specials` and `sinput` run from negative to positive and rest in the middle.
+- **"Unknown Gamepad" on Windows**: Windows doesn't pass the board's name on.
+- **Fewer controls than the board has.** Chrome on Windows showed 32 of the `default` profile's 64 buttons, 7 of its 8
+  axes and one of its 4 hats.
+- **A hat axis at 1227133568** in Chrome on Windows: a centred hat. The hats send 0 for centred, just below their range
+  of 1 to 8, and that number is what scaling it as an unsigned value gives.

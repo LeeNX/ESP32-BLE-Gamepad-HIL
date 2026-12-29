@@ -76,6 +76,7 @@ import time
 HERE = pathlib.Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "host"))
 import hostos  # noqa: E402 -- desktop/, beside this script
+import soaklevels  # noqa: E402
 
 from hil.serialdev import SerialDev, SerialError  # noqa: E402
 
@@ -401,12 +402,40 @@ def soak_due(port, gap_min):
     return not m.exists() or time.time() - m.stat().st_mtime >= gap_min * 60
 
 
+def soaks_done(port):
+    """How many sessions ran on `port`: the marker's content (empty from before the levels: 0)."""
+    try:
+        return int(soak_marker(port).read_text() or 0)
+    except (OSError, ValueError):
+        return 0
+
+
+def soak_env(level, port):
+    """(the level's name, its environment) for a session starting now. `level`: --soak-level, else by the hour."""
+    own = [v for v in soaklevels.ENV.values() if os.environ.get(v, "").strip()]
+    if not level and own:
+        return f"own pace ({', '.join(own)})", {}
+    if not level:
+        level = soaklevels.pick(
+            os.environ.get("HIL_SOAK_LEVELS", "").strip() or soaklevels.SCHEDULE,
+            time.localtime().tm_hour,
+            soaks_done(port),
+            int(os.environ.get("HIL_SOAK_LIGHT_EVERY", "").strip() or soaklevels.LIGHT_EVERY),
+        )
+    return level, soaklevels.env(level)
+
+
 def soak(a, lock):
     """One soak session on a.port (`lock`: the run lock, held by the pytest child too, as in main()). Returns the exit code: 0 for a session that ran (or had nothing to soak), 1 if it
     failed (the board restarted, an error), 2 if the board didn't answer."""
+    try:
+        level, pace = soak_env(a.soak_level, a.port)
+    except ValueError as e:
+        log(f"soak: {e}")
+        return 2
     started = datetime.datetime.now(datetime.timezone.utc)
     awake = hostos.keep_awake()
-    out = None
+    out, cycles = None, 0
     try:
         try:
             d = SerialDev(a.port)
@@ -441,7 +470,9 @@ def soak(a, lock):
             "desktop": True,
         }
         (out / "session.json").write_text(json.dumps(meta, indent=2) + "\n")
-        log(f"soak: {name} ({cfg.get('profile')}) on {a.port}, {a.soak_min:g} min: {out.name}")
+        log(
+            f"soak: {name} ({cfg.get('profile')}) on {a.port}, {a.soak_min:g} min, level {level}: {out.name}"
+        )
         cmd = [
             sys.executable,
             "-m",
@@ -457,7 +488,7 @@ def soak(a, lock):
             "-s",  # the [soak] lines (the HID device, each cycle, what a drop read instead) go to pytest.log
         ]
         env = dict(
-            os.environ,
+            {**os.environ, **pace},
             HIL_SOAK_DIR=str(out),
             HIL_SOAK_RUNS="1",
             HIL_SOAK_RUN_S=str(round(a.soak_min * 60)),
@@ -496,7 +527,9 @@ def soak(a, lock):
         return 0 if rc == 0 else 1
     finally:
         awake.stop()
-        soak_marker(a.port).touch()
+        # Its time is when this attempt ended (--soak-gap), its content the sessions that ran (soaklevels: every
+        # N-th is light).
+        soak_marker(a.port).write_text(str(soaks_done(a.port) + bool(cycles)))
         if out is not None:
             ship_and_log()
 
@@ -686,6 +719,11 @@ def main(argv=None):
         default=float(os.environ.get("HIL_UNATTENDED_SOAK_GAP_MIN", 30)),
         help="minutes from the end of this port's last soak to its next, so the other boards' agents get a turn "
         "(default 30, $HIL_UNATTENDED_SOAK_GAP_MIN)",
+    )
+    ap.add_argument(
+        "--soak-level",
+        choices=list(soaklevels.LEVELS),
+        help="how hard a soak works the board (default: by the hour, $HIL_SOAK_LEVELS; soaklevels.py)",
     )
     ap.add_argument("--force", action="store_true", help="skip the idle and cooldown checks")
     ap.add_argument(
