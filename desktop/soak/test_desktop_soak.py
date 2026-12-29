@@ -40,15 +40,17 @@ which macOS needs, and the session doesn't stop for someone at the computer.
 
 import os
 import pathlib
+import random
 import socket
 import time
 
 import hidgamepad
 import hostos
 import pytest
+import soakplay
 from hidgamepad import drain, read_after
 
-from hil import soakcycle
+from hil import sinput_bits, soakcycle
 from hil.serialdev import ConnectionTimeoutError, SerialError
 
 WATCH = soakcycle.env("HIL_SOAK_WATCH", 0) != 0
@@ -72,15 +74,15 @@ def preempt():
         raise soakcycle.Preempted(f"{hostos.MACHINE} is in use (input {idle:.0f} s ago)")
 
 
-def _stim(kind, cfg):
-    """The command for transition i of one input kind: as the rig's hil/latency.py sends them."""
+def _stim(kind, cfg, which):
+    """The command for transition i of one input kind on control `which`: as the rig's hil/latency.py sends them."""
     if kind == "button":
-        return lambda i: "TPRESS 1" if i % 2 == 0 else "TRELEASE 1"
+        return lambda i: f"{'TPRESS' if i % 2 == 0 else 'TRELEASE'} {which}"
     if kind == "axis":
         lo, hi = cfg["axesMin"], cfg["axesMax"]
         a, b = lo + (hi - lo) // 5, hi - (hi - lo) // 5
-        return lambda i: f"AXIS {cfg['axes'][0]} {b if i % 2 else a}"
-    return lambda i: f"HAT {cfg['hats']} {1 if i % 2 else 5}"
+        return lambda i: f"AXIS {which} {b if i % 2 else a}"
+    return lambda i: f"HAT {which} {1 if i % 2 else 5}"
 
 
 # The library's generic report (BleGamepad::sendGenericReport), after the report ID: the button bytes, one byte of
@@ -89,8 +91,8 @@ def _stim(kind, cfg):
 # accelerometer fields. RSIZE? gives the report's size, which a layout worked out from CONFIG? must match.
 LIBRARY_AXIS_ORDER = ("x", "y", "z", "rz", "rx", "ry", "s1", "s2")
 # SInput's input report (BleSInput.h's SINPUT_IN_IDX_*, +1 for the report ID): left x/y, right x, left trigger, as
-# the suite's SDL steps map them (AXIS x -> leftx, z -> rightx, rx -> lefttrigger); the hat is the d-pad's bits.
-SINPUT_AXIS_AT = {"x": 7, "y": 9, "z": 11, "rx": 15}
+# the suite's SDL steps map them (AXIS x -> leftx, z -> rightx, rx -> lefttrigger), and right y, right trigger; the hat is the d-pad's bits.
+SINPUT_AXIS_AT = {"x": 7, "y": 9, "z": 11, "rz": 13, "rx": 15, "ry": 17}
 SINPUT_DPAD = (3, 1, 0xF0)
 
 
@@ -106,6 +108,8 @@ def report_format(cfg, report_size=None):
     fields    per input kind the soak drives, (first byte, length, mask or None) of the control it stimulates: the
               axis CONFIG? lists first, and hat number `hats` (as _stim sends them); None when it can't be told,
               and a change anywhere in the report (outside `ignore`) counts, as `fields_why` says
+    at        every control's place, {(kind, which): (first byte, length, mask or None)}, for taking them in turn
+              (pick) and for the play (DesktopLink.play); without it (a layout not known) only the first ones are used
     The library's own layout uses CONFIG?'s reportId, button 1 at byte 1 bit 0, its fields worked out from CONFIG?
     and checked against `report_size` (RSIZE?'s report). SInput has its own (the library's BleSInput.h, whose
     payload indices are hidapi's minus 1): Input Report 0x01 whatever CONFIG? says, buttons_0 at byte 3 with South
@@ -127,9 +131,22 @@ def report_format(cfg, report_size=None):
             "ignore": (19, 20, 21, 22),
             "fields": fields,
             "fields_why": why,
+            "at": {
+                **{
+                    ("button", n): (sinput_bits.FIELD_BYTE + bit // 8, 1, 1 << bit % 8)
+                    for n, bit in sinput_bits.LIB_BIT.items()
+                    if n <= cfg.get("buttons", 0)
+                },
+                **{
+                    ("axis", a): (SINPUT_AXIS_AT[a], 2, None)
+                    for a in cfg.get("axes") or []
+                    if a in SINPUT_AXIS_AT
+                },
+                **({("hat", 1): SINPUT_DPAD} if hats else {}),
+            },
         }
     rid = int(cfg["_raw"].split("reportId=")[1].split(" ")[0])
-    fmt = {"layout": "library", "rid": rid, "button": (1, 0x01), "ignore": ()}
+    fmt = {"layout": "library", "rid": rid, "button": (1, 0x01), "ignore": (), "at": {}}
     off = 1 + (cfg.get("buttons", 0) + 7) // 8 + (1 if _names(cfg.get("special")) else 0)
     enabled = [a for a in LIBRARY_AXIS_ORDER if a in (cfg.get("axes") or [])]
     axis_at = {a: off + 2 * i for i, a in enumerate(enabled)}
@@ -151,6 +168,14 @@ def report_format(cfg, report_size=None):
             "hat": (hats_at, 1, None) if hats else None,
         }
         fmt["fields_why"] = ""
+        fmt["at"] = {
+            **{
+                ("button", n): (1 + (n - 1) // 8, 1, 1 << (n - 1) % 8)
+                for n in range(1, cfg.get("buttons", 0) + 1)
+            },
+            **{("axis", a): (at, 2, None) for a, at in axis_at.items()},
+            **{("hat", k): (hats_at + hats - k, 1, None) for k in range(1, hats + 1)},
+        }
     return fmt
 
 
@@ -177,8 +202,47 @@ def changed(fmt, kind, r, prev):
     return _field(f, r) != _field(f, prev)
 
 
+# The d-pad's bits in SInput's report for HAT's 1..8, up and then clockwise (0: centred).
+DPAD = {0: 0x00, 1: 0x10, 2: 0x90, 3: 0x80, 4: 0xA0, 5: 0x20, 6: 0x60, 7: 0x40, 8: 0x50}
+
+
+def pick(cfg, fmt, cycle):
+    """The controls a cycle's timed part uses, by kind: button 1, the first axis and the last hat in cycle 1, then each
+    cycle the next of each. Only those whose place in the report is known."""
+    at, out, i = fmt["at"], {}, cycle - 1
+    for kind, first, every in (
+        ("button", 1, range(1, cfg.get("buttons", 0) + 1)),
+        ("axis", (cfg.get("axes") or [None])[0], cfg.get("axes") or []),
+        ("hat", cfg.get("hats") or None, range(cfg.get("hats") or 0, 0, -1)),
+    ):
+        known = [w for w in every if (kind, w) in at]
+        out[kind] = known[i % len(known)] if known else first
+    return out
+
+
+def aim(fmt, picked):
+    """`fmt` reading the picked controls."""
+    at, fields = fmt["at"], dict(fmt["fields"])
+    for kind in ("axis", "hat"):
+        if (kind, picked[kind]) in at:
+            fields[kind] = at[kind, picked[kind]]
+    b = at.get(("button", picked["button"]))
+    return {**fmt, "fields": fields, "button": (b[0], b[2]) if b else fmt["button"]}
+
+
+def value_at(fmt, control, r):
+    """What report `r` says control (kind, which) is, in the serial commands' numbers."""
+    start, n, mask = fmt["at"][control]
+    if control[0] == "axis":
+        return int.from_bytes(r[start : start + n], "little", signed=True)
+    v = r[start] if mask is None else r[start] & mask
+    if control[0] == "button":
+        return int(bool(v))
+    return {bits: d for d, bits in DPAD.items()}.get(v, -1) if mask is not None else v
+
+
 def button_down(fmt, r):
-    """True if `r` is the gamepad report with button 1 down, False if up, None if it isn't the gamepad report."""
+    """True if `r` is the gamepad report with the button `fmt` reads (button 1, or aim()'s) down, False if up, None if it isn't the gamepad report."""
     byte, mask = fmt["button"]
     if not r or r[0] != fmt["rid"] or len(r) <= byte:
         return None
@@ -224,6 +288,7 @@ class DesktopLink:
         # Checked before each burst of input too, not only in the idle wait: someone back at the Mac gets no more
         # gamepad input than one input kind's samples (a few seconds).
         self.preempt = preempt
+        self.picked = pick(dut.config(), self.fmt, 1)
         self.last = {}  # report ID -> the last input report seen with it
         self.stale = (
             False  # a read on the HID handle failed: reopen it, even if the link is (back) up
@@ -277,8 +342,8 @@ class DesktopLink:
     def latency(self, dut, kind, cfg, n, settle=0.03, timeout_s=1.5, budget_s=None):
         # From the call, so the waits below count too.
         stop = None if budget_s is None else time.monotonic() + budget_s
-        line = _stim(kind, cfg)
-        fmt = self.fmt
+        line = _stim(kind, cfg, self.picked[kind])
+        fmt = aim(self.fmt, self.picked)
         e2e, dropped = [], 0
         d = self.diag.setdefault(
             kind, {"samples": 0, "dropped": 0, "read_while_dropped": {}, "last_report": None}
@@ -328,6 +393,8 @@ class DesktopLink:
             if got is None:
                 dropped += 1
                 d["dropped"] += 1
+                by = d.setdefault("dropped_by", {})
+                by[str(self.picked[kind])] = by.get(str(self.picked[kind]), 0) + 1
                 seen = d["read_while_dropped"]
                 for r in read:
                     seen[str(r[0])] = seen.get(str(r[0]), 0) + 1
@@ -336,6 +403,12 @@ class DesktopLink:
                 continue
             e2e.append((got - t0) * 1000)
             time.sleep(settle)
+        # Back to rest before the next kind starts: left at its last value, a stick looks stuck in a browser meanwhile.
+        # The next kind's quiet() reads this report. A button is up already (an even count).
+        if kind == "axis":
+            dut.axis(self.picked[kind], soakplay.rest(cfg)[self.picked[kind]])
+        elif kind == "hat":
+            dut.hat(self.picked[kind], 0)
         if dropped:
             print(
                 f"[soak] {kind}: {dropped}/{sent} dropped; read meanwhile, by report ID: "
@@ -349,6 +422,110 @@ class DesktopLink:
             "dropped": dropped,
             "e2e": {"n": len(s), "p50": pct(50), "p99": pct(99)} if s else {"n": 0},
         }
+
+    def pick(self, cfg, cycle):
+        """Take the next control of each kind for this cycle's timed part; returns them by kind."""
+        self.picked = pick(cfg, self.fmt, cycle)
+        return self.picked
+
+    def rest(self, dut, cfg):
+        """RESET, then the sticks to the middle and the triggers let go, where RESET's 0 isn't that."""
+        dut.reset()
+        for axis, v in soakplay.rest(cfg).items():
+            if v:
+                dut.axis(axis, v)
+
+    def play(self, dut, cfg, secs, seed):
+        """Move the board like someone playing for `secs` (soakplay.py): Tracker's result, or None on a profile whose
+        report layout isn't known. The board is at rest before and after."""
+        if not self.fmt["at"]:
+            return None
+        at = soakplay.scenes(cfg, random.Random(seed), secs)
+        watch = list(at(0.0))
+        rid = self.fmt["rid"]
+
+        def state(r):
+            return {c: value_at(self.fmt, c, r) for c in watch}
+
+        self.preempt()
+        self.drain()
+        # A report must show everything at rest first. RESET sends one even when nothing changes.
+        middle = soakplay.rest(cfg)
+        rest = {c: middle[c[1]] if c[0] == "axis" else 0 for c in watch}
+        self.last.pop(rid, None)
+        for _ in range(3):
+            self.rest(dut, cfg)
+            self.quiet()
+            if rid in self.last and state(self.last[rid]) == rest:
+                break
+        else:
+            seen = state(self.last[rid]) if rid in self.last else "no input report"
+            print(f"[soak] play: skipped, not at rest after 3 RESETs: {seen}")
+            return None
+        track = soakplay.Tracker(rest)
+
+        def read(until):
+            """Every report that comes before `until`; at least what is waiting already."""
+            while True:
+                left = int((until - time.monotonic()) * 1000)
+                r = self._read(max(0, left))
+                if r is not None and r[0] == rid:
+                    track.got(state(r), time.perf_counter())
+                elif r is None and time.monotonic() >= until - 0.001:
+                    return
+
+        def send(line, changes, control):
+            track.sent(changes, time.perf_counter(), control)
+            dut.send(line, flush=False)
+            try:
+                answer = dut.reply(line)
+            except SerialError:
+                answer = dut.command(
+                    line
+                )  # again, on a resynced line: setting the same state twice is harmless
+            if answer != "OK":
+                raise SerialError(f"{line!r} -> {answer!r} during the play")
+            read(0)  # what's waiting: macOS keeps only the last 30 reports nobody read
+            full = (
+                time.monotonic() + 0.25
+            )  # not for ever: the last ones may be lost, and only a later one shows it
+            while track.waiting() >= soakplay.ON_THE_WAY and time.monotonic() < full:
+                read(time.monotonic() + 0.002)
+
+        self.h.set_nonblocking(True)
+        try:
+            t0 = checked = time.monotonic()
+            while (now := time.monotonic()) - t0 < secs:
+                if now - checked > 1:
+                    self.preempt()
+                    checked = now
+                for c, v in at(now - t0).items():
+                    if track.now[c] != v:
+                        send(soakplay.command(c, v), {c: v}, ":".join(map(str, c)))
+                read(now + soakplay.FRAME_S)
+            for c in watch:  # let go of everything
+                if track.now[c] != rest[c]:
+                    send(soakplay.command(c, rest[c]), {c: rest[c]}, ":".join(map(str, c)))
+            end = time.monotonic() + 1.5
+            while not track.done() and time.monotonic() < end:
+                read(min(end, time.monotonic() + 0.05))
+        except BaseException:
+            try:
+                self.rest(dut, cfg)  # nothing left pressed for whoever is at the computer
+            except SerialError:
+                pass
+            raise
+        finally:
+            self.h.set_nonblocking(False)
+        out = track.result()
+        d = self.diag.setdefault("play", {"inputs": 0, "missed": 0, "extra": 0, "missed_by": {}})
+        for k in ("inputs", "missed", "extra"):
+            d[k] += out[k]
+        for c, n in track.missed_by.items():
+            d["missed_by"][c] = d["missed_by"].get(c, 0) + n
+        if out["missed"] or out["extra"] or not out["rest"]:
+            print(f"[soak] play: {out}; missed by control: {track.missed_by}; seed {seed!r}")
+        return out
 
     def recover(self, preempt):
         """Wait for macOS to bring the bonded link back (it does that by itself), then reopen the HID device."""

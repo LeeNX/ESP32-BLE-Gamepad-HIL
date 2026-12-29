@@ -151,9 +151,14 @@ here as `charging 77`, once an input report arrives after SDL opens the gamepad.
 
 ## Watch a board in a browser
 
-A gamepad tester page such as <https://hardwaretester.com/gamepad> shows what the board sends. Keep its tab in front:
-browsers only pass gamepad input to the page you're looking at, and list a gamepad after its first press. Then send
-commands over serial (`PRESS 1`, `RELEASE 1`, `AXIS x 16384`, `HAT 1 3`;
+A gamepad tester page shows what the board sends. Two that work:
+
+- <https://gamepad-tester.net>: the nicer one to watch a soak on. It draws a controller with moving sticks, a circle per
+  stick with its path if you want it ("Show Paths"), and the history of button presses.
+- <https://hardwaretester.com/gamepad>: plain numbers for every axis and button.
+
+Keep its tab in front: browsers only pass gamepad input to the page you're looking at, and list a gamepad after its
+first press. Then send commands over serial (`PRESS 1`, `RELEASE 1`, `AXIS x 16384`, `HAT 1 3`;
 [serial-protocol.md](../serial-protocol.md)) while no test is using the board. `HAT` needs a profile with a hat:
 `specials`, `minimal` and `maxbtn` have none and answer `ERR disabled`.
 
@@ -169,8 +174,10 @@ keyboard or mouse. From `desktop/`, with the board linked:
 HIL_PORT=/dev/cu.usbserial-1120 .venv/bin/python unattended.py --soak --watch --soak-min 5 --soak-level peak
 ```
 
-Each cycle moves button 1, then the first axis, then the last hat, and then rests until the next one. Every fifth
-cycle reconnects the board, so it can leave the page for a moment. The agents' own soaks never use
+Each cycle has a timed part (one button, then one axis, then one hat, the next ones each cycle), 8 s of play, and a
+short rest with every axis in the middle. The play is what to watch: sticks in circles and figures of eight, the
+direction pad going round, buttons in turn and mashed. `--play <seconds>` makes it longer, `--play 0` leaves it out. Every fifth cycle
+reconnects the board, so it can leave the page for a moment. The agents' own soaks never use
 `--watch`, so on a Mac they hide the board. On Windows hidapi always shares it: its input shows during any soak.
 
 Windows has a tester of its own: run `joy.cpl`, pick the board, then Properties. It draws the first 32 buttons only.
@@ -179,6 +186,8 @@ What looks wrong on such a page but isn't:
 
 - **Sticks resting in the top-left corner (-1).** The `default` profile's axes run from 0 to 32767 and rest at 0. The
   middle is 16384. `specials` and `sinput` run from negative to positive and rest in the middle.
+- **The direction pad on a page's picture lit by buttons 13 to 16.** A page that takes the board for a standard gamepad
+  reads those as up, down, left and right. The board's hats show as an axis (9). The play moves both together.
 - **"Unknown Gamepad" on Windows**: Windows doesn't pass the board's name on.
 - **Fewer controls than the board has.** Chrome on Windows showed 32 of the `default` profile's 64 buttons, 7 of its 8
   axes and one of its 4 hats.

@@ -64,6 +64,7 @@ never changes its exit). Standard library only, plus what the suite itself needs
 import argparse
 import datetime
 import json
+import math
 import os
 import pathlib
 import re
@@ -511,6 +512,7 @@ def soak(a, lock):
             {**os.environ, **pace},
             HIL_SOAK_DIR=str(out),
             HIL_SOAK_RUNS="1",
+            HIL_SOAK_PLAY_S=f"{a.play:g}",
             HIL_SOAK_WATCH="1"
             if a.watch
             else "",  # never from the environment: an agent's soak must give way
@@ -759,6 +761,13 @@ def main(argv=None):
         action="store_true",
         help="with --soak: let a browser or game see the board meanwhile, and don't stop for someone at the computer",
     )
+    ap.add_argument(
+        "--play",
+        type=float,
+        metavar="SECONDS",
+        help="play like a person this long in every soak cycle, on top of its timed input (soakplay.py; default 8 "
+        "with --watch, else $HIL_SOAK_PLAY_S or 0: none)",
+    )
     ap.add_argument("--dry-run", action="store_true", help="check whether it would run, then stop")
     ap.add_argument(
         "--ship-only",
@@ -768,6 +777,13 @@ def main(argv=None):
     a = ap.parse_args(argv)
     if a.watch and not a.soak:
         ap.error("--watch goes with --soak")
+    if a.play is None:
+        try:
+            a.play = float(os.environ.get("HIL_SOAK_PLAY_S", "").strip() or (8 if a.watch else 0))
+        except ValueError:
+            a.play = math.nan
+    if not 0 <= a.play < math.inf:
+        ap.error("--play / HIL_SOAK_PLAY_S wants seconds, 0 or more")
 
     RESULTS.mkdir(parents=True, exist_ok=True)
     lock = open(RESULTS / ".lock", "w")  # noqa: SIM115 -- held for the process's life

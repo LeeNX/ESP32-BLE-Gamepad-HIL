@@ -18,6 +18,9 @@ Settings, from the environment (tester/idle-soak.sh and desktop/unattended.py se
     HIL_SOAK_BUSY_S     most time a cycle spends sending input, shared by the kinds: a host too slow for SAMPLES sends
                         fewer (default 0: no limit), on a link that takes one
     HIL_SOAK_LEVEL      the pace's name, for session.json and the reports (desktop/soaklevels.py; default none)
+    HIL_SOAK_PLAY_S     seconds of play per cycle, after its timed input (desktop/soakplay.py; default 0: none), on a
+                        link that can. The cycle gets that much longer, so the timed input stays the same
+    HIL_SOAK_SEED       the play's seed (default: a new one each session, in session.json)
     HIL_SOAK_RECONNECT_EVERY  kept-bond reconnect every N cycles (default 5; 0 = never), on a link that can do one
     HIL_SOAK_COPY_TO    rsync destination: the session directory goes to DEST/running/ after every run (best effort)
     HIL_SOAK_COPY_KEY   ssh key for that copy
@@ -31,6 +34,10 @@ A link has:
                              what it sent
     takes_pace               True if latency() also takes settle= / budget_s= (seconds; HIL_SOAK_SETTLE_MS / _BUSY_S).
                              Optional: a link without it runs at its own pace
+    rest(dut, cfg)           optional: RESET and whatever else rest means here (the sticks in the middle); else RESET
+    pick(cfg, cycle)         optional: choose the controls this cycle's latency() uses: {"button", "axis", "hat"}
+    play(dut, cfg, secs, seed)   optional: move the board like someone playing: {"inputs", "missed", "extra",
+                             "lag_p50", "lag_p99", "rest"}, or None if it can't be checked on this profile
     battery(dut, cycle)      set a level, read it back over GATT: True / False, None if not checked here
     reports(dut, cfg, cycle) Output and Feature report round trip: True / False, None if the profile has neither
     can_reconnect            True if reconnect() exists here
@@ -42,6 +49,7 @@ A link has:
 
 import json
 import os
+import random
 import subprocess
 import time
 
@@ -60,6 +68,10 @@ CYCLE_S = min(env("HIL_SOAK_CYCLE_S", 60), CHECK_S)
 SAMPLES = env("HIL_SOAK_SAMPLES", 30)
 SETTLE_MS = env("HIL_SOAK_SETTLE_MS", 0.0)  # 0: the link's own
 BUSY_S = env("HIL_SOAK_BUSY_S", 0.0)  # 0: no limit
+PLAY_S = env("HIL_SOAK_PLAY_S", 0.0)  # 0: none
+if not 0 <= PLAY_S < float("inf"):
+    raise ValueError(f"HIL_SOAK_PLAY_S: {PLAY_S} isn't a number of seconds")
+SEED = env("HIL_SOAK_SEED", "")
 LEVEL = env("HIL_SOAK_LEVEL", "")
 RECONNECT_EVERY = env("HIL_SOAK_RECONNECT_EVERY", 5)
 
@@ -210,6 +222,10 @@ def run_session(
     cfg = dut.config()
     takes_pace = getattr(link, "takes_pace", False)
     settle_ms, busy_s = (SETTLE_MS, BUSY_S) if takes_pace else (0.0, 0.0)
+    play_s = PLAY_S if hasattr(link, "play") else 0.0
+    seed = SEED or f"{random.randrange(16**8):08x}"
+    cycle_len = CYCLE_S + play_s
+    to_rest = getattr(link, "rest", lambda dut, cfg: dut.reset())
     meta_path = session / "session.json"
     try:
         meta = json.loads(meta_path.read_text())
@@ -224,6 +240,7 @@ def run_session(
         runs=RUNS,
         run_s=RUN_S,
         cycle_s=CYCLE_S,
+        **({"play_s": play_s, "play_seed": seed} if play_s else {}),
         samples=SAMPLES,
         **({"level": LEVEL} if LEVEL else {}),
         **({"settle_ms": settle_ms} if settle_ms else {}),
@@ -285,13 +302,16 @@ def run_session(
             prev = (up, now)
 
         try:
-            dut.reset()
+            to_rest(dut, cfg)
             link.drain()
             kinds = (
                 ["button"]
                 + (["axis"] if cfg.get("axes") else [])
                 + (["hat"] if cfg.get("hats") else [])
             )
+            if hasattr(link, "pick"):
+                picked = link.pick(cfg, cycle)
+                row.update({f"{k}_id": picked[k] for k in kinds})
             todo = {k: SAMPLES if k != "hat" else max(4, SAMPLES // 2) for k in kinds}
             busy_end = time.monotonic() + busy_s
             for kind in kinds:
@@ -306,11 +326,15 @@ def run_session(
                 row[f"{kind}_p99"] = r["e2e"].get("p99")
                 row[f"{kind}_drop"] = r["dropped"]
                 row["events"] = (row.get("events") or 0) + r["n"]
-            dut.reset()
+            to_rest(dut, cfg)
             b = link.battery(dut, cycle)
             row["battery_ok"] = "" if b is None else int(b)
             rr = link.reports(dut, cfg, cycle)
             row["reports_ok"] = "" if rr is None else int(rr)
+            if play_s:
+                p = link.play(dut, cfg, play_s, f"{seed}/{cycle}")
+                if p:
+                    row.update({f"play_{k}": v for k, v in p.items()}, play_seed=seed)
             dropped = False
         except OSError as e:
             if not link.lost(e):
@@ -338,7 +362,7 @@ def run_session(
         row["serial_junk"] = dut.junk_bytes
 
         # The idle part of the cycle: the link stays up with nothing to send, checking for a yield request.
-        idle = max(0.0, min(CYCLE_S - (time.monotonic() - t0), run_end - time.monotonic()))
+        idle = max(0.0, min(cycle_len - (time.monotonic() - t0), run_end - time.monotonic()))
         last_check = wait_checking(idle, last_check, late, preempt)
         return None
 
