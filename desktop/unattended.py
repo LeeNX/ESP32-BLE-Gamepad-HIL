@@ -64,6 +64,7 @@ never changes its exit). Standard library only, plus what the suite itself needs
 import argparse
 import datetime
 import json
+import math
 import os
 import pathlib
 import re
@@ -777,7 +778,12 @@ def main(argv=None):
     if a.watch and not a.soak:
         ap.error("--watch goes with --soak")
     if a.play is None:
-        a.play = float(os.environ.get("HIL_SOAK_PLAY_S", "").strip() or (8 if a.watch else 0))
+        try:
+            a.play = float(os.environ.get("HIL_SOAK_PLAY_S", "").strip() or (8 if a.watch else 0))
+        except ValueError:
+            a.play = math.nan
+    if not 0 <= a.play < math.inf:
+        ap.error("--play / HIL_SOAK_PLAY_S wants seconds, 0 or more")
 
     RESULTS.mkdir(parents=True, exist_ok=True)
     lock = open(RESULTS / ".lock", "w")  # noqa: SIM115 -- held for the process's life

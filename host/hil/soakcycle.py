@@ -69,6 +69,8 @@ SAMPLES = env("HIL_SOAK_SAMPLES", 30)
 SETTLE_MS = env("HIL_SOAK_SETTLE_MS", 0.0)  # 0: the link's own
 BUSY_S = env("HIL_SOAK_BUSY_S", 0.0)  # 0: no limit
 PLAY_S = env("HIL_SOAK_PLAY_S", 0.0)  # 0: none
+if not 0 <= PLAY_S < float("inf"):
+    raise ValueError(f"HIL_SOAK_PLAY_S: {PLAY_S} isn't a number of seconds")
 SEED = env("HIL_SOAK_SEED", "")
 LEVEL = env("HIL_SOAK_LEVEL", "")
 RECONNECT_EVERY = env("HIL_SOAK_RECONNECT_EVERY", 5)
@@ -331,7 +333,8 @@ def run_session(
             row["reports_ok"] = "" if rr is None else int(rr)
             if play_s:
                 p = link.play(dut, cfg, play_s, f"{seed}/{cycle}")
-                row.update({f"play_{k}": v for k, v in (p or {}).items()})
+                if p:
+                    row.update({f"play_{k}": v for k, v in p.items()}, play_seed=seed)
             dropped = False
         except OSError as e:
             if not link.lost(e):

@@ -449,17 +449,19 @@ class DesktopLink:
 
         self.preempt()
         self.drain()
-        # The rest state, from a report: RESET sends one even when nothing changes.
+        # A report must show everything at rest first. RESET sends one even when nothing changes.
+        middle = soakplay.rest(cfg)
+        rest = {c: middle[c[1]] if c[0] == "axis" else 0 for c in watch}
         self.last.pop(rid, None)
         for _ in range(3):
             self.rest(dut, cfg)
             self.quiet()
-            if rid in self.last:
+            if rid in self.last and state(self.last[rid]) == rest:
                 break
         else:
-            print("[soak] play: skipped, no input report for 3 RESETs")
+            seen = state(self.last[rid]) if rid in self.last else "no input report"
+            print(f"[soak] play: skipped, not at rest after 3 RESETs: {seen}")
             return None
-        rest = state(self.last[rid])
         track = soakplay.Tracker(rest)
 
         def read(until):

@@ -144,6 +144,7 @@ FIELDS = (
     "play_lag_p50",  # command to report, ms, with input streaming: not comparable with button_p50
     "play_lag_p99",
     "play_rest",  # 1: everything back at rest at the end
+    "play_seed",  # the session's: with the cycle number, it gives the same play again
     "battery_ok",  # GATT read-back of the level just set (blank: not checked)
     "reports_ok",  # Output/Feature report round trip (blank: the profile has none)
     "reconnect_s",  # kept-bond reconnect time (blank: not attempted this cycle)
@@ -610,7 +611,7 @@ def summary(session_dir):
             f"{rate}, "
             f"{pl['missed']} missed, {pl['extra']} unexpected reports, "
             f"back at rest {pl['rest']}/{pl['cycles']}; lag p50 {_ms(pl['lag_p50'])}, worst p99 "
-            f"{_ms(pl['lag_p99'])}; seed {meta.get('play_seed', '?')}",
+            f"{_ms(pl['lag_p99'])}; seed {', '.join(pl['seeds']) or '?'}",
         ]
         by = ((meta.get("input_diag") or {}).get("play") or {}).get("missed_by") or {}
         if by:
@@ -755,6 +756,7 @@ def _play_facts(rows):
         **{k: total(k) for k in ("inputs", "missed", "extra", "rest")},
         "lag_p50": _med([_num(r.get("play_lag_p50")) for r in mine]),
         "lag_p99": max(p99, default=None),
+        "seeds": list(dict.fromkeys(r["play_seed"] for r in mine if r.get("play_seed"))),
     }
 
 
@@ -765,7 +767,9 @@ def _control_lines(rows):
     for kind in ("button", "axis", "hat"):
         by = {}
         for r in rows:
-            if r.get(f"{kind}_id") not in (None, ""):
+            # Only if it ran: a link lost before this kind leaves the id with nothing measured.
+            ran = _num(r.get(f"{kind}_p50")) is not None or (_num(r.get(f"{kind}_drop")) or 0) > 0
+            if ran and r.get(f"{kind}_id") not in (None, ""):
                 by.setdefault(str(r[f"{kind}_id"]), []).append(r)
         if not by:
             continue

@@ -159,7 +159,9 @@ class Tracker:
         self.now = dict(start)  # what the board has been told
         self.sent_states = []  # (state, sent at, control), in order
         self.next = 0  # the first one no report has shown
+        self.start = dict(start)
         self.last = dict(start)
+        self.again = False  # the last state came once more since the last one checked off
         self.lags, self.missed_by, self.extra = [], {}, 0
 
     def sent(self, changes, t, control):
@@ -169,19 +171,29 @@ class Tracker:
 
     def got(self, state, t):
         if state == self.last:
-            return  # the same again: a heartbeat, or a report for something not watched
-        self.last = state
+            # A heartbeat, or a release whose press was lost. Which one only shows later: _missed() uses it.
+            self.again = True
+            return
+        before, self.last = self.last, state
         for j in range(self.next, min(len(self.sent_states), self.next + WINDOW)):
             if self.sent_states[j][0] == state:
-                self._missed(self.next, j)
+                self._missed(self.next, j, before)
                 self.lags.append((t - self.sent_states[j][1]) * 1000)
                 self.next = j + 1
                 return
         self.extra += 1
 
-    def _missed(self, a, b):
-        for _, _, control in self.sent_states[a:b]:
-            self.missed_by[control] = self.missed_by.get(control, 0) + 1
+    def _missed(self, a, b, last):
+        """Count states a..b-1 as missed. But if `last`, the state before them, came again, the newest of them that is
+        that same state did arrive: only what was between the two is lost."""
+        states = self.sent_states[a:b]
+        arrived = None
+        if self.again:
+            arrived = max((i for i, s in enumerate(states) if s[0] == last), default=None)
+        self.again = False
+        for i, (_, _, control) in enumerate(states):
+            if i != arrived:
+                self.missed_by[control] = self.missed_by.get(control, 0) + 1
 
     def waiting(self):
         return len(self.sent_states) - self.next
@@ -190,10 +202,10 @@ class Tracker:
         return self.next == len(self.sent_states)
 
     def result(self):
-        """Call once, at the end: what no report has shown by now is missed. `rest`: the last state (all at rest)
-        arrived."""
-        rest = self.done()
-        self._missed(self.next, len(self.sent_states))
+        """Call once, at the end: what no report has shown by now is missed. `rest`: the last command's state arrived,
+        and it is the one the play started from (everything at rest)."""
+        rest = (self.done() or self.again) and self.now == self.last == self.start
+        self._missed(self.next, len(self.sent_states), self.last)
         self.next = len(self.sent_states)
         s = sorted(self.lags)
         pct = lambda p: round(s[round(p / 100 * (len(s) - 1))], 3) if s else None  # noqa: E731
