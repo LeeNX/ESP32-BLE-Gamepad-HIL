@@ -133,6 +133,17 @@ FIELDS = (
     "hat_p99",
     "hat_drop",
     "events",  # input events sent this cycle, all kinds (each one timed to evdev); the _drop columns are of these
+    # Which control the timed input used, where they take turns (desktop hosts; blank: always the first ones).
+    "button_id",
+    "axis_id",
+    "hat_id",
+    # The play part (desktop/soakplay.py; blank: none): apart from the timed input, never in `events` or `_drop`.
+    "play_inputs",
+    "play_missed",  # inputs no report showed
+    "play_extra",  # reports of a state nobody asked for
+    "play_lag_p50",  # command to report, ms, with input streaming: not comparable with button_p50
+    "play_lag_p99",
+    "play_rest",  # 1: everything back at rest at the end
     "battery_ok",  # GATT read-back of the level just set (blank: not checked)
     "reports_ok",  # Output/Feature report round trip (blank: the profile has none)
     "reconnect_s",  # kept-bond reconnect time (blank: not attempted this cycle)
@@ -588,6 +599,26 @@ def summary(session_dir):
         fmt = lambda v: "n/a" if v is None else f"{v:.1f}"  # noqa: E731 -- every event lost: no latency
         lines.append(f"| {kind} | {fmt(p50)} | {fmt(p99)} | {drops} |")
 
+    lines += _control_lines(rows)
+    pl = _play_facts(rows)
+    if pl:
+        secs = (_num(meta.get("play_s")) or 0) * pl["cycles"]
+        rate = f" ({pl['inputs'] / secs:.0f} a second)" if secs else ""
+        lines += [
+            "",
+            f"- **Play:** {pl['inputs']} inputs in {pl['cycles']} cycles of {meta.get('play_s', '?')} s"
+            f"{rate}, "
+            f"{pl['missed']} missed, {pl['extra']} unexpected reports, "
+            f"back at rest {pl['rest']}/{pl['cycles']}; lag p50 {_ms(pl['lag_p50'])}, worst p99 "
+            f"{_ms(pl['lag_p99'])}; seed {meta.get('play_seed', '?')}",
+        ]
+        by = ((meta.get("input_diag") or {}).get("play") or {}).get("missed_by") or {}
+        if by:
+            lines.append(
+                "  - missed, by control: "
+                + ", ".join(f"{c} {n}" for c, n in sorted(by.items(), key=lambda kv: -kv[1]))
+            )
+
     params = {}
     for r in rows:
         if r.get("peer_interval_ms") not in (None, ""):
@@ -708,6 +739,51 @@ def summary(session_dir):
     return "\n".join(lines) + "\n"
 
 
+def _ms(v):
+    return "n/a" if v is None else f"{v:.1f} ms"
+
+
+def _play_facts(rows):
+    """The play part over a session's rows, or None if none of them has one."""
+    mine = [r for r in rows if _num(r.get("play_inputs")) is not None]
+    if not mine:
+        return None
+    total = lambda k: sum(int(_num(r.get(f"play_{k}")) or 0) for r in mine)  # noqa: E731
+    p99 = [v for v in (_num(r.get("play_lag_p99")) for r in mine) if v is not None]
+    return {
+        "cycles": len(mine),
+        **{k: total(k) for k in ("inputs", "missed", "extra", "rest")},
+        "lag_p50": _med([_num(r.get("play_lag_p50")) for r in mine]),
+        "lag_p99": max(p99, default=None),
+    }
+
+
+def _control_lines(rows):
+    """Which controls the timed input went round, and any that stand out: one with drops, or whose median p50 is well
+    over its kind's (half as much again, and 5 ms)."""
+    said, odd = [], []
+    for kind in ("button", "axis", "hat"):
+        by = {}
+        for r in rows:
+            if r.get(f"{kind}_id") not in (None, ""):
+                by.setdefault(str(r[f"{kind}_id"]), []).append(r)
+        if not by:
+            continue
+        said.append(f"{len(by)} {kind if len(by) == 1 else {'axis': 'axes'}.get(kind, kind + 's')}")
+        p50 = {c: _med([_num(r.get(f"{kind}_p50")) for r in rs]) for c, rs in by.items()}
+        usual = _med(list(p50.values()))
+        for c, rs in by.items():
+            drops = sum(int(_num(r.get(f"{kind}_drop")) or 0) for r in rs)
+            slow = None not in (p50[c], usual) and p50[c] > max(1.5 * usual, usual + 5)
+            if drops or slow:
+                odd.append(
+                    f"  - {kind} {c}: {drops} dropped, p50 {_ms(p50[c])} (usual {_ms(usual)}), {len(rs)} cycle(s)"
+                )
+    if not said:
+        return []
+    return ["", f"- **Timed in turn:** {', '.join(said)}; {len(odd) or 'none'} standing out", *odd]
+
+
 DEFAULT_ROOT = os.environ.get("HIL_SOAK_ROOT") or "/tmp/esp32-hil-soak"
 
 
@@ -769,6 +845,7 @@ def _facts_from(sid, rows, meta):
             int(_num(r.get(f"{k}_drop")) or 0) for r in rows for k in ("button", "axis", "hat")
         ),
         "link_drops": sum(int(_num(r.get("link_drops")) or 0) for r in rows),
+        "play": _play_facts(rows),  # None: no play part
         "rec": (len(rec_ok), len(rec)),
         "heap": first_last("heap"),
         "heap_min": first_last("heap_min"),
@@ -1186,6 +1263,26 @@ def report(root=DEFAULT_ROOT, last=30, since=None):
                 f"| {_dur(sum(f['span_s'] for f in mine))} | {inputs} "
                 f"| {sum(f['drops'] for f in mine)} | {sum(f['link_drops'] for f in mine)} "
                 f"| {sum(f['rec'][0] for f in mine)}/{sum(f['rec'][1] for f in mine)} |"
+            )
+        lines.append("")
+
+    # Apart from the timed input: its inputs aren't in the totals above, and its lag isn't the timed latency.
+    played = [f for f in facts if f.get("play")]
+    if played:
+        lines += [
+            "### Play",
+            "",
+            "| board | sessions | inputs | missed | unexpected | back at rest | lag p50 | worst p99 |",
+            "|---|---|---|---|---|---|---|---|",
+        ]
+        for board in sorted({f["board"] for f in played}):
+            mine = [f["play"] for f in played if f["board"] == board]
+            p99 = [p["lag_p99"] for p in mine if p["lag_p99"] is not None]
+            lines.append(
+                f"| {board} | {len(mine)} | {sum(p['inputs'] for p in mine)} | {sum(p['missed'] for p in mine)} "
+                f"| {sum(p['extra'] for p in mine)} "
+                f"| {sum(p['rest'] for p in mine)}/{sum(p['cycles'] for p in mine)} "
+                f"| {_ms(_med([p['lag_p50'] for p in mine]))} | {_ms(max(p99, default=None))} |"
             )
         lines.append("")
 

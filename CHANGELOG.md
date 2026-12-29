@@ -27,6 +27,11 @@ What a bump means:
 - **Watch a desktop soak in a browser**: `unattended.py --soak --watch` shares the board with other programs on a Mac,
   which otherwise hides it, and keeps going while you use the computer. How to watch a board, and what looks wrong
   there but isn't: [docs/desktop/running.md](docs/desktop/running.md#watch-a-board-in-a-browser).
+- **Desktop soaks take every control in turn**: each cycle times the next button, axis and hat, and the summary names any
+  that stands out. Before, it was button 1, the first axis and the last hat all session.
+- **A soak can play like a person** (`unattended.py --soak --play <seconds>`, on with `--watch`): circles, figures of
+  eight, button rolls and mashing, every input checked off against what the computer got. On top of the timed input, and
+  recorded apart from it ([docs/desktop/unattended.md](docs/desktop/unattended.md#what-a-cycle-moves)).
 - **Ready-made desktop firmware in every release** (`…-desktop-firmware-vX.Y.Z.tar.gz`): `default`, `specials` and
   `sinput` for each board, with the C3 and S3 console on the chip's own USB port, so a desk board needs no build of its
   own. `tester/fetch_release.py --desktop` fetches it, and

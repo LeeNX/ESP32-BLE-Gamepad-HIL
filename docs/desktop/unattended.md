@@ -166,6 +166,33 @@ A session needs the board on serial and its link already up; it doesn't pair or 
 - `light` is the pace every soak ran at before the levels (2026-12-29): compare older sessions with that one.
 - `session.json` and `summary.md` name the level, and `soak.py report` has a table per level.
 
+### What a cycle moves
+
+- **Timed part, always:** one input at a time, each waited for and timed: a button, then an axis, then a hat. Every
+  cycle takes the next of each, so a session goes round all the controls it has time for. `soak.csv` has which ones
+  (`button_id`, `axis_id`, `hat_id`), and `summary.md` names any that dropped an input or answered slower than the rest.
+- **Play part, with `--play <seconds>`** (8 with `--watch`, else none; or `HIL_SOAK_PLAY_S`): the board moved like
+  someone playing (`desktop/soakplay.py`): sticks in circles and figures of eight, buttons rolled and mashed, every hat
+  round its eight directions. It streams, so it can't time each input the way the timed part does. It checks
+  every one off against the reports that arrive instead: `play_missed` (never arrived), `play_extra` (a state nobody
+  sent), `play_rest` (everything let go at the end) and the lag. The cycle gets that much longer, so the timed part
+  stays the same. After each part every axis goes back to the middle, and SInput's triggers are let go.
+- **Kept apart:** play inputs aren't in `events` or the drops, and `play_lag_p50` isn't comparable with `button_p50`.
+  `soak.py report` has a table of its own for them.
+- **The same play again:** `session.json` has `play_seed`. Set `HIL_SOAK_SEED` to it.
+
+**A link has a limit.** On 2026-12-29 an esp32dev on `sinput`, on a 30 ms connection interval, missed 232 of 2,174 inputs
+sent at 134 to 138 a second, and the rest arrived late. At 108 to 122 a second it missed none. So the play waits when 6
+inputs are on their way. What to know about it:
+
+- The interval is the Mac's choice and can change with a reconnect: the S3 went between 15 and 30 ms that way, and its
+  lag between 22 and 30 ms. `soak.csv` has it per cycle (`peer_interval_ms`).
+- It isn't known to be the esp32dev alone: the S3 missed nothing at 30 ms, but was never sent more than 126 a second.
+- The USB-serial bridge caps how fast inputs can be sent (about 125 to 135 a second, one command each). It didn't lose
+  these: the board answered every command.
+
+### Changing the levels
+
 `HIL_SOAK_LEVELS` changes the hours (`"7=light,22=peak"`: from 07:00 light, from 22:00 peak) or sets one level for all
 day (`light`), and `HIL_SOAK_LIGHT_EVERY` how often a light one comes round (0: never). `install-agent.sh --soak-levels`
 puts the first in the agent. For one session now: `.venv/bin/python unattended.py --soak --soak-level peak`. The levels
