@@ -286,8 +286,8 @@ class DesktopLink:
         sent = 0
         for i in range(n):
             # Out of time: no new press and release (or there and back), none at all if the time was gone already. A
-            # started pair keeps its full waits: a shorter one couldn't tell a dropped input from a late one. So only
-            # dropped inputs can run past the budget, by one pair's two timeouts.
+            # started pair keeps its full waits: a shorter one couldn't tell a dropped input from a late one. So a
+            # dropped or late input, or a slow serial reply, can run past the budget, by what's left of that pair.
             if stop is not None and i % 2 == 0 and time.monotonic() >= stop:
                 break
             sent += 1
