@@ -148,6 +148,20 @@ esac
 
 [[ $(uname -s) == Darwin ]] || { echo "install-agent: macOS only" >&2; exit 2; }
 [[ -x $PY ]] || { echo "install-agent: no $PY (make the desktop venv first)" >&2; exit 2; }
+# Also before the plist: with a bad schedule every soak would refuse to start, and only the agent's log would say so.
+if [[ -n $soak_levels ]]; then
+  (cd "$DESKTOP" && "$PY" - "$soak_levels") <<'EOF' || exit 2
+import sys
+
+sys.path.insert(0, ".")
+import soaklevels
+
+try:
+    soaklevels.parse(sys.argv[1])
+except ValueError as e:
+    sys.exit(f"install-agent: --soak-levels: {e}")
+EOF
+fi
 [[ -n $port ]] || { echo "install-agent: --port (or HIL_PORT) is required" >&2; exit 2; }
 [[ -z $unity || -e $unity ]] || { echo "install-agent: no Unity probe at $unity" >&2; exit 2; }
 mkdir -p "$LOGDIR" "$(dirname "$PLIST")"

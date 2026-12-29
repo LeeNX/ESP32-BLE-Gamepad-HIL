@@ -14,12 +14,13 @@ report keeps levels apart.
 # peak 50,000. A press takes ~7 ms to arrive on the Windows PC and ~20 ms on the Mac, and each input waits for the one
 # before it: busy_s stops a cycle's input after that long (seconds, shared by the input kinds), so a slower host sends
 # fewer and the link still gets quiet time. settle_ms is the wait after each input.
+# samples is even: every input kind ends released, whatever comes next.
 # light is hil/soakcycle.py's own pace, the only one before the levels: the older sessions compare with it.
 LEVELS = {
     "light": {"cycle_s": 60, "samples": 30},
-    "medium": {"cycle_s": 15, "samples": 33, "busy_s": 10},
+    "medium": {"cycle_s": 15, "samples": 34, "busy_s": 10},
     "busy": {"cycle_s": 15, "samples": 100, "settle_ms": 8, "busy_s": 10},
-    "peak": {"cycle_s": 15, "samples": 167, "settle_ms": 8, "busy_s": 10},
+    "peak": {"cycle_s": 15, "samples": 168, "settle_ms": 8, "busy_s": 10},
 }
 SCHEDULE = "7=light,18=medium,21=busy,23=peak,2=busy,5=medium"
 LIGHT_EVERY = 4
@@ -52,13 +53,15 @@ def parse(schedule):
 
 def pick(schedule, hour, done, light_every=LIGHT_EVERY):
     """The level for a session starting at `hour` (local) on a board with `done` sessions behind it."""
+    steps = parse(schedule)  # first: a bad schedule is refused at every start, a light one's too
     if light_every > 0 and done % light_every == light_every - 1:
         return "light"
-    steps = parse(schedule)
     # before the day's first step, the last one still runs: it started the evening before
     return next((level for start, level in reversed(steps) if start <= hour), steps[-1][1])
 
 
 def env(level):
-    """soakcycle.py's environment for one level."""
-    return {"HIL_SOAK_LEVEL": level, **{ENV[k]: str(v) for k, v in LEVELS[level].items()}}
+    """soakcycle.py's environment for one level. What the level doesn't set is blank (soakcycle.py's default), so a value
+    already in the environment can't change a named level."""
+    blank = dict.fromkeys(ENV.values(), "")
+    return {"HIL_SOAK_LEVEL": level, **blank, **{ENV[k]: str(v) for k, v in LEVELS[level].items()}}

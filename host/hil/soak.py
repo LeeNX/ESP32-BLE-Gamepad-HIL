@@ -1173,9 +1173,15 @@ def report(root=DEFAULT_ROOT, last=30, since=None):
         ]
         for level in levels + ([None] if any(not f.get("level") for f in facts) else []):
             mine = [f for f in facts if f.get("level") == level]
+            # A session from before its inputs were counted has None: unknown, not zero.
+            ran = [f for f in mine if f["cycles"]]
+            counted = [f["events"] for f in ran if f["events"] is not None]
+            inputs = str(sum(counted)) if counted or not ran else "not counted"
+            if counted and len(counted) < len(ran):
+                inputs += f" (counted in {len(counted)} of {len(ran)} sessions)"
             lines.append(
                 f"| {level or 'none (the rig, or before levels)'} | {len(mine)} "
-                f"| {_dur(sum(f['span_s'] for f in mine))} | {sum(f['events'] or 0 for f in mine)} "
+                f"| {_dur(sum(f['span_s'] for f in mine))} | {inputs} "
                 f"| {sum(f['drops'] for f in mine)} | {sum(f['link_drops'] for f in mine)} "
                 f"| {sum(f['rec'][0] for f in mine)}/{sum(f['rec'][1] for f in mine)} |"
             )

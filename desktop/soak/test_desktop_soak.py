@@ -209,6 +209,7 @@ class DesktopLink:
     GATT."""
 
     def __init__(self, dut, hid, h, name, ids, preempt=preempt, fmt=None, addr=None):
+        self.takes_pace = True  # latency() has settle= and budget_s=
         self.dut, self.hid, self.h, self.name, self.ids = dut, hid, h, name, ids
         self.addr = addr or hidgamepad.board_addr(dut)
         self.fmt = fmt or report_format(dut.config(), _report_size(dut))
@@ -270,6 +271,8 @@ class DesktopLink:
             pass
 
     def latency(self, dut, kind, cfg, n, settle=0.03, timeout_s=1.5, budget_s=None):
+        # From the call, so the waits below count too.
+        stop = None if budget_s is None else time.monotonic() + budget_s
         line = _stim(kind, cfg)
         fmt = self.fmt
         e2e, dropped = [], 0
@@ -280,11 +283,12 @@ class DesktopLink:
         self.quiet()
         # Counted as each sample is sent and each drop as it is confirmed, so a burst cut short (someone at the Mac,
         # a failed HID read) leaves counts for what actually ran.
-        stop = None if budget_s is None else time.monotonic() + budget_s
         sent = 0
         for i in range(n):
-            # Out of time: stop after a whole press and release (or there and back), and never before the first.
-            if stop is not None and i and i % 2 == 0 and time.monotonic() >= stop:
+            # Out of time: no new press and release (or there and back), none at all if the time was gone already. A
+            # started pair keeps its full waits: a shorter one couldn't tell a dropped input from a late one. So only
+            # dropped inputs can run past the budget, by one pair's two timeouts.
+            if stop is not None and i % 2 == 0 and time.monotonic() >= stop:
                 break
             sent += 1
             self.drain()

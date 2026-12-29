@@ -27,8 +27,10 @@ A link has:
     alive()                  the link is up (checked at each cycle's start)
     recover(preempt)         bring a dropped link back, or raise; `preempt()` is checked on every attempt
     drain()                  discard queued input
-    latency(dut, kind, cfg, n)   paced input of one kind: {"n", "dropped", "e2e": {"p50", "p99", ...}}; also given
-                             settle= / budget_s= (seconds) when HIL_SOAK_SETTLE_MS / _BUSY_S are set: "n" is what it sent
+    latency(dut, kind, cfg, n)   paced input of one kind: {"n", "dropped", "e2e": {"p50", "p99", ...}}; "n" is
+                             what it sent
+    takes_pace               True if latency() also takes settle= / budget_s= (seconds; HIL_SOAK_SETTLE_MS / _BUSY_S).
+                             Optional: a link without it runs at its own pace
     battery(dut, cycle)      set a level, read it back over GATT: True / False, None if not checked here
     reports(dut, cfg, cycle) Output and Feature report round trip: True / False, None if the profile has neither
     can_reconnect            True if reconnect() exists here
@@ -206,6 +208,8 @@ def run_session(
     session as an error and is raised again."""
     session.mkdir(parents=True, exist_ok=True)
     cfg = dut.config()
+    takes_pace = getattr(link, "takes_pace", False)
+    settle_ms, busy_s = (SETTLE_MS, BUSY_S) if takes_pace else (0.0, 0.0)
     meta_path = session / "session.json"
     try:
         meta = json.loads(meta_path.read_text())
@@ -222,8 +226,8 @@ def run_session(
         cycle_s=CYCLE_S,
         samples=SAMPLES,
         **({"level": LEVEL} if LEVEL else {}),
-        **({"settle_ms": SETTLE_MS} if SETTLE_MS else {}),
-        **({"busy_s": BUSY_S} if BUSY_S else {}),
+        **({"settle_ms": settle_ms} if settle_ms else {}),
+        **({"busy_s": busy_s} if busy_s else {}),
         disks=sorted(soak.block_writes()),
         **(meta_extra or {}),
     )
@@ -289,10 +293,10 @@ def run_session(
                 + (["hat"] if cfg.get("hats") else [])
             )
             todo = {k: SAMPLES if k != "hat" else max(4, SAMPLES // 2) for k in kinds}
-            busy_end = time.monotonic() + BUSY_S
+            busy_end = time.monotonic() + busy_s
             for kind in kinds:
-                pace = {"settle": SETTLE_MS / 1000} if SETTLE_MS else {}
-                if BUSY_S:
+                pace = {"settle": settle_ms / 1000} if settle_ms else {}
+                if busy_s:
                     # Its share of the time left, by its share of the inputs left: what one kind doesn't use, the
                     # next can.
                     left = max(0.0, busy_end - time.monotonic())

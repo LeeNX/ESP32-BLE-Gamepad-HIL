@@ -54,12 +54,12 @@ Find the port — macOS `ls /dev/cu.usbserial-*`, Windows `Get-PnpDevice -Class 
 esptool output streams live during the flash (~10s) — it's not a hang.
 
 **Does the test spew input into my desktop?** `-m sdl` / `-m hid` press buttons
-and move axes on a bonded gamepad. Neither SDL nor hidapi **seizes** the device,
-so the OS still routes that input to the foreground app — but a gamepad's
-buttons/axes do nothing in Finder / Terminal / an editor, so on a dedicated
-tester box it's a non-issue. A hard lock (nothing else sees the device) needs
-`IOHIDDeviceOpen(kIOHIDOptionsTypeSeizeDevice)`, which on macOS requires running
-as **root**; not done here. The Linux rig doesn't seize either.
+and move axes on a bonded gamepad. While `-m sdl` runs, the OS also routes that
+input to the foreground app — but a gamepad's buttons/axes do nothing in Finder /
+Terminal / an editor, so on a dedicated tester box it's a non-issue. `-m hid` on
+macOS is different: hidapi opens the board exclusively by default, so other apps
+get nothing from it meanwhile ([below](#watch-a-board-in-a-browser)). The Linux
+rig opens it shared.
 
 `-m sdl` runs headless (a game controller needs no macOS permission). If `-m
 hid` skips with *"no input reports arrived"*, grant **Input Monitoring** to the
@@ -154,11 +154,13 @@ here as `charging 77`, once an input report arrives after SDL opens the gamepad.
 A gamepad tester page such as <https://hardwaretester.com/gamepad> shows what the board sends. Keep its tab in front:
 browsers only pass gamepad input to the page you're looking at, and list a gamepad after its first press. Then send
 commands over serial (`PRESS 1`, `RELEASE 1`, `AXIS x 16384`, `HAT 1 3`;
-[serial-protocol.md](../serial-protocol.md)) while no test is using the board.
+[serial-protocol.md](../serial-protocol.md)) while no test is using the board. `HAT` needs a profile with a hat:
+`specials`, `minimal` and `maxbtn` have none and answer `ERR disabled`.
 
 **On a Mac, a soak hides its board from browsers and games** for the whole session, and the suite does during the tests
 that read raw HID reports. hidapi opens the gamepad for itself alone there, so its input reaches only the test. The
-board is fine: its LED blinks with every command. Other boards stay visible. hidapi has no such setting on Windows, so
+board is fine: if its activity LED is set, it blinks with every command (`LED?` shows the setting; the desktop
+bundles leave it off until you [set it](firmware.md#4-set-the-led-optional)). Other boards stay visible. hidapi has no such setting on Windows, so
 a board should stay visible there during a soak (not checked yet).
 
 What looks wrong on such a page but isn't:

@@ -272,9 +272,11 @@ def session_ended(d):
 
 def tidy_sessions():
     """Soak sessions a killed run left open (called holding the lock, which a session's pytest holds too, so none is
-    live): one with cycles is closed as killed, to ship; one without is removed."""
+    live): one with cycles is closed as killed, to ship; one without is removed. One that ran and was killed before it was
+    counted (soaks_done) is counted here."""
     for d in sorted(RESULTS.glob("*/session.json")):
         d = d.parent
+        count_session(d)
         if session_ended(d) is not False:
             continue
         if not soak_cycles(d):
@@ -410,6 +412,22 @@ def soaks_done(port):
         return 0
 
 
+def count_session(d):
+    """Count a session that ran in its port's marker, by its number there ("nth", set at its start): the highest wins, so
+    counting one twice changes nothing. The marker keeps its time, which is --soak-gap's."""
+    try:
+        meta = json.loads((d / "session.json").read_text())
+        port, nth = meta["port"], int(meta["nth"])
+    except (OSError, ValueError, KeyError, TypeError):
+        return  # not a soak of ours, or from before the count
+    if nth <= soaks_done(port) or not soak_cycles(d):
+        return
+    m = soak_marker(port)
+    t = m.stat().st_mtime if m.exists() else 0
+    m.write_text(str(nth))
+    os.utime(m, (t, t))
+
+
 def soak_env(level, port):
     """(the level's name, its environment) for a session starting now. `level`: --soak-level, else by the hour."""
     own = [v for v in soaklevels.ENV.values() if os.environ.get(v, "").strip()]
@@ -468,6 +486,7 @@ def soak(a, lock):
             "board": name,
             "port": a.port,
             "desktop": True,
+            "nth": soaks_done(a.port) + 1,  # on this port, if a cycle runs (count_session)
         }
         (out / "session.json").write_text(json.dumps(meta, indent=2) + "\n")
         log(
@@ -527,9 +546,11 @@ def soak(a, lock):
         return 0 if rc == 0 else 1
     finally:
         awake.stop()
-        # Its time is when this attempt ended (--soak-gap), its content the sessions that ran (soaklevels: every
-        # N-th is light).
-        soak_marker(a.port).write_text(str(soaks_done(a.port) + bool(cycles)))
+        # Its content is the sessions that ran (soaklevels: every N-th is light), its time when this attempt ended
+        # (--soak-gap).
+        if cycles:
+            count_session(out)
+        soak_marker(a.port).write_text(str(soaks_done(a.port)))
         if out is not None:
             ship_and_log()
 

@@ -6,10 +6,10 @@ hidapi reads the report bytes straight off the device, so this pins the
 SDL interpret the device (that's `-m sdl` / test_buttons.py). Needs the board
 bonded to this host: run `pair-assist.py` first.
 
-Isolation: hidapi does **not** seize the device -- the OS still delivers the
-gamepad's input to the foreground app. Harmless on a dedicated tester
-(Finder/Terminal ignore game-controller input). A hard lock needs
-`IOHIDDeviceOpen(kIOHIDOptionsTypeSeizeDevice)` (macOS: as root); not done here.
+Isolation: on macOS hidapi opens the device exclusively (its default), so no
+other app gets the gamepad's input while these tests hold it. It has no such
+setting on Windows, where the foreground app can still get the input: harmless on
+a dedicated tester (Explorer ignores game-controller input).
 """
 
 import pytest
