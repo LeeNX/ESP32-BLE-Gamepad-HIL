@@ -43,6 +43,20 @@
 // bleGamepad before that.
 alignas(BleGamepad) static unsigned char bleGamepadStorage[sizeof(BleGamepad)];
 static BleGamepad &bleGamepad = *reinterpret_cast<BleGamepad *>(bleGamepadStorage);
+
+// begin() returns at once and brings Bluetooth up in the library's own task. Until then most commands use NimBLE or
+// library objects that don't exist yet: SETTINGS?, BONDS? and ADDR? in the first ~0.2 s crashed the board ("assert
+// failed: npl_freertos_mutex_pend"). onStarted() runs in that task once they all exist; loop() reads no command
+// before it. After BLE_START_WAIT_MS without it, handle() takes the commands that need no Bluetooth.
+static volatile bool bleStarted = false;
+static const uint32_t BLE_START_WAIT_MS = 5000;
+class HilGamepad : public BleGamepad
+{
+public:
+    using BleGamepad::BleGamepad;
+    void onStarted(NimBLEServer *) override { bleStarted = true; }
+};
+static_assert(sizeof(HilGamepad) == sizeof(BleGamepad), "bleGamepadStorage is sized for BleGamepad");
 static BleGamepadConfiguration bleGamepadConfig;
 
 // --- board identity (NVS namespace "hil"): a stored BLE name and a host accept list ---------------------------------
@@ -1052,6 +1066,15 @@ static void printState()
     Serial.println(line);
 }
 
+// What a board whose Bluetooth didn't start still answers: enough to identify it and get it onto another build.
+static bool needsNoBle(const String &c)
+{
+    static const char *const names[] = {"PING", "HELP", "ID?", "NAME?", "IDENT?", "REBOOT", "FACTORYRESET", "SLOTS?", "BOOT"};
+    for (const char *name : names)
+        if (c == name) return true;
+    return false;
+}
+
 static void handle(const String &cmd)
 {
     String t[HIL_MAX_TOKENS];
@@ -1059,6 +1082,8 @@ static void handle(const String &cmd)
     if (n == 0) return;
     const String &c = t[0];
     ledPulse();
+
+    if (!bleStarted && !needsNoBle(c)) { reply("ERR ble not started"); return; }
 
     if (c == "PING") { reply("PONG"); return; }
 
@@ -1764,7 +1789,7 @@ void setup()
     connLedSetup();
     identityLoad();
     padName = storedName.length() ? std::string(storedName.c_str()) : builtInName();
-    new (bleGamepadStorage) BleGamepad(padName, HIL_DIS_MANUFACTURER);
+    new (bleGamepadStorage) HilGamepad(padName, HIL_DIS_MANUFACTURER);
     allowPending = allowList.length() > 0;
     hilApplyProfile(bleGamepadConfig);
     // begin() is called here, from setup(), exactly like the TestAll example.
@@ -1780,7 +1805,8 @@ void setup()
 
 void loop()
 {
-    while (Serial.available())
+    // Commands sent before Bluetooth is up wait in the serial buffer (see bleStarted).
+    while ((bleStarted || millis() >= BLE_START_WAIT_MS) && Serial.available())
     {
         char ch = (char)Serial.read();
         if (ch == '\r') continue;
