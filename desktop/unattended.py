@@ -54,6 +54,7 @@ which the far end's key for this host runs (it picks the folder there, as rrsync
     .venv/bin/python unattended.py --dry-run       # say what it would do, run nothing
     .venv/bin/python unattended.py --ship-only     # send what hasn't gone yet, run nothing
     .venv/bin/python unattended.py --soak          # a soak session now: no idle, cooldown or gap check
+    .venv/bin/python unattended.py --soak --watch  # the same, with the board visible in a browser meanwhile
 
 Exit 0 for a run whose tests passed and for a skip; 1 for failed tests; 2 for a run that couldn't start (no port,
 no board, no BLE link). --ship-only: 0 once nothing is left unsent, 1 when a copy failed (a run's own shipping
@@ -510,6 +511,9 @@ def soak(a, lock):
             {**os.environ, **pace},
             HIL_SOAK_DIR=str(out),
             HIL_SOAK_RUNS="1",
+            HIL_SOAK_WATCH="1"
+            if a.watch
+            else "",  # never from the environment: an agent's soak must give way
             HIL_SOAK_RUN_S=str(round(a.soak_min * 60)),
             PYTHONUNBUFFERED="1",
         )
@@ -750,6 +754,11 @@ def main(argv=None):
     ap.add_argument(
         "--soak", action="store_true", help="a soak session now: no idle, cooldown or gap check"
     )
+    ap.add_argument(
+        "--watch",
+        action="store_true",
+        help="with --soak: let a browser or game see the board meanwhile, and don't stop for someone at the computer",
+    )
     ap.add_argument("--dry-run", action="store_true", help="check whether it would run, then stop")
     ap.add_argument(
         "--ship-only",
@@ -757,6 +766,8 @@ def main(argv=None):
         help="send unsent results ($HIL_RESULTS_COPY_TO), run nothing",
     )
     a = ap.parse_args(argv)
+    if a.watch and not a.soak:
+        ap.error("--watch goes with --soak")
 
     RESULTS.mkdir(parents=True, exist_ok=True)
     lock = open(RESULTS / ".lock", "w")  # noqa: SIM115 -- held for the process's life

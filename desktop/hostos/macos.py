@@ -103,6 +103,22 @@ def hid_paths(addr):
     return None if ids is None else {f"DevSrvsID:{i}".encode() for i in ids}
 
 
+def share_hid():
+    """hidapi opens a device for itself alone on macOS unless told not to, and the Python module has no call for that:
+    ask the hidapi inside it. enumerate() first, because hid_init() sets exclusive again."""
+    import ctypes
+
+    import hid
+
+    hid.enumerate(1, 1)
+    try:
+        lib = ctypes.CDLL(hid.__file__)
+        lib.hid_darwin_set_open_exclusive(0)
+        return lib.hid_darwin_get_open_exclusive() == 0
+    except (OSError, AttributeError):  # hidapi before 0.12, or one linked from elsewhere
+        return False
+
+
 def bt_stack_rss_kb():
     """bluetoothd's resident memory in KiB (ps reads any process's RSS), or None."""
     try:

@@ -59,6 +59,10 @@ class _Awake:
         ctypes.windll.kernel32.SetThreadExecutionState(ES_CONTINUOUS)
 
 
+def share_hid():
+    return True  # hidapi always shares here
+
+
 def keep_awake():
     return _Awake()
 

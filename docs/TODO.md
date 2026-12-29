@@ -31,6 +31,7 @@ change it freely. The details are below, by topic, in the same order; finished i
 | Feature tags and a coverage gate | Medium | Medium | - | [Infrastructure](#reporting--infrastructure) |
 | Live link RSSI on the host side | Medium | Medium | - | [Infrastructure](#reporting--infrastructure) |
 | arm64: controller and kernels | Medium | Medium | - | [Infrastructure](#reporting--infrastructure) |
+| Idle soak: use every control in turn | Medium | Medium | - | [Idle soak](#idle-soak-long-run-testing-on-an-idle-rig) |
 | Idle soak: stop on hardware faults | Medium | Medium | - | [Idle soak](#idle-soak-long-run-testing-on-an-idle-rig) |
 | Idle soak: observer lanes | Medium | Medium | started | [Idle soak](#idle-soak-long-run-testing-on-an-idle-rig) |
 | Idle soak: preemptible remote lock holder | Medium | Low | started | [Idle soak](#idle-soak-long-run-testing-on-an-idle-rig) |
@@ -406,6 +407,12 @@ a few minutes of a CI run asking for it.
   the previous release open the release notes: `release.yml` reads them
   from the rig over Tailscale + ssh. `summary.md` has the heap trend. Not yet: flags
   on it, the warm-up skip, latency drift and the bench-style history.
+- [ ] **Use every control in turn.** A soak moves the same three controls all session: button 1, the first axis
+  and the last hat. Take the next button, axis and hat each cycle, so a control that fails or slows down after
+  hours of use shows up, and there is more to see in a browser's gamepad page. The desktop soak reads the raw
+  report, so it needs each control's place in it, for the library's layout and for SInput's; the rig reads evdev.
+  Record which control a cycle used: a drop or a slow p50 must be traceable to it, and older sessions stay
+  comparable.
 - [ ] **Rig wear and health.** Near-continuous serial and BLE traffic for
   20+ hours a day loads a USB bus that has already flaked (CP2102 reply loss,
   hub port `-121`). The rig-lock health sampler already runs for as long as

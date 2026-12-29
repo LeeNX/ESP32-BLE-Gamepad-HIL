@@ -160,8 +160,20 @@ commands over serial (`PRESS 1`, `RELEASE 1`, `AXIS x 16384`, `HAT 1 3`;
 **On a Mac, a soak hides its board from browsers and games** for the whole session, and the suite does during the tests
 that read raw HID reports. hidapi opens the gamepad for itself alone there, so its input reaches only the test. The
 board is fine: if its activity LED is set, it blinks with every command (`LED?` shows the setting; the desktop
-bundles leave it off until you [set it](firmware.md#4-set-the-led-optional)). Other boards stay visible. hidapi has no such setting on Windows, so
-a board should stay visible there during a soak (not checked yet).
+bundles leave it off until you [set it](firmware.md#4-set-the-led-optional)). Other boards stay visible.
+
+**To watch a soak**, start one with `--watch`: hidapi then shares the board, and the soak doesn't stop when you use the
+keyboard or mouse. From `desktop/`, with the board linked:
+
+```bash
+HIL_PORT=/dev/cu.usbserial-1120 .venv/bin/python unattended.py --soak --watch --soak-min 5 --soak-level peak
+```
+
+Each cycle moves button 1, then the first axis, then the last hat, and then rests until the next one. Every fifth
+cycle reconnects the board, so it can leave the page for a moment. The agents' own soaks never use
+`--watch`, so on a Mac they hide the board. On Windows hidapi always shares it: its input shows during any soak.
+
+Windows has a tester of its own: run `joy.cpl`, pick the board, then Properties. It draws the first 32 buttons only.
 
 What looks wrong on such a page but isn't:
 
