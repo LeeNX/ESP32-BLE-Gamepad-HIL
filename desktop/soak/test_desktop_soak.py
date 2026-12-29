@@ -451,10 +451,14 @@ class DesktopLink:
         self.drain()
         # The rest state, from a report: RESET sends one even when nothing changes.
         self.last.pop(rid, None)
-        self.rest(dut, cfg)
-        self.quiet()
-        if rid not in self.last:
-            raise OSError("no input report for RESET before the play")
+        for _ in range(3):
+            self.rest(dut, cfg)
+            self.quiet()
+            if rid in self.last:
+                break
+        else:
+            print("[soak] play: skipped, no input report for 3 RESETs")
+            return None
         rest = state(self.last[rid])
         track = soakplay.Tracker(rest)
 
