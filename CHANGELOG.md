@@ -40,6 +40,9 @@ What a bump means:
 
 ### Fixed
 
+- **Windows: the `-m gatt` tests load under Smart App Control again.** It now blocks winrt-runtime 4.2.1, which bleak
+  uses, so `desktop/requirements.txt` pins 3.2.1 there. In an existing venv: `pip install -r requirements.txt`
+  ([setup-windows.md](docs/desktop/setup-windows.md)).
 - **A command sent right after a restart no longer crashes the board.** `SETTINGS?`, `BONDS?` or `ADDR?` in the first
   ~0.2 s reached Bluetooth before it had started and restarted the board again. Commands now wait until it is up; if it
   never starts, the board still answers the basic ones and says `ERR ble not started` to the rest.

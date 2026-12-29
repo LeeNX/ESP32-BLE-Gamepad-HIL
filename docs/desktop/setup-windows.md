@@ -49,9 +49,10 @@ Get-PnpDevice -Class Ports -PresentOnly            # the board's COM port: look 
 .venv\Scripts\pytest --no-flash --port=COM5 --profile=<the bundle's profile>
 ```
 
-Python 3.13, not 3.14: pygame-ce has no 3.14 wheel yet. On Windows `requirements.txt` pins pygame-ce 2.5.8, the one
-Smart App Control lets load ([`-m sdl` on Windows](#-m-sdl-on-windows)); if pygame won't load, the `-m sdl` files
-skip with the reason and the rest runs. Next: [running.md](running.md) for the markers and lanes.
+Python 3.13, not 3.14: pygame-ce has no 3.14 wheel yet. On Windows `requirements.txt` pins pygame-ce 2.5.8 and
+winrt-runtime 3.2.1, which Smart App Control lets load ([pygame-ce](#-m-sdl-on-windows),
+[winrt-runtime](#winrt-runtime-and-smart-app-control)); if pygame won't load, the `-m sdl` files skip with the reason
+and the rest runs. Next: [running.md](running.md) for the markers and lanes.
 
 ## What works on Windows so far
 
@@ -85,9 +86,10 @@ only part done:
 - **Bluetooth LE**: the built-in adapter, or a USB dongle, switched on in Settings. Off, bleak says "Bluetooth radio
   is not powered on" from any session.
 - **Smart App Control** can stay on. A fresh Windows 11 may have it on (Windows Security > App & browser control >
-  Smart App Control; `(Get-MpComputerStatus).SmartAppControlState` says `On`). It blocks pygame-ce 2.5.9, so
-  `requirements.txt` pins 2.5.8 on Windows ([`-m sdl` on Windows](#-m-sdl-on-windows)). Everything else the suite
-  loads passes it.
+  Smart App Control; `(Get-MpComputerStatus).SmartAppControlState` says `On`). It blocks pygame-ce 2.5.9 and
+  winrt-runtime 4.2.1, so `requirements.txt` pins 2.5.8 ([`-m sdl` on Windows](#-m-sdl-on-windows)) and 3.2.1
+  ([below](#winrt-runtime-and-smart-app-control)) on Windows. Everything else the suite loads passes it. It is separate
+  from Defender's real-time protection: turning that off doesn't lift the block.
 - **Python for every user**: `winget install ... --scope machine` (TL;DR). A per-user install, the default for an
   admin's winget, lives in that admin's profile, and the test user can't run it.
 - **Power**: never sleep while plugged in (Settings > System > Power), and USB selective suspend off (Control Panel >
@@ -216,6 +218,30 @@ Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{
 
 where `soak.ps1` sets those variables, `cd`s to `desktop\` and runs `.venv\Scripts\python unattended.py --soak *>
 soak-run.log`. Results ship with `HIL_RESULTS_COPY_TO` as on a Mac, by tar over ssh ([unattended.md](unattended.md)).
+
+## winrt-runtime and Smart App Control
+
+bleak reaches Bluetooth through the `winrt-*` packages. On 2026-12-29 (build 26200.10253) Smart App Control blocked
+`_winrt` from winrt-runtime 4.2.1, the same file that had loaded two days before: every `-m gatt` test failed with
+"DLL load failed while importing _winrt: An Application Control policy has blocked this file". What each version did
+that day, with every module bleak needs loaded from a fresh install:
+
+| winrt-runtime (with its `winrt-Windows.*` packages) | Under SAC |
+|---|---|
+| 4.2.1 | ❌ `_winrt` blocked |
+| 4.2.0, 4.1.0, 4.0.3 | ✅ loads |
+| 3.2.1 | ✅ loads; full suite 41 passed, 1 xfailed |
+| 3.1.0 | ❌ `_winrt_windows_devices_bluetooth` blocked |
+
+**The fix**: `desktop/requirements.txt` pins `winrt-runtime==3.2.1` on Windows, the one out longest of those that load
+(June 2025). In a venv made before the pin, `.venv\Scripts\pip install -r requirements.txt` moves it, with its
+`winrt-Windows.*` packages. If a pinned version is ever blocked too, try others in a scratch venv,
+with that venv's own Python. This loads bleak's Windows side, with every `winrt` module it uses (`import bleak` alone
+doesn't):
+
+```powershell
+scratch\Scripts\python -c "import bleak.backends.winrt.client, bleak.backends.winrt.scanner"
+```
 
 ## `-m sdl` on Windows
 
