@@ -5,6 +5,11 @@ Part of the [ESP32-BLE-Gamepad HIL rig](../README.md) docs.
 115200 8N1, one `\n`-terminated command per line, one reply line each. The boot
 banner and any debug lines are skipped by the host.
 
+Commands sent before Bluetooth is up (the first fraction of a second after a
+restart) wait and are answered once it is. If it isn't up 5 s after the
+restart, the board answers `PING`, `HELP`, `ID?`, `NAME?`, `IDENT?`, `REBOOT`,
+`FACTORYRESET`, `SLOTS?` and `BOOT`, and `ERR ble not started` to the rest.
+
 | Command | Reply |
 |---|---|
 | `PING` | `PONG` |

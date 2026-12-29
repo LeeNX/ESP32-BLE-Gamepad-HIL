@@ -40,6 +40,9 @@ What a bump means:
 
 ### Fixed
 
+- **A command sent right after a restart no longer crashes the board.** `SETTINGS?`, `BONDS?` or `ADDR?` in the first
+  ~0.2 s reached Bluetooth before it had started and restarted the board again. Commands now wait until it is up; if it
+  never starts, the board still answers the basic ones and says `ERR ble not started` to the rest.
 - **The Bluepad32 observer leaves desk boards alone** (`firmware/observer`). Until the test gave it an address, it
   ignored only names starting with `HILpad`, so during bp32 jobs it kept trying to connect to `HILmac` / `HILwin`
   boards in range: up to 68 unasked-for connections in one 30 min desktop soak. It now ignores every name starting
