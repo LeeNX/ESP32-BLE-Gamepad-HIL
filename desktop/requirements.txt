@@ -22,3 +22,7 @@ pygame-ce==2.5.8 ; sys_platform == "win32"
 # WinRT on Windows. Does NOT reach the HID service itself (Feature Report
 # etc.); that's -m hid / hidapi. See gatt.py's docstring.
 bleak>=0.22
+# Windows: bleak's WinRT modules, exactly 3.2.1. Smart App Control blocks 4.2.1's _winrt module, so every bleak call
+# fails; 3.2.1 loads, and brings the matching winrt-Windows.* packages. Check a newer one in a scratch venv before
+# moving this (docs/desktop/setup-windows.md).
+winrt-runtime==3.2.1 ; sys_platform == "win32"
