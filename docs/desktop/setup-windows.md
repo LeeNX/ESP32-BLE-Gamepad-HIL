@@ -235,8 +235,13 @@ that day, with every module bleak needs loaded from a fresh install:
 
 **The fix**: `desktop/requirements.txt` pins `winrt-runtime==3.2.1` on Windows, the one out longest of those that load
 (June 2025). In a venv made before the pin, `.venv\Scripts\pip install -r requirements.txt` moves it, with its
-`winrt-Windows.*` packages. If a pinned version is ever blocked too, try others in a scratch venv
-(`python -c "import bleak, winrt.windows.devices.bluetooth"`).
+`winrt-Windows.*` packages. If a pinned version is ever blocked too, try others in a scratch venv,
+with that venv's own Python. This loads bleak's Windows side, with every `winrt` module it uses (`import bleak` alone
+doesn't):
+
+```powershell
+scratch\Scripts\python -c "import bleak.backends.winrt.client, bleak.backends.winrt.scanner"
+```
 
 ## `-m sdl` on Windows
 
