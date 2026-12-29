@@ -24,8 +24,9 @@ What a bump means:
   to up to 50,000 around midnight, with every fourth session light as a baseline. Settings and hours in
   [docs/desktop/unattended.md](docs/desktop/unattended.md#how-hard-a-soak-works-the-board). `session.json`,
   `summary.md` and `soak.py report` name the level. The rig's soaks are unchanged.
-- **How to watch a board in a browser**, and why a Mac hides it during a soak
-  ([docs/desktop/running.md](docs/desktop/running.md#watch-a-board-in-a-browser)).
+- **Watch a desktop soak in a browser**: `unattended.py --soak --watch` shares the board with other programs on a Mac,
+  which otherwise hides it, and keeps going while you use the computer. How to watch a board, and what looks wrong
+  there but isn't: [docs/desktop/running.md](docs/desktop/running.md#watch-a-board-in-a-browser).
 - **Ready-made desktop firmware in every release** (`…-desktop-firmware-vX.Y.Z.tar.gz`): `default`, `specials` and
   `sinput` for each board, with the C3 and S3 console on the chip's own USB port, so a desk board needs no build of its
   own. `tester/fetch_release.py --desktop` fetches it, and

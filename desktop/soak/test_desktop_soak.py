@@ -33,6 +33,9 @@ or the reports didn't match. pytest runs it with -s, so the [soak] lines land in
 
 The session gives way when someone uses the Mac (keyboard, mouse or trackpad input within HIL_SOAK_USER_IDLE_S,
 default 30 s; a gamepad's input doesn't count) or a rig-style yield request appears, and ends "preempted".
+
+HIL_SOAK_WATCH=1 (unattended.py --watch) is for watching the board in a browser meanwhile: the board is opened shared,
+which macOS needs, and the session doesn't stop for someone at the computer.
 """
 
 import os
@@ -48,7 +51,8 @@ from hidgamepad import drain, read_after
 from hil import soakcycle
 from hil.serialdev import ConnectionTimeoutError, SerialError
 
-USER_IDLE_S = soakcycle.env("HIL_SOAK_USER_IDLE_S", 30)
+WATCH = soakcycle.env("HIL_SOAK_WATCH", 0) != 0
+USER_IDLE_S = 0 if WATCH else soakcycle.env("HIL_SOAK_USER_IDLE_S", 30)
 RECOVER_S = 120  # how long a dropped link gets to come back before the session ends as an error
 # An address no host has (locally administered): an accept list of only this one keeps every host off.
 NOBODY = "02:00:00:00:00:01"
@@ -559,6 +563,10 @@ def test_desktop_soak(dut, device_name):
     if not os.environ.get("HIL_SOAK_DIR"):
         pytest.skip("HIL_SOAK_DIR not set: run this through desktop/unattended.py")
     hid = pytest.importorskip("hid", reason="pip install hidapi")
+    if WATCH and not hostos.share_hid():
+        pytest.skip(
+            "HIL_SOAK_WATCH: this hidapi can't open the board shared (needs hidapi 0.12 or later)"
+        )
     h, ids, fmt, addr, info = _open(hid, dut, device_name)
     link = DesktopLink(dut, hid, h, device_name, ids, preempt, fmt=fmt, addr=addr)
 
@@ -578,7 +586,12 @@ def test_desktop_soak(dut, device_name):
         mac="",
         name=device_name,
         preempt=preempt,
-        meta_extra={"desktop": True, "hid": info, "input_diag": link.diag},
+        meta_extra={
+            "desktop": True,
+            **({"watch": True} if WATCH else {}),
+            "hid": info,
+            "input_diag": link.diag,
+        },
     )
     try:
         link.h.close()

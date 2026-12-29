@@ -16,6 +16,8 @@ tests, the soak cycle, the serial protocol, hidapi, SDL, bleak) is the same on e
     hid_entries(addr)    the OS's HID devices for the Bluetooth address `addr` (aa-bb-cc-dd-ee-ff): a list, None if
                          it can't be told
     hid_paths(addr)      the hidapi paths of those devices (a set of bytes), None if it can't be told
+    share_hid()          let other programs read the devices hidapi opens from here on in this process: False if this
+                         hidapi can't (nothing to do where it always shares)
     bt_stack_rss_kb()    the OS Bluetooth stack's resident memory in KiB, or None
     lock(f)              take an exclusive lock on the open file `f` without waiting: True if taken
     lock_child_kwargs(f) subprocess.run keyword arguments that hand the lock on to a child, where the OS can
@@ -53,6 +55,7 @@ bluetooth_on = current.bluetooth_on
 connect = current.connect
 hid_entries = current.hid_entries
 hid_paths = current.hid_paths
+share_hid = current.share_hid
 bt_stack_rss_kb = current.bt_stack_rss_kb
 lock = current.lock
 lock_child_kwargs = current.lock_child_kwargs

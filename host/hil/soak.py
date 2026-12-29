@@ -529,6 +529,8 @@ def summary(session_dir):
             f"- **Level:** {meta['level']} ({meta.get('cycle_s', '?')} s cycles, up to {meta.get('samples', '?')} "
             f"inputs per kind); {sent} inputs sent"
         )
+    if meta.get("watch"):
+        lines.append("- **Watched:** opened shared, so other programs could read the board too")
     up0 = _num(rows[0].get("up_ms"))
     if up0 is not None:
         lines.append(

@@ -32,6 +32,10 @@ class _Nothing:
         pass
 
 
+def share_hid():
+    return True  # hidapi always shares here
+
+
 def keep_awake():
     return _Nothing()
 
