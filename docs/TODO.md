@@ -26,12 +26,13 @@ change it freely. The details are below, by topic, in the same order; finished i
 | Pi reconnects that need a retry | Medium | High | - | [Infrastructure](#reporting--infrastructure) |
 | Bench trend history | Medium | High | - | [Infrastructure](#reporting--infrastructure) |
 | Idle soak: trend flags and history | Medium | High | started | [Idle soak](#idle-soak-long-run-testing-on-an-idle-rig) |
+| Idle soak: play like a person | Medium | High | - | [Idle soak](#idle-soak-long-run-testing-on-an-idle-rig) |
 | Check the desktop builds on the rig | Medium | Medium | - | [Infrastructure](#reporting--infrastructure) |
 | Self-healing Bluepad32 lane | Medium | Medium | - | [Infrastructure](#reporting--infrastructure) |
 | Feature tags and a coverage gate | Medium | Medium | - | [Infrastructure](#reporting--infrastructure) |
 | Live link RSSI on the host side | Medium | Medium | - | [Infrastructure](#reporting--infrastructure) |
 | arm64: controller and kernels | Medium | Medium | - | [Infrastructure](#reporting--infrastructure) |
-| Idle soak: use every control in turn | Medium | Medium | - | [Idle soak](#idle-soak-long-run-testing-on-an-idle-rig) |
+| Idle soak: harder levels on the Linux hosts | Medium | Medium | - | [Idle soak](#idle-soak-long-run-testing-on-an-idle-rig) |
 | Idle soak: stop on hardware faults | Medium | Medium | - | [Idle soak](#idle-soak-long-run-testing-on-an-idle-rig) |
 | Idle soak: observer lanes | Medium | Medium | started | [Idle soak](#idle-soak-long-run-testing-on-an-idle-rig) |
 | Idle soak: preemptible remote lock holder | Medium | Low | started | [Idle soak](#idle-soak-long-run-testing-on-an-idle-rig) |
@@ -407,12 +408,27 @@ a few minutes of a CI run asking for it.
   the previous release open the release notes: `release.yml` reads them
   from the rig over Tailscale + ssh. `summary.md` has the heap trend. Not yet: flags
   on it, the warm-up skip, latency drift and the bench-style history.
-- [ ] **Use every control in turn.** A soak moves the same three controls all session: button 1, the first axis
-  and the last hat. Take the next button, axis and hat each cycle, so a control that fails or slows down after
-  hours of use shows up, and there is more to see in a browser's gamepad page. The desktop soak reads the raw
-  report, so it needs each control's place in it, for the library's layout and for SInput's; the rig reads evdev.
-  Record which control a cycle used: a drop or a slow p50 must be traceable to it, and older sessions stay
-  comparable.
+- [ ] **Play like a person.** A soak moves the same three controls all session: button 1, the first axis and the last
+  hat, one after another. Make it look and load the link like someone playing, and be worth watching in a browser's
+  gamepad page:
+  - sticks in circles, figures of eight and slow sweeps, the triggers pulled part way, both sticks at once;
+  - buttons in turn (the first 8, or all the profile has), held for a moment, some together, some while a stick moves;
+  - the hat around its eight directions; bursts of action with pauses between them.
+
+  *Two parts to a cycle:* the timed inputs stay as they are, one at a time, so drops and p50 compare with older
+  sessions. The play part streams without waiting for each input, so it can't time them. It checks instead that a
+  press and its release both arrive, that a stick follows its path, and that everything is back at rest at the end.
+  *Needs:* a command that sets several axes in one report (`AXIS` sends one each, so a circle comes out as steps),
+  and perhaps the patterns in the firmware, if serial can't keep up. Each control's place in the raw report, for the
+  library's layout and for SInput's (the desktop reads that; the rig reads evdev). A fixed seed per session, in
+  `session.json`, so a run can be repeated. Record which control failed. *First step:* the timed part takes the next
+  button, axis and hat each cycle, then circles on the sticks.
+- [ ] **Harder levels on the Linux hosts.** The desktop soaks' `medium` / `busy` / `peak` (`desktop/soaklevels.py`,
+  #223) stop at the Mac and Windows; the rig and the Pi soak at `light` only. It needs the settle time and the time
+  limit in `BlueZLink.latency` (`takes_pace`), the level in `tester/idle-soak.sh`, and a choice in
+  `tester/soak-scheduler.sh`: the rig has no working day, so a mix all day may suit it better than hours. mimir
+  first. The Pi after its reconnect retries are looked into: 15 s cycles reconnect four times as often, and each
+  reconnect writes about 100 KiB to an SD card.
 - [ ] **Rig wear and health.** Near-continuous serial and BLE traffic for
   20+ hours a day loads a USB bus that has already flaked (CP2102 reply loss,
   hub port `-121`). The rig-lock health sampler already runs for as long as
