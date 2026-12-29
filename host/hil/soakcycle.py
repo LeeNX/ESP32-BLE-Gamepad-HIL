@@ -14,6 +14,10 @@ Settings, from the environment (tester/idle-soak.sh and desktop/unattended.py se
                         between cycles and during each cycle's idle wait, so in practice it's every few seconds
     HIL_SOAK_CYCLE_S    one cycle's length: the work, then an idle wait on the open link (default 60)
     HIL_SOAK_SAMPLES    paced events per input kind per cycle (default 30)
+    HIL_SOAK_SETTLE_MS  wait after each input, ms, on a link that takes one (default: the link's own, 30)
+    HIL_SOAK_BUSY_S     most time a cycle spends sending input, shared by the kinds: a host too slow for SAMPLES sends
+                        fewer (default 0: no limit), on a link that takes one
+    HIL_SOAK_LEVEL      the pace's name, for session.json and the reports (desktop/soaklevels.py; default none)
     HIL_SOAK_RECONNECT_EVERY  kept-bond reconnect every N cycles (default 5; 0 = never), on a link that can do one
     HIL_SOAK_COPY_TO    rsync destination: the session directory goes to DEST/running/ after every run (best effort)
     HIL_SOAK_COPY_KEY   ssh key for that copy
@@ -23,7 +27,10 @@ A link has:
     alive()                  the link is up (checked at each cycle's start)
     recover(preempt)         bring a dropped link back, or raise; `preempt()` is checked on every attempt
     drain()                  discard queued input
-    latency(dut, kind, cfg, n)   paced input of one kind: {"n", "dropped", "e2e": {"p50", "p99", ...}}
+    latency(dut, kind, cfg, n)   paced input of one kind: {"n", "dropped", "e2e": {"p50", "p99", ...}}; "n" is
+                             what it sent
+    takes_pace               True if latency() also takes settle= / budget_s= (seconds; HIL_SOAK_SETTLE_MS / _BUSY_S).
+                             Optional: a link without it runs at its own pace
     battery(dut, cycle)      set a level, read it back over GATT: True / False, None if not checked here
     reports(dut, cfg, cycle) Output and Feature report round trip: True / False, None if the profile has neither
     can_reconnect            True if reconnect() exists here
@@ -51,6 +58,9 @@ RUN_S = env("HIL_SOAK_RUN_S", 900)
 CHECK_S = env("HIL_SOAK_CHECK_S", 300)
 CYCLE_S = min(env("HIL_SOAK_CYCLE_S", 60), CHECK_S)
 SAMPLES = env("HIL_SOAK_SAMPLES", 30)
+SETTLE_MS = env("HIL_SOAK_SETTLE_MS", 0.0)  # 0: the link's own
+BUSY_S = env("HIL_SOAK_BUSY_S", 0.0)  # 0: no limit
+LEVEL = env("HIL_SOAK_LEVEL", "")
 RECONNECT_EVERY = env("HIL_SOAK_RECONNECT_EVERY", 5)
 
 
@@ -198,6 +208,8 @@ def run_session(
     session as an error and is raised again."""
     session.mkdir(parents=True, exist_ok=True)
     cfg = dut.config()
+    takes_pace = getattr(link, "takes_pace", False)
+    settle_ms, busy_s = (SETTLE_MS, BUSY_S) if takes_pace else (0.0, 0.0)
     meta_path = session / "session.json"
     try:
         meta = json.loads(meta_path.read_text())
@@ -212,6 +224,10 @@ def run_session(
         runs=RUNS,
         run_s=RUN_S,
         cycle_s=CYCLE_S,
+        samples=SAMPLES,
+        **({"level": LEVEL} if LEVEL else {}),
+        **({"settle_ms": settle_ms} if settle_ms else {}),
+        **({"busy_s": busy_s} if busy_s else {}),
         disks=sorted(soak.block_writes()),
         **(meta_extra or {}),
     )
@@ -276,8 +292,16 @@ def run_session(
                 + (["axis"] if cfg.get("axes") else [])
                 + (["hat"] if cfg.get("hats") else [])
             )
+            todo = {k: SAMPLES if k != "hat" else max(4, SAMPLES // 2) for k in kinds}
+            busy_end = time.monotonic() + busy_s
             for kind in kinds:
-                r = link.latency(dut, kind, cfg, SAMPLES if kind != "hat" else max(4, SAMPLES // 2))
+                pace = {"settle": settle_ms / 1000} if settle_ms else {}
+                if busy_s:
+                    # Its share of the time left, by its share of the inputs left: what one kind doesn't use, the
+                    # next can.
+                    left = max(0.0, busy_end - time.monotonic())
+                    pace["budget_s"] = left * todo[kind] / sum(todo.values())
+                r = link.latency(dut, kind, cfg, todo.pop(kind), **pace)
                 row[f"{kind}_p50"] = r["e2e"].get("p50")
                 row[f"{kind}_p99"] = r["e2e"].get("p99")
                 row[f"{kind}_drop"] = r["dropped"]

@@ -523,6 +523,12 @@ def summary(session_dir):
         f"- **Firmware:** {meta.get('firmware', '?')}; profile {meta.get('profile', '?')}; "
         f"host commit {meta.get('commit', '?')}",
     ]
+    if meta.get("level"):
+        sent = sum(int(_num(r.get("events")) or 0) for r in rows)
+        lines.append(
+            f"- **Level:** {meta['level']} ({meta.get('cycle_s', '?')} s cycles, up to {meta.get('samples', '?')} "
+            f"inputs per kind); {sent} inputs sent"
+        )
     up0 = _num(rows[0].get("up_ms"))
     if up0 is not None:
         lines.append(
@@ -778,6 +784,8 @@ def _facts_from(sid, rows, meta):
         "firmware": meta.get("firmware") or "",
         # A desktop host's session (desktop/soak/test_desktop_soak.py): its own Bluetooth and its own boards, best effort.
         "desktop": bool(meta.get("desktop")),
+        # The pace it ran at (desktop/soaklevels.py); None for the rig's, and a desktop's from before the levels.
+        "level": meta.get("level"),
     }
 
 
@@ -1048,7 +1056,9 @@ def _filed_facts(csv_p, jsonl_p):
     out, stale = [], []
     for e in _read_jsonl(jsonl_p):
         if e.get("facts_v") == FACTS_V and isinstance(e.get("facts"), dict):
-            out.append(e["facts"])
+            # filed by a soak.py from before the level was a fact: it's in the session's own record
+            level = (e.get("meta") or {}).get("level")
+            out.append({"level": level, **e["facts"]})
         else:
             stale.append(e)
     if stale:  # facts from an older version: work them out again from the day's CSV
@@ -1152,6 +1162,31 @@ def report(root=DEFAULT_ROOT, last=30, since=None):
             )
         lines.append("")
 
+    # Side by side, never averaged together: a drop or a slow reconnect that only one level shows is about the load.
+    levels = sorted({f.get("level") for f in facts} - {None})
+    if levels:
+        lines += [
+            "### By level",
+            "",
+            "| level | sessions | soaked | inputs | dropped | link drops | reconnects |",
+            "|---|---|---|---|---|---|---|",
+        ]
+        for level in levels + ([None] if any(not f.get("level") for f in facts) else []):
+            mine = [f for f in facts if f.get("level") == level]
+            # A session from before its inputs were counted has None: unknown, not zero.
+            ran = [f for f in mine if f["cycles"]]
+            counted = [f["events"] for f in ran if f["events"] is not None]
+            inputs = str(sum(counted)) if counted or not ran else "not counted"
+            if counted and len(counted) < len(ran):
+                inputs += f" (counted in {len(counted)} of {len(ran)} sessions)"
+            lines.append(
+                f"| {level or 'none (the rig, or before levels)'} | {len(mine)} "
+                f"| {_dur(sum(f['span_s'] for f in mine))} | {inputs} "
+                f"| {sum(f['drops'] for f in mine)} | {sum(f['link_drops'] for f in mine)} "
+                f"| {sum(f['rec'][0] for f in mine)}/{sum(f['rec'][1] for f in mine)} |"
+            )
+        lines.append("")
+
     lines += ["### By board", ""]
     for board in sorted({f["board"] for f in facts}):
         mine = [f for f in facts if f["board"] == board]
@@ -1199,8 +1234,9 @@ def report(root=DEFAULT_ROOT, last=30, since=None):
         "",
         "### Sessions, newest first",
         "",
-        "| started (UTC) | board | length | ended | cycles | dropped | reconnects | heap start -> end (B) |",
-        "|---|---|---|---|---|---|---|---|",
+        "| started (UTC) | board | length | ended | cycles | dropped | reconnects | heap start -> end (B) |"
+        + (" level |" if levels else ""),
+        "|---|---|---|---|---|---|---|---|" + ("---|" if levels else ""),
     ]
     for f in reversed(facts[-last:]):
         lines.append(
@@ -1208,6 +1244,7 @@ def report(root=DEFAULT_ROOT, last=30, since=None):
             f"| {f['board']}{' @ ' + f['host'] if len(hosts) > 1 and f.get('host') else ''} | {_dur(f['span_s'])} "
             f"| {str(f['ended'])[:40]}{' (restarted)' if f['restarts'] else ''} | {f['cycles']} | {f['drops']} "
             f"| {f['rec'][0]}/{f['rec'][1]} | {fmt(f['heap'][0])} -> {fmt(f['heap'][1])} |"
+            + (f" {f.get('level') or '-'} |" if levels else "")
         )
     if len(facts) > last:
         lines += ["", f"_{len(facts) - last} older session(s) not listed (--last)._"]

@@ -20,6 +20,12 @@ What a bump means:
 
 ### Added
 
+- **Desktop soaks work the board harder at night**: four levels by the hour, from 2,250 inputs in 30 min during the day
+  to up to 50,000 around midnight, with every fourth session light as a baseline. Settings and hours in
+  [docs/desktop/unattended.md](docs/desktop/unattended.md#how-hard-a-soak-works-the-board). `session.json`,
+  `summary.md` and `soak.py report` name the level. The rig's soaks are unchanged.
+- **How to watch a board in a browser**, and why a Mac hides it during a soak
+  ([docs/desktop/running.md](docs/desktop/running.md#watch-a-board-in-a-browser)).
 - **Ready-made desktop firmware in every release** (`…-desktop-firmware-vX.Y.Z.tar.gz`): `default`, `specials` and
   `sinput` for each board, with the C3 and S3 console on the chip's own USB port, so a desk board needs no build of its
   own. `tester/fetch_release.py --desktop` fetches it, and

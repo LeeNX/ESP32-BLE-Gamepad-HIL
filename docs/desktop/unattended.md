@@ -144,6 +144,34 @@ A session needs the board on serial and its link already up; it doesn't pair or 
 (`HIL_SOAK_USER_IDLE_S`, default 30 s; the gamepad's own input doesn't count) and ends "preempted". Run one now with
 `.venv/bin/python unattended.py --soak` (`HIL_SOAK_USER_IDLE_S=0` to keep it going while you're at the Mac).
 
+### How hard a soak works the board
+
+"Idle" is the computer, not the gamepad. The agent picks a level when a session starts, by the hour (local time):
+
+| From | Level | Inputs in 30 min, up to | Cycle |
+|---|---|---|---|
+| 07:00 | `light` | 2,250 | 60 s |
+| 18:00 | `medium` | 10,000 | 15 s |
+| 21:00 | `busy` | 30,000 | 15 s |
+| 23:00 | `peak` | 50,000 | 15 s |
+| 02:00 | `busy` | 30,000 | 15 s |
+| 05:00 | `medium` | 10,000 | 15 s |
+
+- **Every fourth session on a board is light**, whatever the hour. Without that baseline, a problem that only shows at
+  night could be the load or the time of day.
+- The numbers are for a profile with a hat; one without sends fewer. Each input waits for the one before it, and a
+  cycle stops sending after 10 s, so a host where input takes longer to arrive sends fewer at `peak`. `events` in
+  `soak.csv` is what was sent.
+- A reconnect comes every fifth cycle at every level, so the 15 s levels do four times as many as `light`.
+- `light` is the pace every soak ran at before the levels (2026-12-29): compare older sessions with that one.
+- `session.json` and `summary.md` name the level, and `soak.py report` has a table per level.
+
+`HIL_SOAK_LEVELS` changes the hours (`"7=light,22=peak"`: from 07:00 light, from 22:00 peak) or sets one level for all
+day (`light`), and `HIL_SOAK_LIGHT_EVERY` how often a light one comes round (0: never). `install-agent.sh --soak-levels`
+puts the first in the agent. For one session now: `.venv/bin/python unattended.py --soak --soak-level peak`. The levels
+are in `desktop/soaklevels.py`. The rig's own soaks don't use them. To watch the board meanwhile, see
+[running.md](running.md#watch-a-board-in-a-browser).
+
 Each session is a folder in `results/unattended/` (`<host>-<board name>-<UTC time>/`: `session.json`, `soak.csv`,
 `summary.md`, `pytest.log`), shipped like a run once it has ended. It adds no line to `runs.jsonl`, which stays the
 suite runs' record. One that ran no cycle (no link, a profile hidapi can't open) is removed, and one a killed run

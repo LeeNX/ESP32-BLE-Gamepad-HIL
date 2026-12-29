@@ -2,7 +2,7 @@
 # Install, kick or remove the launchd agent that runs desktop/unattended.py on macOS.
 #
 #   unattended/install-agent.sh --port /dev/cu.usbmodem11101 [--every 15] [--idle 15] [--cooldown 4]
-#                               [--soak-min 30] [--soak-gap 30]
+#                               [--soak-min 30] [--soak-gap 30] [--soak-levels "7=light,21=busy,..."]
 #                               [--unity-probe <UnityProbe.app>] [--markers "<pytest -m>"]
 #                               [--copy-to <host:dir>] [--copy-key <ssh key>] [--host-id <name>] [--board <id>]
 #                               [--no-relay]
@@ -24,6 +24,7 @@
 # through any more is removed.
 # --soak-min / --soak-gap: between suite runs (--cooldown), an idle Mac runs soak sessions of --soak-min minutes
 # (0: none), each port at most once every --soak-gap minutes after its last (unattended.py "A soak session").
+# --soak-levels: how hard the soaks work the board by the hour, or one level for all day (default: soaklevels.py's).
 # --board <id> gives a board its own agent (label and log suffixed with it), one per board and port; pass the same
 # --board to --kick / --status / --uninstall. The agents share unattended.py's lock, so runs never overlap.
 # --now leaves a one-shot marker for this agent's port that unattended.py consumes: the run happens even while the
@@ -35,7 +36,7 @@ PY="$DESKTOP/.venv/bin/python"
 LOGDIR="$HOME/Library/Logs/esp32-ble-gamepad-hil"
 DOMAIN="gui/$(id -u)"
 
-port=${HIL_PORT:-} every=15 idle=15 cooldown=4 soak_min=30 soak_gap=30 unity=${HIL_UNITY_PROBE:-} markers="" action=install
+port=${HIL_PORT:-} every=15 idle=15 cooldown=4 soak_min=30 soak_gap=30 soak_levels=${HIL_SOAK_LEVELS:-} unity=${HIL_UNITY_PROBE:-} markers="" action=install
 copy_to=${HIL_RESULTS_COPY_TO:-} copy_key=${HIL_RESULTS_COPY_KEY:-} host_id=${HIL_RESULTS_HOST_ID:-} board="" now=0
 relay=1
 while (($#)); do
@@ -46,6 +47,7 @@ while (($#)); do
     --cooldown) cooldown=$2; shift 2 ;;
     --soak-min) soak_min=$2; shift 2 ;;
     --soak-gap) soak_gap=$2; shift 2 ;;
+    --soak-levels) soak_levels=$2; shift 2 ;;
     --unity-probe) unity=$2; shift 2 ;;
     --markers) markers=$2; shift 2 ;;
     --copy-to) copy_to=$2; shift 2 ;;
@@ -57,7 +59,7 @@ while (($#)); do
     --now) now=1; shift ;;
     --status) action=status; shift ;;
     --uninstall) action=uninstall; shift ;;
-    -h | --help) sed -n '2,30p' "$0"; exit 0 ;;
+    -h | --help) sed -n '2,31p' "$0"; exit 0 ;;
     *) echo "install-agent: unknown arg $1" >&2; exit 2 ;;
   esac
 done
@@ -146,6 +148,20 @@ esac
 
 [[ $(uname -s) == Darwin ]] || { echo "install-agent: macOS only" >&2; exit 2; }
 [[ -x $PY ]] || { echo "install-agent: no $PY (make the desktop venv first)" >&2; exit 2; }
+# Also before the plist: with a bad schedule every soak would refuse to start, and only the agent's log would say so.
+if [[ -n $soak_levels ]]; then
+  (cd "$DESKTOP" && "$PY" - "$soak_levels") <<'EOF' || exit 2
+import sys
+
+sys.path.insert(0, ".")
+import soaklevels
+
+try:
+    soaklevels.parse(sys.argv[1])
+except ValueError as e:
+    sys.exit(f"install-agent: --soak-levels: {e}")
+EOF
+fi
 [[ -n $port ]] || { echo "install-agent: --port (or HIL_PORT) is required" >&2; exit 2; }
 [[ -z $unity || -e $unity ]] || { echo "install-agent: no Unity probe at $unity" >&2; exit 2; }
 mkdir -p "$LOGDIR" "$(dirname "$PLIST")"
@@ -239,6 +255,7 @@ $(env_entry HIL_UNATTENDED_IDLE_MIN "$idle")
 $(env_entry HIL_UNATTENDED_COOLDOWN_H "$cooldown")
 $(env_entry HIL_UNATTENDED_SOAK_MIN "$soak_min")
 $(env_entry HIL_UNATTENDED_SOAK_GAP_MIN "$soak_gap")
+$(env_entry HIL_SOAK_LEVELS "$soak_levels")
 $(env_entry HIL_UNITY_PROBE "$unity")
 $(env_entry HIL_UNATTENDED_MARKERS "$markers")
 $(env_entry HIL_RESULTS_COPY_TO "$copy_to")
