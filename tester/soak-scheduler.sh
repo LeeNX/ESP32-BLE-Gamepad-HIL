@@ -12,6 +12,10 @@
 #                                           already runs it)
 #   SOAK_BUNDLES=~/hil-bundles              where CI leaves its bundles (<board>-<profile>-<hash>/)
 #   SOAK_RUN_MIN=60  SOAK_RUNS=1            one session: RUNS runs of RUN_MIN minutes
+#   SOAK_LEVELS="7=light,18=medium,23=peak,3=busy"   how hard this rig's own sessions work the board, from which hour,
+#                                           local time; or one level all day, "light" being the old pace
+#                                           (host/hil/soaklevels.py). A remote host's sessions don't use it
+#   SOAK_LIGHT_EVERY=4                      every 4th of a board's sessions here is light, as a baseline (0: never)
 #   SOAK_COOLDOWN_MIN=5                     minutes the rig must have been idle since its last run that wasn't a
 #                                           soak (CI, a local test)
 #   SOAK_UPDATE=1                           before starting, reset this checkout to origin/$SOAK_BRANCH (main)
@@ -43,7 +47,7 @@ dry=0
 : "${SOAK_BUNDLES:=$HOME/hil-bundles}" "${SOAK_RUN_MIN:=60}" "${SOAK_RUNS:=1}" "${SOAK_COOLDOWN_MIN:=5}"
 : "${SOAK_UPDATE:=1}" "${SOAK_BRANCH:=main}" "${SOAK_CONFIG:=}" "${SOAK_RUNNER:=$REPO/tester/idle-soak.sh}"
 : "${SOAK_ROOT:=}" "${SOAK_HOSTS:=local}" "${SOAK_REMOTE_RUNNER:=$REPO/tester/remote-soak.sh}"
-: "${SOAK_DESKTOP_RESULTS=/srv/hil-results}"
+: "${SOAK_DESKTOP_RESULTS=/srv/hil-results}" "${SOAK_LEVELS:=7=light,18=medium,23=peak,3=busy}" "${SOAK_LIGHT_EVERY:=4}"
 SOAK_ROOT=${SOAK_ROOT/#\~/$HOME}
 root_args=()
 [ -n "$SOAK_ROOT" ] && root_args=(--root "$SOAK_ROOT")
@@ -124,9 +128,17 @@ for ((k = 0; k < ${#lanes[@]}; k++)); do
 done
 [ -n "$board" ] || { say "no board has a $SOAK_PROFILE bundle in $SOAK_BUNDLES"; exit 0; }
 
-from=''
-[ "$host" = local ] || from=" from $host"
-say "starting: $board$from, $SOAK_RUNS x $SOAK_RUN_MIN min, bundle $(basename "$bundle") ($why)"
+# How hard to work it, on this rig's own adapter. `ran` counts the board's sessions started here.
+from='' level='' ran=0
+if [ "$host" = local ]; then
+  read -r ran 2>/dev/null < "$CACHE/soak-sessions-$board" || true
+  [[ $ran =~ ^[0-9]+$ ]] || ran=0
+  level=$(python3 host/hil/soaklevels.py pick "$SOAK_LEVELS" "$((10#$ran))" "$SOAK_LIGHT_EVERY") ||
+    { say "SOAK_LEVELS / SOAK_LIGHT_EVERY: see above"; exit 2; }
+else
+  from=" from $host"
+fi
+say "starting: $board$from, $SOAK_RUNS x $SOAK_RUN_MIN min${level:+, level $level}, bundle $(basename "$bundle") ($why)"
 if [ "$dry" = 1 ]; then
   say "dry run: not starting"
   exit 0
@@ -147,8 +159,8 @@ if [ -n "$SOAK_CONFIG" ] && [ ! -e hil_config.local.toml ]; then
 fi
 
 if [ "$host" = local ]; then
-  runner=("$SOAK_RUNNER")
-  mkdir -p "$CACHE" && echo "$board" >"$ROTATION"
+  runner=("$SOAK_RUNNER" --level "$level")
+  mkdir -p "$CACHE" && echo "$board" >"$ROTATION" && echo "$((10#$ran + 1))" >"$CACHE/soak-sessions-$board"
 else
   runner=("$SOAK_REMOTE_RUNNER" --host "$host")
   mkdir -p "$CACHE" && echo "$board $host" >"$ROTATION"

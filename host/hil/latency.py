@@ -23,8 +23,8 @@ from evdev import ecodes
 from .serialdev import SerialError
 
 
-def _wait_event(dev, want_types, timeout=1.5):
-    """Block until an event of one of want_types arrives; return it or None."""
+def _wait_event(dev, wanted, timeout=1.5):
+    """Block until an event `wanted(event)` accepts arrives; return it or None."""
     deadline = time.perf_counter() + timeout
     while True:
         budget = deadline - time.perf_counter()
@@ -34,7 +34,7 @@ def _wait_event(dev, want_types, timeout=1.5):
         if not r:
             return None
         for e in dev.read():
-            if e.type in want_types:
+            if wanted(e):
                 return e
 
 
@@ -81,39 +81,91 @@ def ping_rtt(dev, n=50):
     return Stats.of(out)
 
 
-# --- per-kind stimulus: (command line for transition i, event types it should produce) -----
-def _button_stim(dev, cfg):
-    return (lambda i: "TPRESS 1" if i % 2 == 0 else "TRELEASE 1", (ecodes.EV_KEY,))
+# Where the kernel puts each axis. s2 has no code of its own (host/tests/test_axes.py).
+AXIS_CODES = {
+    "x": ecodes.ABS_X,
+    "y": ecodes.ABS_Y,
+    "z": ecodes.ABS_Z,
+    "rx": ecodes.ABS_RX,
+    "ry": ecodes.ABS_RY,
+    "rz": ecodes.ABS_RZ,
+    "s1": ecodes.ABS_THROTTLE,
+}
+HAT_CODES = (ecodes.ABS_HAT0X, ecodes.ABS_HAT0Y)
 
 
-def _axis_stim(dev, cfg):
+def controls(caps, cfg):
+    """The controls this host shows, by kind: {"button": {1: (code,), ...}, "axis": {"x": (code,), ...}, "hat": {...}},
+    from the node's capabilities() and the board's CONFIG?. A control with no code of its own here isn't in it: its
+    input would read as dropped. Empty for SInput, whose kernel driver has a button order of its own."""
+    out = {"button": {}, "axis": {}, "hat": {}}
+    if cfg.get("profile") == "sinput":
+        return out
+    keys = set(caps.get(ecodes.EV_KEY, []))
+    axes = {a[0] if isinstance(a, tuple) else a for a in caps.get(ecodes.EV_ABS, [])}
+    # hid-input: a gamepad's (or joystick's) first 16 buttons in its own block, the rest from BTN_TRIGGER_HAPPY1.
+    base = ecodes.BTN_GAMEPAD if ecodes.BTN_GAMEPAD in keys else ecodes.BTN_JOYSTICK
+    for b in range(1, cfg.get("buttons", 0) + 1):
+        code = base + b - 1 if b <= 16 else ecodes.BTN_TRIGGER_HAPPY1 + b - 17
+        if code in keys:
+            out["button"][b] = (code,)
+    for a in cfg.get("axes") or []:
+        if AXIS_CODES.get(a) in axes:
+            out["axis"][a] = (AXIS_CODES[a],)
+    # the firmware emits hat fields reversed; the last index is the one Linux surfaces
+    if cfg.get("hats") and axes.issuperset(HAT_CODES):
+        out["hat"][cfg["hats"]] = HAT_CODES
+    return out
+
+
+# --- per-kind stimulus: (command line for transition i, event type it should produce) -----
+def _button_stim(cfg, b):
+    b = b or 1
+    return (lambda i: f"TPRESS {b}" if i % 2 == 0 else f"TRELEASE {b}", ecodes.EV_KEY)
+
+
+def _axis_stim(cfg, tok):
     lo, hi = cfg["axesMin"], cfg["axesMax"]
     a, b = lo + (hi - lo) // 5, hi - (hi - lo) // 5
-    tok = cfg["axes"][0]
-    return (lambda i: f"AXIS {tok} {b if i % 2 else a}", (ecodes.EV_ABS,))
+    tok = tok or cfg["axes"][0]
+    return (lambda i: f"AXIS {tok} {b if i % 2 else a}", ecodes.EV_ABS)
 
 
-def _hat_stim(dev, cfg):
-    hi = cfg["hats"]  # firmware emits hat fields reversed; the last index is the one Linux surfaces
-    return (lambda i: f"HAT {hi} {1 if i % 2 else 5}", (ecodes.EV_ABS,))
+def _hat_stim(cfg, hi):
+    hi = (
+        hi or cfg["hats"]
+    )  # firmware emits hat fields reversed; the last index is the one Linux surfaces
+    return (lambda i: f"HAT {hi} {1 if i % 2 else 5}", ecodes.EV_ABS)
 
 
 _STIM = {"button": _button_stim, "axis": _axis_stim, "hat": _hat_stim}
 
 
-def input_latency(dev, cap, kind, cfg, n=200, settle=0.03):
-    """Measure `n` transitions of `kind` ('button'|'axis'|'hat').
-    Returns {ble: Stats, e2e: Stats, dropped: int, n: int}."""
-    line, want = _STIM[kind](dev, cfg)
-    ble, e2e, dropped = [], [], 0
+def input_latency(dev, cap, kind, cfg, n=200, settle=0.03, which=None, codes=None, budget_s=None):
+    """Measure `n` transitions of `kind` ('button'|'axis'|'hat'), of control `which` (default: button 1, the first axis,
+    the last hat). `codes`: the event codes that count (controls()); None: any of the kind's type. With `budget_s`, no
+    new press and release (or there and back) starts after that many seconds.
+    Returns {ble: Stats, e2e: Stats, dropped: int, n: how many were sent}."""
+    line, ev_type = _STIM[kind](cfg, which)
+    stop = None if budget_s is None else time.monotonic() + budget_s
+    ble, e2e, dropped, sent = [], [], 0, 0
     for i in range(n):
+        if stop is not None and i % 2 == 0 and time.monotonic() >= stop:
+            break
+        sent += 1
+
+        def wanted(e, down=int(i % 2 == 0)):
+            return e.type == ev_type and (
+                codes is None or (e.code in codes and (kind != "button" or e.value == down))
+            )
+
         cap.drain()
         t0 = time.perf_counter()
         dev.send(
             line(i), flush=False
         )  # flush() would block until the bridge drains, past the event
         t_sent = time.perf_counter()
-        ev = _wait_event(cap.dev, want)
+        ev = _wait_event(cap.dev, wanted)
         t_evt = time.perf_counter()
         _consume_reply(dev, line(i))  # after the timing, so a bridge's reply delay stays out of it
         if ev is None:
@@ -122,7 +174,7 @@ def input_latency(dev, cap, kind, cfg, n=200, settle=0.03):
         ble.append((t_evt - t_sent) * 1000)
         e2e.append((t_evt - t0) * 1000)
         time.sleep(settle)
-    return {"n": n, "dropped": dropped, "ble": Stats.of(ble), "e2e": Stats.of(e2e)}
+    return {"n": sent, "dropped": dropped, "ble": Stats.of(ble), "e2e": Stats.of(e2e)}
 
 
 def burst_rate(dev, cap, count=500, gap_us=0, button=1):
@@ -163,15 +215,7 @@ def clean_rate(dev, cap, cfg, steps=40):
         # past ~15 is too sparse for a gamepad collection to use as a proxy).
         return {"curve": [], "clean_hz": None, "note": "no axis to measure"}
 
-    code = {
-        "x": ecodes.ABS_X,
-        "y": ecodes.ABS_Y,
-        "z": ecodes.ABS_Z,
-        "rx": ecodes.ABS_RX,
-        "ry": ecodes.ABS_RY,
-        "rz": ecodes.ABS_RZ,
-        "s1": ecodes.ABS_THROTTLE,
-    }.get(axes[0])
+    code = AXIS_CODES.get(axes[0])
     lo, hi = cfg["axesMin"], cfg["axesMax"]
     span = hi - lo
     step = max(1, span // (steps + 4))

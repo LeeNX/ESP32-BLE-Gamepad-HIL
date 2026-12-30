@@ -153,8 +153,8 @@ if [[ -n $soak_levels ]]; then
   (cd "$DESKTOP" && "$PY" - "$soak_levels") <<'EOF' || exit 2
 import sys
 
-sys.path.insert(0, ".")
-import soaklevels
+sys.path.insert(0, "../host")
+from hil import soaklevels
 
 try:
     soaklevels.parse(sys.argv[1])

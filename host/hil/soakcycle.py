@@ -17,7 +17,7 @@ Settings, from the environment (tester/idle-soak.sh and desktop/unattended.py se
     HIL_SOAK_SETTLE_MS  wait after each input, ms, on a link that takes one (default: the link's own, 30)
     HIL_SOAK_BUSY_S     most time a cycle spends sending input, shared by the kinds: a host too slow for SAMPLES sends
                         fewer (default 0: no limit), on a link that takes one
-    HIL_SOAK_LEVEL      the pace's name, for session.json and the reports (desktop/soaklevels.py; default none)
+    HIL_SOAK_LEVEL      the pace's name, for session.json and the reports (hil/soaklevels.py; default none)
     HIL_SOAK_PLAY_S     seconds of play per cycle, after its timed input (desktop/soakplay.py; default 0: none), on a
                         link that can. The cycle gets that much longer, so the timed input stays the same
     HIL_SOAK_SEED       the play's seed (default: a new one each session, in session.json)

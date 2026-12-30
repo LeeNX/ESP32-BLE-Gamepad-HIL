@@ -867,7 +867,7 @@ def _facts_from(sid, rows, meta):
         "firmware": meta.get("firmware") or "",
         # A desktop host's session (desktop/soak/test_desktop_soak.py): its own Bluetooth and its own boards, best effort.
         "desktop": bool(meta.get("desktop")),
-        # The pace it ran at (desktop/soaklevels.py); None for the rig's, and a desktop's from before the levels.
+        # The pace it ran at (hil/soaklevels.py); None for a remote host's, and any from before the levels.
         "level": meta.get("level"),
     }
 
@@ -1263,7 +1263,7 @@ def report(root=DEFAULT_ROOT, last=30, since=None):
             if counted and len(counted) < len(ran):
                 inputs += f" (counted in {len(counted)} of {len(ran)} sessions)"
             lines.append(
-                f"| {level or 'none (the rig, or before levels)'} | {len(mine)} "
+                f"| {level or 'none (a remote host, or before levels)'} | {len(mine)} "
                 f"| {_dur(sum(f['span_s'] for f in mine))} | {inputs} "
                 f"| {sum(f['drops'] for f in mine)} | {sum(f['link_drops'] for f in mine)} "
                 f"| {sum(f['rec'][0] for f in mine)}/{sum(f['rec'][1] for f in mine)} |"

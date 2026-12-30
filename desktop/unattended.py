@@ -78,8 +78,8 @@ import time
 HERE = pathlib.Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "host"))
 import hostos  # noqa: E402 -- desktop/, beside this script
-import soaklevels  # noqa: E402
 
+from hil import soaklevels  # noqa: E402
 from hil.serialdev import SerialDev, SerialError  # noqa: E402
 
 RESULTS = HERE / "results" / "unattended"
