@@ -8,6 +8,13 @@ axes / hats / special buttons map correctly, does the Device Information / PnP /
 battery data reach a GATT client, does the generated HID report descriptor
 arrive intact, and how fast do reports get through the air.
 
+## See it in action
+
+![An ESP32 playing: sticks in circles and eights, buttons, triggers, tilt, battery, rumble and light](docs/desktop/gamepad-demo.gif)
+
+Real input from an ESP32, over Bluetooth. Run it on your own board with one command:
+**[docs/desktop/demo.md](docs/desktop/demo.md)**.
+
 ## TODO
 
 What's in progress, and ideas to pick up next: **[docs/TODO.md](docs/TODO.md)**.

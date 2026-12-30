@@ -235,8 +235,7 @@ and the SInput lanes cover the SInput-only features. What's left:
   - pairing and removal from code (WinRT `DeviceInformation.Pairing`);
   - the run lock kept while pytest runs (`hostos.lock_child_kwargs` is `{}` on
     Windows: a killed parent frees it with its child still on the board);
-  - `-m sinput`, not tried yet, and `-m unity`, where the hats' mirroring
-    (ESP32-BLE-Gamepad#364) shows.
+  - `-m unity`, where the hats' mirroring (ESP32-BLE-Gamepad#364) shows.
 - [ ] **Android as a host (manual-pair lane, like desktop).** Android is a
   big gamepad platform with its own Bluetooth stack, and nothing tests it
   today. It has the same problem as desktop: the first pairing needs a

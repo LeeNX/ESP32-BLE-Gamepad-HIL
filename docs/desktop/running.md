@@ -180,12 +180,17 @@ direction pad going round, buttons in turn and mashed. `--play <seconds>` makes 
 reconnects the board, so it can leave the page for a moment. The agents' own soaks never use
 `--watch`, so on a Mac they hide the board. On Windows hidapi always shares it: its input shows during any soak.
 
+After a flash to or from `sinput`, the page can show the old gamepad for a moment: `sinput` has a vendor and product of its
+own (2E8A, 10C6), and the browser lists it only once it is linked again and has sent an input.
+
 Windows has a tester of its own: run `joy.cpl`, pick the board, then Properties. It draws the first 32 buttons only.
 
 What looks wrong on such a page but isn't:
 
 - **Sticks resting in the top-left corner (-1).** The `default` profile's axes run from 0 to 32767 and rest at 0. The
   middle is 16384. `specials` and `sinput` run from negative to positive and rest in the middle.
+- **Axes at -1 on `sinput`.** SInput's two triggers are axes that rest at the bottom of their range: -1 is let go, +1 is
+  fully pressed. A page that takes one for a stick's direction draws that stick at its edge.
 - **The direction pad on a page's picture lit by buttons 13 to 16.** A page that takes the board for a standard gamepad
   reads those as up, down, left and right. The board's hats show as an axis (9). The play moves both together.
 - **"Unknown Gamepad" on Windows**: Windows doesn't pass the board's name on.

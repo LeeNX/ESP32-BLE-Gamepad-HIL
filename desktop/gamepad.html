@@ -1,0 +1,182 @@
+<!DOCTYPE html>
+<!-- A gamepad, live: the sticks with the path they took, buttons, triggers, and (from demo.py) battery, motion, rumble and
+     light. Opened as a file it shows the first gamepad the browser lists: press a button on it, and keep the tab in
+     front. demo.py serves it and sends what SDL3 gets instead, since browsers pass on no battery or motion. -->
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>Gamepad demo</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #10141c; }
+  body { display: grid; place-items: center; }
+  canvas { width: min(100vw, 177.78vh); height: auto; }
+</style>
+<canvas width="1280" height="720"></canvas>
+<script>
+const canvas = document.querySelector("canvas"), g = canvas.getContext("2d");
+const TRAIL_MS = 2000, BG = "#10141c", INK = "#e8ecf4", DIM = "#8b95a9", LINE = "#2b3345", FACE = "#181e2a";
+const LEFT = "#4cc9f0", RIGHT = "#ffb454", HOT = "#7ee787", LOW = "#ff6b6b";
+const trails = [[], []];
+// What demo.py sends; null when the page reads the browser's own gamepad.
+let live = null;
+const served = location.protocol.startsWith("http");
+if (served) new EventSource("stream").onmessage = e => { live = JSON.parse(e.data); };
+
+function text(s, x, y, size, color = DIM, align = "center", weight = 500) {
+  g.fillStyle = color; g.textAlign = align; g.textBaseline = "middle";
+  g.font = `${weight} ${size}px system-ui, sans-serif`;
+  g.fillText(s, x, y);
+}
+function box(x, y, w, h, r, fill = FACE, stroke = LINE) {
+  g.beginPath(); g.roundRect(x, y, w, h, r);
+  g.fillStyle = fill; g.fill();
+  g.strokeStyle = stroke; g.lineWidth = 2; g.stroke();
+}
+function dot(x, y, r, on, label) {
+  g.beginPath(); g.arc(x, y, r, 0, 7);
+  g.fillStyle = on ? HOT : FACE; g.fill();
+  g.strokeStyle = on ? HOT : LINE; g.lineWidth = 2; g.stroke();
+  if (label) text(label, x, y + 1, 18, on ? BG : DIM, "center", 600);
+}
+
+function browserPad() {
+  const p = navigator.getGamepads().find(p => p);
+  if (!p) return null;
+  const names = ["a", "b", "x", "y", "leftshoulder", "rightshoulder", "", "", "back", "start", "leftstick", "rightstick",
+    "dpup", "dpdown", "dpleft", "dpright"];
+  return {
+    name: p.id.replace(/\s*\(.*\)$/, ""), via: "as the browser sees it",
+    down: names.filter((n, i) => n && p.buttons[i]?.pressed),
+    axes: { leftx: p.axes[0], lefty: p.axes[1], rightx: p.axes[2], righty: p.axes[3],
+      lefttrigger: p.buttons[6]?.value, righttrigger: p.buttons[7]?.value },
+  };
+}
+
+function stick(cx, cy, r, x = 0, y = 0, trail, color, name, now) {
+  g.beginPath(); g.arc(cx, cy, r + 14, 0, 7); g.fillStyle = FACE; g.fill();
+  g.strokeStyle = LINE; g.lineWidth = 2; g.stroke();
+  g.beginPath(); g.moveTo(cx - r, cy); g.lineTo(cx + r, cy); g.moveTo(cx, cy - r); g.lineTo(cx, cy + r); g.stroke();
+  trail.push([now, x, y]);
+  while (now - trail[0][0] > TRAIL_MS) trail.shift();
+  g.lineCap = "round"; g.strokeStyle = color; g.lineWidth = 5;
+  for (let i = 1; i < trail.length; i++) {
+    g.globalAlpha = 1 - (now - trail[i][0]) / TRAIL_MS;
+    g.beginPath();
+    g.moveTo(cx + trail[i - 1][1] * r, cy + trail[i - 1][2] * r);
+    g.lineTo(cx + trail[i][1] * r, cy + trail[i][2] * r);
+    g.stroke();
+  }
+  g.globalAlpha = 1;
+  g.beginPath(); g.arc(cx + x * r, cy + y * r, 14, 0, 7); g.fillStyle = color; g.fill();
+  text(name, cx, cy + r + 36, 18);
+}
+
+function trigger(x, y, v = 0, color, name) {
+  box(x, y, 180, 16, 8);
+  if (v > 0.02) { g.beginPath(); g.roundRect(x, y, 180 * v, 16, 8); g.fillStyle = color; g.fill(); }
+  text(name, x + 90, y + 34, 16);
+}
+
+function battery(x, y, b) {
+  text("Battery", x + 140, y + 28, 18, INK, "center", 600);
+  const pct = b.percent ?? 0, color = b.state === "charging" || b.state === "charged" ? HOT : pct <= 20 ? LOW : LEFT;
+  box(x + 60, y + 58, 150, 70, 10, BG, DIM);
+  g.fillStyle = DIM; g.fillRect(x + 213, y + 80, 9, 26);
+  g.beginPath(); g.roundRect(x + 67, y + 65, Math.max(4, 136 * pct / 100), 56, 5); g.fillStyle = color; g.fill();
+  text(`${pct}%`, x + 135, y + 94, 26, INK, "center", 700);
+  text({ on_battery: "on battery", charging: "charging", charged: "full", no_battery: "no battery" }[b.state] ?? b.state, x + 140, y + 156, 17);
+}
+
+// A gamepad-shaped slab, tilted the way gravity says it is held: accel is SDL's, x right, y up, z toward the player.
+function motion(x, y, a) {
+  text("Motion", x + 140, y + 28, 18, INK, "center", 600);
+  const len = Math.hypot(...a);
+  if (len < 1) return text("still", x + 140, y + 94, 17);
+  const roll = Math.atan2(a[0], a[1]), pitch = Math.asin(Math.max(-1, Math.min(1, a[2] / len)));
+  const at = (px, py, pz) => {
+    const x1 = px * Math.cos(roll) + py * Math.sin(roll), y1 = -px * Math.sin(roll) + py * Math.cos(roll);
+    const p = pitch + 0.9, y2 = y1 * Math.cos(p) - pz * Math.sin(p), z2 = y1 * Math.sin(p) + pz * Math.cos(p);
+    const s = 240 / (300 - z2);
+    return [x + 140 + x1 * s, y + 92 - y2 * s];
+  };
+  const shape = [[-70, -28], [70, -28], [86, 40], [58, 46], [38, 18], [-38, 18], [-58, 46], [-86, 40]];
+  const face = (py, fill) => {
+    g.beginPath(); shape.forEach(([px, pz], i) => g[i ? "lineTo" : "moveTo"](...at(px, py, pz))); g.closePath();
+    g.fillStyle = fill; g.fill(); g.lineJoin = "round"; g.strokeStyle = LEFT; g.lineWidth = 3; g.stroke();
+  };
+  face(-9, BG); face(9, LINE);
+  for (const [px, c] of [[-42, LEFT], [42, RIGHT]]) {
+    g.beginPath(); g.arc(...at(px, 10, -4), 9, 0, 7); g.fillStyle = c; g.fill();
+  }
+  const deg = r => `${Math.round(r * 180 / Math.PI)}°`;
+  text(`roll ${deg(roll)}   tilt ${deg(pitch)}`, x + 140, y + 172, 16);
+}
+
+function rumble(x, y, r, now) {
+  text("Rumble", x + 140, y + 28, 18, INK, "center", 600);
+  for (const [i, v, c, name] of [[0, r.left, LEFT, "left"], [1, r.right, RIGHT, "right"]]) {
+    const cx = x + 90 + i * 100 + Math.sin(now * 0.09 + i) * v * 5, cy = y + 92;
+    for (let k = 3; k > 0; k--) {
+      g.globalAlpha = v * (0.5 - k * 0.12);
+      g.beginPath(); g.arc(cx, cy, 24 + k * 8 * v, 0, 7); g.strokeStyle = c; g.lineWidth = 4; g.stroke();
+    }
+    g.globalAlpha = 1;
+    g.beginPath(); g.arc(cx, cy, 24, 0, 7); g.fillStyle = v > 0.02 ? c : BG; g.fill();
+    g.strokeStyle = LINE; g.lineWidth = 2; g.stroke();
+    text(`${name} ${Math.round(v * 100)}%`, x + 90 + i * 100, y + 156, 16);
+  }
+}
+
+function light(x, y, rgb) {
+  text("Light", x + 140, y + 28, 18, INK, "center", 600);
+  const on = rgb.some(c => c), color = `rgb(${rgb})`;
+  if (on) { g.shadowColor = color; g.shadowBlur = 50; }
+  g.beginPath(); g.arc(x + 140, y + 94, 30, 0, 7); g.fillStyle = on ? color : BG; g.fill();
+  g.shadowBlur = 0; g.strokeStyle = LINE; g.lineWidth = 2; g.stroke();
+  text(on ? rgb.join("  ") : "off", x + 140, y + 156, 16);
+}
+
+function draw(now) {
+  requestAnimationFrame(draw);
+  g.fillStyle = BG; g.fillRect(0, 0, 1280, 720);
+  const pad = served ? live : browserPad();
+  if (!pad) return text(served ? "Waiting for the gamepad" : "Press a button on the gamepad", 640, 360, 28);
+  const on = new Set(pad.down), ax = pad.axes;
+  text(pad.caption || pad.name, 640, 42, 32, INK, "center", 700);
+  text(pad.caption ? `${pad.name}, ${pad.via}` : pad.via, 640, 78, 17);
+  const oy = pad.battery ? 0 : 90;
+
+  stick(200, 268 + oy, 130, ax.leftx, ax.lefty, trails[0], LEFT, "Left stick", now);
+  stick(1080, 268 + oy, 130, ax.rightx, ax.righty, trails[1], RIGHT, "Right stick", now);
+  dot(412, 160 + oy, 21, on.has("leftshoulder"), "L"); dot(868, 160 + oy, 21, on.has("rightshoulder"), "R");
+  trigger(442, 152 + oy, ax.lefttrigger, LEFT, "Left trigger"); trigger(658, 152 + oy, ax.righttrigger, RIGHT, "Right trigger");
+  for (const [n, x, y] of [["dpup", 0, -1], ["dpdown", 0, 1], ["dpleft", -1, 0], ["dpright", 1, 0]])
+    box(500 + x * 48 - 22, 310 + oy + y * 48 - 22, 44, 44, 9, on.has(n) ? HOT : FACE, on.has(n) ? HOT : LINE);
+  for (const [n, x, y] of [["y", 0, -1], ["a", 0, 1], ["x", -1, 0], ["b", 1, 0]])
+    dot(780 + x * 50, 310 + oy + y * 50, 24, on.has(n), n.toUpperCase());
+  for (const [n, x, label] of [["leftstick", 412, "L3"], ["back", 600, "Back"], ["start", 680, "Start"], ["rightstick", 868, "R3"]]) {
+    dot(x, 400 + oy, 12, on.has(n)); text(label, x, 426 + oy, 14);
+  }
+  if (!pad.battery) return;
+
+  for (let i = 0; i < 4; i++) box(40 + i * 306, 488, 282, 196, 16);
+  battery(41, 488, pad.battery);
+  motion(347, 488, pad.accel);
+  rumble(653, 488, pad.rumble, now);
+  light(959, 488, pad.rgb);
+}
+requestAnimationFrame(draw);
+
+if (location.hash === "#film") {
+  const chunks = [], say = (what, body) => fetch(what, { method: "POST", body });
+  const rec = new MediaRecorder(canvas.captureStream(60), { mimeType: "video/webm;codecs=vp9", videoBitsPerSecond: 12e6 });
+  rec.ondataavailable = e => chunks.push(e.data);
+  rec.onstop = () => say("video", new Blob(chunks));
+  say("ready");
+  setInterval(() => {
+    if (live?.film === "record" && rec.state === "inactive" && !chunks.length) rec.start();
+    if (live?.film === "stop" && rec.state === "recording") rec.stop();
+  }, 30);
+}
+</script>
+</html>

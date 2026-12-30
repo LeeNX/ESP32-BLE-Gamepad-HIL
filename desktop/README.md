@@ -15,7 +15,7 @@ goldens; what differs by OS is in [`hostos/`](hostos/) ([docs](../docs/desktop/h
 | Serial-only tests (`-m serial_only`), flashing (`../tester/flash.py`) | ✅ | ✅ tried on a PC (a C3, over SSH) |
 | Pairing (`pair-assist.py`) | ✅ by hand, or `--auto` with no clicks; `--forget`, `--reconnect` | 🟡 by hand in Settings only (tried) |
 | SDL / raw HID / latency / GATT (`-m sdl`, `hid`, `latency`, `gatt`) | ✅ | ✅ `hid`, `gatt`, `sdl`, `latency` pass (`sdl`: 1 xfail, an SDL2 hat bug: [setup-windows.md](../docs/desktop/setup-windows.md#-m-sdl-on-windows)) |
-| SInput through SDL3 (`-m sinput`) | ✅ | ⬜ needs a Windows probe build |
+| SInput through SDL3 (`-m sinput`) | ✅ | ✅ |
 | Unity Input System (`-m unity`) | 🟡 needs a probe build | ⬜ needs a probe build |
 | Soak sessions (`soak/test_desktop_soak.py`) | ✅ | 🟡 by hand: a 10-minute session passed ([setup-windows.md](../docs/desktop/setup-windows.md#an-ad-hoc-soak)) |
 | Unattended runs (`unattended.py`) | ✅ launchd agents, results shipped | ◐ by hand (`--force`, `--soak`); results shipped by tar over ssh; no scheduler setup yet |
@@ -38,6 +38,7 @@ Both need a board with a bundle on it, and a name of its own: [hardware.md](../d
 
 | Page | What's in it |
 |---|---|
+| [demo.md](../docs/desktop/demo.md) | `demo.py`: see everything the gamepad can do, in a browser page |
 | [setup-macos.md](../docs/desktop/setup-macos.md) | TL;DR, Python, the host checklist (permissions), HIL Desktop |
 | [setup-windows.md](../docs/desktop/setup-windows.md) | TL;DR, what works on Windows so far, the PC, SSH and RustDesk |
 | [firmware.md](../docs/desktop/firmware.md) | ready-made firmware: which bundle, flashing, checking the console, setting the LED |

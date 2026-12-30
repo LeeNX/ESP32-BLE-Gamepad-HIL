@@ -10,7 +10,8 @@
 `-m sinput`. Needs the board flashed with `sinput` and bonded to this host after the flash (the Mac keeps the old HID
 descriptor until its Bluetooth is power-cycled: docs/desktop/unattended.md "Re-flashing a board on the Mac"), and a probe:
 `../tester/bootstrap-sdl3.sh` installs sdl3-sinput-probe's pinned release build to ~/sdl3/current, found with no
-option; or `--sdl3-probe=<sdl3probe>` / $HIL_SDL3_PROBE for a probe downloaded from a release. On macOS it must be
+option; or `--sdl3-probe=<sdl3probe>` / $HIL_SDL3_PROBE for a probe downloaded from a release. On Windows, with neither,
+`sdl3pyprobe.py` runs on ~/sdl3/current's SDL3.dll (docs/desktop/setup-windows.md). On macOS it must be
 v0.3.0 or later: older probes timestamp with CLOCK_MONOTONIC, which counts time asleep there, and the session
 fixture fails on that clock.
 A gap KNOWN to the rig is an xfail with its reason, not a failure.
@@ -27,10 +28,11 @@ import time
 import hidgamepad
 import hostos
 import pytest
+import sdl3pyprobe
 from observe import OBS
 
 from hil import sdl3probe as sp
-from hil.serialdev import REPLY_PREFIXES, SerialError
+from hil.serialdev import REPLY_PREFIXES, ConnectionTimeoutError, SerialError
 
 pytestmark = pytest.mark.sinput
 
@@ -127,6 +129,13 @@ def _why(d):
     return f"{said}; after {d['ran_s']} s; link {d['link']}; {seen}{hint}"
 
 
+def _path_is(dut, path):
+    """Whether the gamepad SDL opened at `path` is the board, by the Bluetooth address Windows puts in a HID device's
+    path. Its name there is the board's model number (HIL-MODEL), the same for every board."""
+    addr = hidgamepad.board_addr(dut)
+    return bool(addr) and addr.replace("-", "") in (path or "").lower()
+
+
 def open_probe(exe, dut, what, retry=True, **kw):
     """A running probe with the gamepad open, or a skip that says what was seen. One more try when the board's HID
     device (by its address, _hid_view) is there after a timeout (SDL slow to open it, the device late after a
@@ -194,7 +203,11 @@ def sdl3_exe(pytestconfig, profile):
     exe = sp.find_probe(given)
     if given and exe is None:
         pytest.fail(f"--sdl3-probe / $HIL_SDL3_PROBE names {given!r}, which isn't an executable")
+    if exe is None and hostos.NAME == "windows" and sdl3pyprobe.find_lib():
+        exe = sdl3pyprobe.__file__
     if exe is None:
+        if hostos.NAME == "windows":
+            pytest.skip("no SDL3.dll in ~/sdl3/current (docs/desktop/setup-windows.md)")
         pytest.skip("no sdl3probe: run ../tester/bootstrap-sdl3.sh, or --sdl3-probe=<sdl3probe>")
     return exe
 
@@ -203,7 +216,11 @@ def sdl3_exe(pytestconfig, profile):
 def sdl3pad(sdl3_exe, dut, device_name):
     """One probe for the input checks, open for the session. The battery is set first: SDL only learns it from an
     input report, and reads it back when the probe stops (final.battery)."""
-    if not dut.connected():
+    try:
+        dut.wait_connected(
+            timeout=25.0
+        )  # opening the port restarts some boards: the link comes back
+    except ConnectionTimeoutError:
         pytest.skip("board not bonded/connected -- run  python pair-assist.py --port <port>  first")
     dut.reset()
     dut.battery(77)
@@ -213,7 +230,7 @@ def sdl3pad(sdl3_exe, dut, device_name):
     # gamepad for the rest of the session. stop() on a stopped probe does nothing.
     try:
         name = p.facts.get("name") or ""
-        if device_name not in name:
+        if device_name not in name and not _path_is(dut, p.facts.get("path")):
             pytest.skip(
                 f"SDL3's gamepad is {name!r}, not {device_name!r}: another SInput gamepad is connected"
             )
