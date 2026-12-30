@@ -124,7 +124,7 @@ cat <<EOF
   2. attach the ESP32(s) on a powered hub + a BLE adapter
   3. if the "no stub needed" line above did not print, set the real
      [board.<b>].port in $REPO/hil_config.local.toml  ($ ls -l /dev/serial/by-id/)
-  4. smoke test:  $VENV/bin/pytest --board esp32dev --no-flash --port <port> -k connection
+  4. smoke test:  $VENV/bin/pytest --board esp32dev --no-flash --port=<port> -k connection
   5. for CI: add the CI ssh key to ~/.ssh/authorized_keys and set the
      HIL_PI_HOST / HIL_PI_USER / HIL_PI_SSH_KEY repo secrets
 EOF

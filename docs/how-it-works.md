@@ -83,7 +83,7 @@ push to the tester, run, pull results). One box can be both roles
 | `scripts/release.sh` `scripts/make-release-artifacts.sh` | cut a rig release (`VERSION` + `CHANGELOG.md` → tag → `release.yml`); see [RELEASE.md](../RELEASE.md) |
 | `scripts/update-goldens.py` | rebuild + reflash a board per profile, read `RMAP?` over serial, rewrite `firmware/golden/<profile>.hiddesc` — after an intentional descriptor change |
 | `.github/workflows/hil.yml` `release.yml` `observer.yml` | CI: build the firmware and the observers in parallel → SSH-to-tester suite + observer matrix; tag → firmware/suite release; `observer.yml` also builds the observers on its own whenever their sources change |
-| [`docs/TODO.md`](TODO.md) | parking lot for coverage gaps + infra ideas — nothing planned, pick up if the data's wanted |
+| [`docs/TODO.md`](TODO.md) | what is open, ranked easy to hard, and what is done |
 
 ## Compile profiles (`firmware/include/hil_profile.h`)
 
@@ -124,8 +124,9 @@ LIB_REF=some-branch ./run.sh --profiles default
 PUSH=1 LIB_REF=some-branch builder/build.sh
 tester/test.sh ~/hil-bundles/esp32dev-default-<sha>/ --bench
 
-# pytest directly against a hand-flashed board (no builder needed)
-~/.venvs/hil/bin/pytest --board esp32dev --no-flash --port /dev/ttyUSB0
+# pytest directly against a hand-flashed board (no builder needed); write --port=<port>, with the "=":
+# after a space, pytest takes /dev/... for a test path and none of the options work
+~/.venvs/hil/bin/pytest --board esp32dev --no-flash --port=/dev/ttyUSB0
 ```
 
 Useful pytest options: `--bundle <dir>` (flash a bundle via esptool),
