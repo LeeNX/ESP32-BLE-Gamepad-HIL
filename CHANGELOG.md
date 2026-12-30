@@ -18,6 +18,8 @@ What a bump means:
 
 ## [Unreleased]
 
+Numbered v0.26.0 for the end of 2026: there is no v0.19 to v0.25.
+
 ### Added
 
 - **A demo to watch**: `desktop/demo.py` plays a board on `sinput` and shows it in a browser page: sticks with their
