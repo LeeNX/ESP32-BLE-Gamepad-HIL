@@ -28,7 +28,7 @@ What a bump means:
   session: `light` by day, `medium` from 18:00, `peak` from 23:00, `busy` from 03:00, every fourth session light.
   `SOAK_LEVELS` and `SOAK_LIGHT_EVERY` in `/etc/default/hil-idle-soak` change it, and `tester/idle-soak.sh --level` runs
   one by hand. On by default: `SOAK_LEVELS=light` keeps the old pace. The Pi's sessions
-  keep their pace, and take the controls in turn as well.
+  keep their pace, and take the controls in turn as well. An SInput session still uses button 1 and the first axis.
 - **Watch a desktop soak in a browser**: `unattended.py --soak --watch` shares the board with other programs on a Mac,
   which otherwise hides it, and keeps going while you use the computer. How to watch a board, and what looks wrong
   there but isn't: [docs/desktop/running.md](docs/desktop/running.md#watch-a-board-in-a-browser).

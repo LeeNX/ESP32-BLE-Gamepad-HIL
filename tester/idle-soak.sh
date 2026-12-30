@@ -141,6 +141,12 @@ fi
 sid="$(hostname -s)-$board-$(date -u +%Y%m%dT%H%M%SZ)"
 session="$root/running/$sid"
 mkdir -p "$session" || { python3 host/hil/soak.py answered; exit 2; }
+# The scheduler's count of this board's sessions (soak-scheduler.sh: every N-th is light).
+if [ -n "${HIL_SOAK_COUNT_FILE:-}" ]; then
+  ran=$(cat "$HIL_SOAK_COUNT_FILE" 2>/dev/null)
+  [[ $ran =~ ^[0-9]+$ ]] || ran=0
+  echo "$((10#$ran + 1))" >"$HIL_SOAK_COUNT_FILE" || echo "idle-soak: couldn't count this session" >&2
+fi
 disks_before=$(python3 host/hil/soak.py blockwrites)
 python3 - "$session/session.json" "$disks_before" "$(git rev-parse --short HEAD 2>/dev/null)" "$board" <<'PY'
 import datetime as dt, json, sys

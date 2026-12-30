@@ -128,7 +128,7 @@ for ((k = 0; k < ${#lanes[@]}; k++)); do
 done
 [ -n "$board" ] || { say "no board has a $SOAK_PROFILE bundle in $SOAK_BUNDLES"; exit 0; }
 
-# How hard to work it, on this rig's own adapter. `ran` counts the board's sessions started here.
+# How hard to work it, on this rig's own adapter. `ran` counts the board's sessions that got the rig.
 from='' level='' ran=0
 if [ "$host" = local ]; then
   read -r ran 2>/dev/null < "$CACHE/soak-sessions-$board" || true
@@ -160,7 +160,9 @@ fi
 
 if [ "$host" = local ]; then
   runner=("$SOAK_RUNNER" --level "$level")
-  mkdir -p "$CACHE" && echo "$board" >"$ROTATION" && echo "$((10#$ran + 1))" >"$CACHE/soak-sessions-$board"
+  mkdir -p "$CACHE" && echo "$board" >"$ROTATION"
+  # Counted by idle-soak.sh once it has the rig: a start the rig refused must not use up a light session.
+  export HIL_SOAK_COUNT_FILE="$CACHE/soak-sessions-$board"
 else
   runner=("$SOAK_REMOTE_RUNNER" --host "$host")
   mkdir -p "$CACHE" && echo "$board $host" >"$ROTATION"

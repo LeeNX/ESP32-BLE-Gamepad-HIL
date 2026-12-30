@@ -160,6 +160,9 @@ and the SInput lanes cover the SInput-only features. What's left:
   needs a full green run. To find out: why the Pi aborts, whether it is
   ESP32-BLE-Gamepad#362 again, and why pytest's own kept-bond reconnect passes
   there. Only then raise `CONNECT_RETRIES`.
+  *Seen 2026-12-24 to 30, in the Pi's soaks:* the esp32c3 gets the Pi at about -90 dBm, the esp32dev at -51 and the
+  esp32s3 at -57. Failed reconnects: 6 of 181 on the C3, 4 of 394 on the other two. Move the C3 or the Pi first. That
+  isn't all of it: about half of all reconnects there need a retry, whatever the signal, and next to none on mimir.
 - [ ] **Bench trend history.** `--bench` numbers are only ever compared to the
   checked-in `docs/bench/` snapshot. A small time series (per board / profile,
   p50 / p99 / clean-rate) would catch slow drift, not just step regressions.
