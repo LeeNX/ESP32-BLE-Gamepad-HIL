@@ -72,7 +72,7 @@ only part done:
 | `-m sdl` | ✅ tried: passed, and 1 xfail for an SDL2 DirectInput bug (hats 2-4 read "up" until first moved); with pygame-ce 2.5.8 under Smart App Control ([below](#-m-sdl-on-windows)) |
 | `-m latency` | ✅ tried: 3 passed, over SSH; button press to hidapi read p50 6.4 ms, p99 14.3 ms ([below](#latency)) |
 | Finding the board's HID device by its address | ✅ `hostos.windows.hid_paths`: Windows puts the address in the HID device path (`..._983dae522d9a#...`); pair-assist's HID-device check uses it too (not yet tried) |
-| `-m sinput` | needs an sdl3-sinput-probe build for Windows (`--sdl3-probe=`) |
+| `-m sinput` | not yet tried: a Python probe with libsdl.org's `SDL3.dll`, which Smart App Control lets load ([below](#-m-sinput-on-windows)) |
 | `-m unity` | needs a Windows build of the Unity probe; this is the lane where hats mirror on Windows |
 | Soak sessions | ✅ tried, by hand ([below](#an-ad-hoc-soak)): 10 min, 10 cycles, no input dropped, 2/2 reconnects |
 | Unattended runs | `unattended.py --force` / `--soak` run by hand (start a long one detached: below); shipping is a tar stream through ssh (no rsync on Windows: [unattended.md](unattended.md)); no Task Scheduler setup yet |
@@ -243,6 +243,27 @@ doesn't):
 scratch\Scripts\python -c "import bleak.backends.winrt.client, bleak.backends.winrt.scanner"
 ```
 
+## `-m sinput` on Windows
+
+The probe the other hosts use, [sdl3-sinput-probe](https://github.com/LeeNX/sdl3-sinput-probe), has a Windows build, but
+Smart App Control blocks it (2026-12-30): `sdl3probe.exe` and the `SDL3.dll` built with it, both v3.4.22 and v3.4.18, each
+with a pop-up on the PC's screen. libsdl.org's own `SDL3.dll` 3.4.22 loads. So on Windows the tests run
+`desktop/sdl3pyprobe.py`, the same probe in Python, on that DLL. On a Mac, with the same SDL and board, it printed the same
+facts as the original, and `-m sinput` passed with it (40 passed, 2 xfailed).
+
+Put the DLL in `~\sdl3\current`, where the tests look:
+
+```powershell
+$zip = "$env:TEMP\SDL3-3.4.22-win32-x64.zip"
+Invoke-WebRequest https://github.com/libsdl-org/SDL/releases/download/release-3.4.22/SDL3-3.4.22-win32-x64.zip -OutFile $zip
+(Get-FileHash $zip).Hash     # compare with the sha256 the release page shows for the file
+Expand-Archive $zip "$HOME\sdl3\current"
+.venv\Scripts\pytest -m sinput --no-flash --port=COM6 --profile=sinput
+```
+
+After flashing `sinput` over another profile, remove the board in Settings and pair it again: Windows keeps the old
+HID descriptor. With Smart App Control off, `--sdl3-probe=<sdl3probe.exe>` runs the original instead.
+
 ## `-m sdl` on Windows
 
 Tried on 2026-12-27 on Windows 11 25H2 (build 26200.10251), Smart App Control on, the C3 paired, `default` profile.
@@ -329,7 +350,7 @@ fix is in use. There, the direction tests first move each hat once and back, so 
 right. On the PC: 41 passed, 1 xfailed.
 
 **Still to do upstream**: ask SDL for a backport of 7341f04 to `release-2.32.x`. The SInput lane's SDL3 probe
-(3.4.22) already has the fix, once there is a Windows build of it.
+(3.4.22) already has the fix.
 
 ### 4. GATT after SDL (fixed: bleak on its own thread)
 

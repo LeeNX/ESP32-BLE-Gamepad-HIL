@@ -19,6 +19,7 @@ import pathlib
 import re
 import signal
 import subprocess
+import sys
 import threading
 import time
 import urllib.request
@@ -86,7 +87,20 @@ class Probe:
         self.other = []  # non-JSON output (SDL log lines, a crash)
         self.listening = threading.Event()
         self.done = threading.Event()
-        argv = [exe, "--json", "--wait", str(wait), "--events", str(events), *extra]
+        # A probe in Python (desktop/sdl3pyprobe.py) runs under this one. Windows' SIGTERM just kills: there it is asked
+        # to end by closing its stdin (stop()), so it still prints its final.* facts.
+        script = str(exe).endswith(".py")
+        self.stdin_stop = script and os.name == "nt"
+        argv = [
+            *([sys.executable] if script else []),
+            str(exe),
+            "--json",
+            "--wait",
+            str(wait),
+            "--events",
+            str(events),
+            *extra,
+        ]
         if not hidapi:
             argv.append("--no-hidapi")
         self.argv = argv
@@ -96,7 +110,15 @@ class Probe:
         # Start and register as one step: a Ctrl-C / SIGTERM in between would leave a process no cleanup knows of.
         with _signals_deferred():
             self.proc = subprocess.Popen(
-                argv, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1
+                argv,
+                stdin=subprocess.PIPE if self.stdin_stop else None,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                env={**os.environ, "HIL_SDL3_STDIN_STOP": "1"} if self.stdin_stop else None,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                bufsize=1,
             )
             Probe.started.append(self)
         self._lock = threading.Lock()
@@ -150,9 +172,12 @@ class Probe:
             return [e for e in self.events if t0 <= e["mono_ns"] < t1]
 
     def stop(self, timeout=5):
-        """SIGTERM ends the stream cleanly (the probe still prints final.*); then the process's exit code."""
+        """SIGTERM (or a closed stdin) ends the stream cleanly (the probe still prints final.*); then the process's exit code."""
         if self.proc.poll() is None:
-            self.proc.send_signal(signal.SIGTERM)
+            if self.stdin_stop:
+                self.proc.stdin.close()
+            else:
+                self.proc.send_signal(signal.SIGTERM)
             try:
                 self.proc.wait(timeout)
             except subprocess.TimeoutExpired:

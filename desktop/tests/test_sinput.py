@@ -10,7 +10,8 @@
 `-m sinput`. Needs the board flashed with `sinput` and bonded to this host after the flash (the Mac keeps the old HID
 descriptor until its Bluetooth is power-cycled: docs/desktop/unattended.md "Re-flashing a board on the Mac"), and a probe:
 `../tester/bootstrap-sdl3.sh` installs sdl3-sinput-probe's pinned release build to ~/sdl3/current, found with no
-option; or `--sdl3-probe=<sdl3probe>` / $HIL_SDL3_PROBE for a probe downloaded from a release. On macOS it must be
+option; or `--sdl3-probe=<sdl3probe>` / $HIL_SDL3_PROBE for a probe downloaded from a release. On Windows, with neither,
+`sdl3pyprobe.py` runs on ~/sdl3/current's SDL3.dll (docs/desktop/setup-windows.md). On macOS it must be
 v0.3.0 or later: older probes timestamp with CLOCK_MONOTONIC, which counts time asleep there, and the session
 fixture fails on that clock.
 A gap KNOWN to the rig is an xfail with its reason, not a failure.
@@ -27,6 +28,7 @@ import time
 import hidgamepad
 import hostos
 import pytest
+import sdl3pyprobe
 from observe import OBS
 
 from hil import sdl3probe as sp
@@ -194,7 +196,11 @@ def sdl3_exe(pytestconfig, profile):
     exe = sp.find_probe(given)
     if given and exe is None:
         pytest.fail(f"--sdl3-probe / $HIL_SDL3_PROBE names {given!r}, which isn't an executable")
+    if exe is None and hostos.NAME == "windows" and sdl3pyprobe.find_lib():
+        exe = sdl3pyprobe.__file__
     if exe is None:
+        if hostos.NAME == "windows":
+            pytest.skip("no SDL3.dll in ~/sdl3/current (docs/desktop/setup-windows.md)")
         pytest.skip("no sdl3probe: run ../tester/bootstrap-sdl3.sh, or --sdl3-probe=<sdl3probe>")
     return exe
 
