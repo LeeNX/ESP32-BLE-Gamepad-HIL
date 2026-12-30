@@ -52,6 +52,9 @@ What a bump means:
 
 ### Fixed
 
+- **The Mac agents' soaks reach their level.** launchd ran them as `Background` jobs, whose short waits macOS stretches
+  by about 100 ms, so `peak` sent about 9,000 inputs in 30 min, no more than `busy`. `install-agent.sh` now makes them
+  `Interactive`; run it again on each board to change an installed agent.
 - **Windows: the `-m gatt` tests load under Smart App Control again.** It now blocks winrt-runtime 4.2.1, which bleak
   uses, so `desktop/requirements.txt` pins 3.2.1 there. In an existing venv: `pip install -r requirements.txt`
   ([setup-windows.md](docs/desktop/setup-windows.md)).

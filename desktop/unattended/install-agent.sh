@@ -230,6 +230,8 @@ EOF
   fi
 fi
 
+# Interactive, not Background: macOS stretches a Background job's sleeps by ~100 ms (8 ms took 107 ms), and a soak
+# sleeps after every input, so peak sent a quarter of its inputs. unattended.py waits for an idle Mac by itself.
 cat >"$PLIST" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -244,7 +246,7 @@ cat >"$PLIST" <<EOF
   <key>WorkingDirectory</key><string>$(xml "$DESKTOP")</string>
   <key>StartInterval</key><integer>$((every * 60))</integer>
   <key>RunAtLoad</key><false/>
-  <key>ProcessType</key><string>Background</string>
+  <key>ProcessType</key><string>Interactive</string>
   <key>StandardOutPath</key><string>$(xml "$LOG")</string>
   <key>StandardErrorPath</key><string>$(xml "$LOG")</string>
   <key>EnvironmentVariables</key>
