@@ -162,6 +162,10 @@ A session needs the board on serial and its link already up; it doesn't pair or 
 - The numbers are for a profile with a hat; one without sends fewer. Each input waits for the one before it, and a
   cycle stops sending after 10 s, so a host where input takes longer to arrive sends fewer at `peak`. `events` in
   `soak.csv` is what was sent.
+- **Agents installed before 2026-12-30 send far fewer**: about 9,000 at `busy` and `peak` alike, 7,500 at `medium`.
+  They were `Background` jobs, and macOS stretches those jobs' short waits by about 100 ms. Run `install-agent.sh` again
+  with the same options to change that (`Interactive`). A run still starts only on an idle Mac. Don't compare response
+  times across the change: on an S3 at `peak` the median went from 15.5 to 20.3 ms, with 4 times the inputs.
 - A reconnect comes every fifth cycle at every level, so the 15 s levels do four times as many as `light`.
 - `light` is the pace every soak ran at before the levels (2026-12-29): compare older sessions with that one.
 - `session.json` and `summary.md` name the level, and `soak.py report` has a table per level.
