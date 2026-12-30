@@ -5,7 +5,8 @@ Not part of the suite: pytest.ini's testpaths is host/tests, so only a run that 
 tester/idle-soak.sh does, holding the rig lock, with the settings in the environment. hil/soakcycle.py lists them, and
 runs the session: its cycles, rows and end rules are shared with the macOS soak (desktop/soak/test_desktop_soak.py).
 
-This file is the BlueZ half of a cycle: paced button / axis / hat events timed to evdev, a battery level set and read
+This file is the BlueZ half of a cycle: paced button / axis / hat events timed to evdev (each cycle
+the next control of each kind), a battery level set and read
 back over GATT (hil.gatt, D-Bus), an Output and Feature report round trip through hidraw (on a profile that has them),
 and every HIL_SOAK_RECONNECT_EVERY cycles a strict reconnect with the kept bond (disconnect, connect, no pairing).
 Every reconnect makes BlueZ rewrite the bond's files (<adapter>/<peer>/info, attributes) on the host's disk: on an
@@ -83,9 +84,11 @@ class BlueZLink:
     """hil/soakcycle.py's link on a BlueZ host: evdev for input, bluetoothctl for the link, hidraw and D-Bus GATT."""
 
     can_reconnect = True
+    takes_pace = True  # latency() has settle= and budget_s=
 
     def __init__(self, mac, name, cap):
         self.mac, self.name, self.cap = mac, name, cap
+        self.picked, self.codes = {}, {}
 
     def alive(self):
         return _evdev_alive(self.cap.dev)
@@ -99,8 +102,34 @@ class BlueZLink:
     def drain(self):
         self.cap.drain()
 
-    def latency(self, dut, kind, cfg, n):
-        return latency.input_latency(dut, self.cap, kind, cfg, n=n)
+    def pick(self, cfg, cycle):
+        """This cycle's controls: button 1, the first axis and the last hat in cycle 1, then each cycle the next of
+        those this host shows."""
+        shown = latency.controls(self.cap.dev.capabilities(), cfg)
+        self.picked = {
+            "button": 1,
+            "axis": (cfg.get("axes") or [None])[0],
+            "hat": cfg.get("hats") or None,
+        }
+        self.codes = {}
+        for kind, known in shown.items():
+            if known:
+                which = list(known)[(cycle - 1) % len(known)]
+                self.picked[kind], self.codes[kind] = which, known[which]
+        return self.picked
+
+    def latency(self, dut, kind, cfg, n, settle=0.03, budget_s=None):
+        return latency.input_latency(
+            dut,
+            self.cap,
+            kind,
+            cfg,
+            n=n,
+            settle=settle,
+            which=self.picked.get(kind),
+            codes=self.codes.get(kind),
+            budget_s=budget_s,
+        )
 
     def host_rss_kb(self):
         return soak.bluetoothd_rss_kb()

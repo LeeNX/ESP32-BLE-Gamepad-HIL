@@ -32,7 +32,7 @@ change it freely. The details are below, by topic, in the same order; finished i
 | Feature tags and a coverage gate | Medium | Medium | - | [Infrastructure](#reporting--infrastructure) |
 | Live link RSSI on the host side | Medium | Medium | - | [Infrastructure](#reporting--infrastructure) |
 | arm64: controller and kernels | Medium | Medium | - | [Infrastructure](#reporting--infrastructure) |
-| Idle soak: harder levels on the Linux hosts | Medium | Medium | - | [Idle soak](#idle-soak-long-run-testing-on-an-idle-rig) |
+| Idle soak: harder levels on the Pi | Medium | Medium | needs the reconnect retries | [Idle soak](#idle-soak-long-run-testing-on-an-idle-rig) |
 | Idle soak: stop on hardware faults | Medium | Medium | - | [Idle soak](#idle-soak-long-run-testing-on-an-idle-rig) |
 | Idle soak: observer lanes | Medium | Medium | started | [Idle soak](#idle-soak-long-run-testing-on-an-idle-rig) |
 | Idle soak: preemptible remote lock holder | Medium | Low | started | [Idle soak](#idle-soak-long-run-testing-on-an-idle-rig) |
@@ -160,6 +160,9 @@ and the SInput lanes cover the SInput-only features. What's left:
   needs a full green run. To find out: why the Pi aborts, whether it is
   ESP32-BLE-Gamepad#362 again, and why pytest's own kept-bond reconnect passes
   there. Only then raise `CONNECT_RETRIES`.
+  *Seen 2026-12-24 to 30, in the Pi's soaks:* the esp32c3 gets the Pi at about -90 dBm, the esp32dev at -51 and the
+  esp32s3 at -57. Failed reconnects: 6 of 181 on the C3, 4 of 394 on the other two. Move the C3 or the Pi first. That
+  isn't all of it: about half of all reconnects there need a retry, whatever the signal, and next to none on mimir.
 - [ ] **Bench trend history.** `--bench` numbers are only ever compared to the
   checked-in `docs/bench/` snapshot. A small time series (per board / profile,
   p50 / p99 / clean-rate) would catch slow drift, not just step regressions.
@@ -415,18 +418,16 @@ a few minutes of a CI run asking for it.
     as the baseline;
   - a command that sets several axes in one report. `AXIS` sends one each, so a circle is steps and four moving axes
     share about 110 reports a second. A real gamepad sends them all at once;
-  - the same on the rig (`BlueZLink`, through evdev), with the harder levels below;
+  - the same on the rig (`BlueZLink`, through evdev), at its harder levels;
   - a check of what the OS's own gamepad input shows (what a browser gets), next to the raw reports: `sdl3probe` could;
   - the send that doesn't fit: the library ignores what `notify()` returns, so a full queue loses a report without a
     word (seen on an esp32dev on `sinput`, 30 ms interval, at 134 a second and up; the cause is likely, not confirmed). A
     count in `STATS?` would show it. Is it the board, the bigger SInput report or the interval? Send the S3 as fast
     on 30 ms, and the esp32dev on `default`.
-- [ ] **Harder levels on the Linux hosts.** The desktop soaks' `medium` / `busy` / `peak` (`desktop/soaklevels.py`,
-  #223) stop at the Mac and Windows; the rig and the Pi soak at `light` only. It needs the settle time and the time
-  limit in `BlueZLink.latency` (`takes_pace`), the level in `tester/idle-soak.sh`, and a choice in
-  `tester/soak-scheduler.sh`: the rig has no working day, so a mix all day may suit it better than hours. mimir
-  first. The Pi after its reconnect retries are looked into: 15 s cycles reconnect four times as often, and each
-  reconnect writes about 100 KiB to an SD card.
+- [ ] **Harder levels on the Pi.** The rig's own sessions use them since 2026-12-30 (`SOAK_LEVELS`,
+  `tester/soak-scheduler.sh`); the Pi's still run at the old pace. After its reconnect retries are looked into: 15 s
+  cycles reconnect four times as often, and each reconnect writes about 100 KiB to an SD card. It needs `--level` passed
+  on by `tester/remote-soak.sh`.
 - [ ] **Rig wear and health.** Near-continuous serial and BLE traffic for
   20+ hours a day loads a USB bus that has already flaked (CP2102 reply loss,
   hub port `-121`). The rig-lock health sampler already runs for as long as

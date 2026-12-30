@@ -1,17 +1,28 @@
-"""How hard a desktop soak works the board, by the hour: unattended.py picks the level when a session starts.
+"""How hard a soak works the board, by the hour: picked when a session starts, by desktop/unattended.py on a Mac or
+Windows PC and by tester/soak-scheduler.sh on the rig (its own adapter only: a remote host soaks at its usual pace).
 
 Light all through the working day, more in the evening, the most around midnight, and down again by morning. Every
 LIGHT_EVERY-th session on a board is light whatever the hour, so there is a baseline at every time of day: without
 one, a problem that only shows at night could be the load or the hour. The level goes into session.json, and soak.py
 report keeps levels apart.
 
+On a desktop, from the environment (the rig: SOAK_LEVELS and SOAK_LIGHT_EVERY, tester/soak-scheduler.sh):
+
     HIL_SOAK_LEVELS       the schedule: "<from hour>=<level>,...", local time, each until the next; or one level's
                           name for all day (default: SCHEDULE below)
     HIL_SOAK_LIGHT_EVERY  every N-th session on a board is light (default 4; 0: never)
+
+For the rig's shell scripts:
+
+    python3 host/hil/soaklevels.py pick SCHEDULE DONE LIGHT_EVERY   the level's name, for a session starting now
+    python3 host/hil/soaklevels.py env LEVEL                        its settings, NAME=value a line
 """
 
+import sys
+import time
+
 # Inputs in a 30 min session on a profile with a hat, if the host keeps up: light 2,250, medium ~10,000, busy 30,000,
-# peak 50,000. A press takes ~7 ms to arrive on the Windows PC and ~20 ms on the Mac, and each input waits for the one
+# peak 50,000. A press takes ~7 ms to arrive on the rig and the Windows PC and ~20 ms on the Mac, and each input waits for the one
 # before it: busy_s stops a cycle's input after that long (seconds, shared by the input kinds), so a slower host sends
 # fewer and the link still gets quiet time. settle_ms is the wait after each input.
 # samples is even: every input kind ends released, whatever comes next.
@@ -65,3 +76,21 @@ def env(level):
     already in the environment can't change a named level."""
     blank = dict.fromkeys(ENV.values(), "")
     return {"HIL_SOAK_LEVEL": level, **blank, **{ENV[k]: str(v) for k, v in LEVELS[level].items()}}
+
+
+def main(argv):
+    try:
+        if len(argv) == 4 and argv[0] == "pick":
+            print(pick(argv[1], time.localtime().tm_hour, int(argv[2]), int(argv[3])))
+        elif len(argv) == 2 and argv[0] == "env":
+            if argv[1] not in LEVELS:
+                raise ValueError(f"no level {argv[1]!r} (there are {', '.join(LEVELS)})")
+            print("\n".join(f"{k}={v}" for k, v in env(argv[1]).items()))
+        else:
+            raise ValueError("usage: soaklevels.py pick SCHEDULE DONE LIGHT_EVERY | env LEVEL")
+    except ValueError as e:
+        sys.exit(f"soaklevels: {e}")
+
+
+if __name__ == "__main__":
+    main(sys.argv[1:])

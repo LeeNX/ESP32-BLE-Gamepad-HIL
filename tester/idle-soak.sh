@@ -14,6 +14,8 @@
 #   --check-min C    longest gap between checks for a yield request, in minutes (default 5). A check also runs
 #                    every few seconds of each cycle's idle wait, so the rig is usually free within a minute.
 #   --cycle-s S      seconds per cycle: the work (~30 s), then the link sits idle (default 60)
+#   --level L        how hard to work the board: light, medium, busy or peak (host/hil/soaklevels.py), which sets the
+#                    cycle's length and its inputs. Not with --cycle-s. Default: neither, 60 s and 30 inputs a kind
 #   --reconnect-every N   kept-bond reconnect every N cycles (default 5; 0 = never). Each one makes BlueZ rewrite
 #                    the bond's files on the host's disk, so on an SD-card host fewer is kinder to the card
 #   --root DIR       where sessions go (default $HIL_SOAK_ROOT, else /tmp/esp32-hil-soak: RAM on most hosts). A
@@ -44,6 +46,7 @@ PY=${HIL_PY:-${HIL_VENV:-$HOME/.venvs/hil}/bin/python}
 
 board='' bundle='' profile='' runs=1 run_min=15 check_min=5 cycle_s=60 root=${HIL_SOAK_ROOT:-/tmp/esp32-hil-soak}
 reconnect_every=${HIL_SOAK_RECONNECT_EVERY:-5} ram_cache=0 copy_to='' copy_key='' wait_args=(--no-wait) no_file=0
+level='' own_cycle=0
 while [ $# -gt 0 ]; do
   case $1 in
     --board) board=$2; shift 2 ;;
@@ -52,7 +55,8 @@ while [ $# -gt 0 ]; do
     --runs) runs=$2; shift 2 ;;
     --run-min) run_min=$2; shift 2 ;;
     --check-min) check_min=$2; shift 2 ;;
-    --cycle-s) cycle_s=$2; shift 2 ;;
+    --cycle-s) cycle_s=$2 own_cycle=1; shift 2 ;;
+    --level) level=$2; shift 2 ;;
     --reconnect-every) reconnect_every=$2; shift 2 ;;
     --root) root=$2; shift 2 ;;
     --ram-cache) ram_cache=1; shift ;;
@@ -69,6 +73,12 @@ done
 [ -n "$board" ] || { echo "idle-soak: --board is required" >&2; exit 2; }
 [[ $reconnect_every =~ ^[0-9]+$ ]] || { echo "idle-soak: --reconnect-every must be 0 or more" >&2; exit 2; }
 reconnect_every=$((10#$reconnect_every))
+if [ -n "$level" ]; then
+  [ "$own_cycle" = 0 ] || { echo "idle-soak: --level sets the cycle's length: not with --cycle-s" >&2; exit 2; }
+  pace=$(python3 host/hil/soaklevels.py env "$level") || exit 2
+  while IFS= read -r kv; do export "${kv?}"; done <<<"$pace"
+  cycle_s=$HIL_SOAK_CYCLE_S
+fi
 [ -z "$bundle" ] || [ -f "$bundle/manifest.json" ] || { echo "idle-soak: no bundle at $bundle" >&2; exit 2; }
 [ -x "$PY" ] || { echo "idle-soak: no python at $PY (set HIL_VENV or HIL_PY)" >&2; exit 2; }
 # A local --copy-to is relative to the checkout, like --root: made absolute here, as the final copy runs from $root.
@@ -131,6 +141,12 @@ fi
 sid="$(hostname -s)-$board-$(date -u +%Y%m%dT%H%M%SZ)"
 session="$root/running/$sid"
 mkdir -p "$session" || { python3 host/hil/soak.py answered; exit 2; }
+# The scheduler's count of this board's sessions (soak-scheduler.sh: every N-th is light).
+if [ -n "${HIL_SOAK_COUNT_FILE:-}" ]; then
+  ran=$(cat "$HIL_SOAK_COUNT_FILE" 2>/dev/null)
+  [[ $ran =~ ^[0-9]+$ ]] || ran=0
+  echo "$((10#$ran + 1))" >"$HIL_SOAK_COUNT_FILE" || echo "idle-soak: couldn't count this session" >&2
+fi
 disks_before=$(python3 host/hil/soak.py blockwrites)
 python3 - "$session/session.json" "$disks_before" "$(git rev-parse --short HEAD 2>/dev/null)" "$board" <<'PY'
 import datetime as dt, json, sys
@@ -140,7 +156,7 @@ start = dt.datetime.now(dt.timezone.utc).replace(microsecond=0).isoformat()
 json.dump({"started": start, "commit": commit, "board": board, "disk_sectors_before": before}, open(path, "w"), indent=2)
 PY
 
-echo "== idle soak: $board, $runs run(s) of $run_min min, yield check at least every $check_min min"
+echo "== idle soak: $board, $runs run(s) of $run_min min${level:+, level $level}, yield check at least every $check_min min"
 echo "== session: $session"
 printf '== to stop it early: XDG_CACHE_HOME=%q python3 %q yield\n' "${XDG_CACHE_HOME:-$HOME/.cache}" "$REPO/host/hil/soak.py"
 prof_args=()

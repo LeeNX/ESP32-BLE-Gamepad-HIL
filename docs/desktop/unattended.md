@@ -200,7 +200,8 @@ inputs are on their way. What to know about it:
 `HIL_SOAK_LEVELS` changes the hours (`"7=light,22=peak"`: from 07:00 light, from 22:00 peak) or sets one level for all
 day (`light`), and `HIL_SOAK_LIGHT_EVERY` how often a light one comes round (0: never). `install-agent.sh --soak-levels`
 puts the first in the agent. For one session now: `.venv/bin/python unattended.py --soak --soak-level peak`. The levels
-are in `desktop/soaklevels.py`. The rig's own soaks don't use them. To watch the board meanwhile (`--watch`), see
+are in `host/hil/soaklevels.py`. The rig uses the same ones at its own hours (`SOAK_LEVELS`,
+`tester/soak-scheduler.sh`). To watch the board meanwhile (`--watch`), see
 [running.md](running.md#watch-a-board-in-a-browser).
 
 Each session is a folder in `results/unattended/` (`<host>-<board name>-<UTC time>/`: `session.json`, `soak.csv`,

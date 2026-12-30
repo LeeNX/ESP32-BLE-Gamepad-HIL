@@ -143,7 +143,11 @@ address: a USB dongle can take `hci0` and push the onboard one to `hci1`.
   then `--arm`.
 - **Idle soaks** while the rig is idle: `sudo tester/bootstrap-soak-timer.sh --user <ci-user>`
   (`--remove` to undo; `SOAK_ENABLED=0` in `/etc/default/hil-idle-soak` pauses
-  it). See [`docs/TODO.md`](TODO.md) "Idle soak".
+  it). The rig's own sessions are `light` by day and work the board harder from 18:00 to 07:00, most from 23:00;
+  every fourth is light whatever the hour. `SOAK_LEVELS` there changes the hours, and `SOAK_LEVELS=light` keeps the
+  old pace all day ([the levels](desktop/unattended.md#how-hard-a-soak-works-the-board)). Each reconnect writes
+  ~100 KiB of bond files, and a harder level does up to four times as many: on an SD card, stay with `light`. See
+  [`docs/TODO.md`](TODO.md) "Idle soak".
 - **CI access** (Tailscale, the ssh key, repo secrets): [`docs/ci.md`](ci.md#setup).
 - **A slow BLE host** (a Pi 3B+) can deliver input late: set
   `[rig] evdev_settle_scale = 2` in its `hil_config.local.toml`.

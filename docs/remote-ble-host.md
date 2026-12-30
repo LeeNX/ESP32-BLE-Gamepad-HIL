@@ -262,6 +262,7 @@ between its own adapter and the Pi. Set `SOAK_HOSTS="local hil-arm64"` in
 `/etc/default/hil-idle-soak`. Each board is then soaked by mimir, then by the
 Pi, then the next board by mimir, and so on. The rig lock covers every board,
 so the two never run at once (a lock per board is a `docs/TODO.md` follow-up).
+The Pi soaks at one pace all day; the rig's harder levels (`SOAK_LEVELS`) are for its own sessions.
 
 ```text
  rig (mimir), as a preemptible idle soak under its rig lock

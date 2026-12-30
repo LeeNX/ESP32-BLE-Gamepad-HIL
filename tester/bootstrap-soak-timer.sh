@@ -72,6 +72,8 @@ SOAK_PROFILE=maxfeat
 # one session: SOAK_RUNS runs of SOAK_RUN_MIN minutes
 SOAK_RUN_MIN=60
 SOAK_RUNS=1
+# how hard this rig's own sessions work the board, from which hour (light, medium, busy, peak), or one level all day
+SOAK_LEVELS="7=light,18=medium,23=peak,3=busy"
 # idle minutes after the rig's last CI or local run before a soak starts
 SOAK_COOLDOWN_MIN=5
 # reset the soak checkout to origin/main before each session

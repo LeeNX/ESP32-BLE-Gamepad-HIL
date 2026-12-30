@@ -23,7 +23,12 @@ What a bump means:
 - **Desktop soaks work the board harder at night**: four levels by the hour, from 2,250 inputs in 30 min during the day
   to up to 50,000 around midnight, with every fourth session light as a baseline. Settings and hours in
   [docs/desktop/unattended.md](docs/desktop/unattended.md#how-hard-a-soak-works-the-board). `session.json`,
-  `summary.md` and `soak.py report` name the level. The rig's soaks are unchanged.
+  `summary.md` and `soak.py report` name the level.
+- **The rig's own idle soaks use the harder levels too**, and time every control Linux shows in turn, not button 1 all
+  session: `light` by day, `medium` from 18:00, `peak` from 23:00, `busy` from 03:00, every fourth session light.
+  `SOAK_LEVELS` and `SOAK_LIGHT_EVERY` in `/etc/default/hil-idle-soak` change it, and `tester/idle-soak.sh --level` runs
+  one by hand. On by default: `SOAK_LEVELS=light` keeps the old pace. The Pi's sessions
+  keep their pace, and take the controls in turn as well. An SInput session still uses button 1 and the first axis.
 - **Watch a desktop soak in a browser**: `unattended.py --soak --watch` shares the board with other programs on a Mac,
   which otherwise hides it, and keeps going while you use the computer. How to watch a board, and what looks wrong
   there but isn't: [docs/desktop/running.md](docs/desktop/running.md#watch-a-board-in-a-browser).
