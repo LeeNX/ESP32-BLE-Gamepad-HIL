@@ -9,7 +9,7 @@
 #   ssh <tester> ESP32-BLE-Gamepad-HIL/tester/rig-kill.sh -y     # no prompt (scripts)
 #
 # flock releases on process death regardless (see rig-status.sh's "Rig lock /
-# status" note in README.md); this also folds the killed run into rig-status.json's
+# status" note in docs/ci.md); this also folds the killed run into rig-status.json's
 # `last` so a follow-up `rig-status.sh` reads clean instead of a stale BUSY/DEAD.
 set -euo pipefail
 cd "$(dirname "$0")/.."

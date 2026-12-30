@@ -61,6 +61,12 @@ What a bump means:
   special of a `specials` / `maxfeat` board and checks that SDL shows it as a button of its own; `menu` is pinned as
   the one SDL doesn't show.
 
+### Changed
+
+- **The README starts with what this is and where to go**, for someone with a board on their desk as well as for the rig. How
+  the rig works moved to [docs/how-it-works.md](docs/how-it-works.md), and what the tests check, with Linux, macOS and
+  Windows compared, to [docs/what-it-checks.md](docs/what-it-checks.md).
+
 ### Fixed
 
 - **The Mac agents' soaks reach their level.** launchd ran them as `Background` jobs, whose short waits macOS stretches
