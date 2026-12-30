@@ -20,6 +20,9 @@ What a bump means:
 
 ### Added
 
+- **A demo to watch**: `desktop/demo.py` plays a board on `sinput` and shows it in a browser page: sticks with their
+  paths, buttons, triggers, motion, battery, rumble and light. `--film` saves it as a video. How to run it:
+  [docs/desktop/demo.md](docs/desktop/demo.md). `desktop/gamepad.html` on its own shows any gamepad the browser lists.
 - **SInput tests for a Windows PC** (`-m sinput`): `desktop/sdl3pyprobe.py` is sdl3-sinput-probe's `--json` mode in
   Python, on libsdl.org's `SDL3.dll`, as Smart App Control blocks the probe's own build. Setup in
   [docs/desktop/setup-windows.md](docs/desktop/setup-windows.md#-m-sinput-on-windows).

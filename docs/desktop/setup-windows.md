@@ -72,7 +72,7 @@ only part done:
 | `-m sdl` | ✅ tried: passed, and 1 xfail for an SDL2 DirectInput bug (hats 2-4 read "up" until first moved); with pygame-ce 2.5.8 under Smart App Control ([below](#-m-sdl-on-windows)) |
 | `-m latency` | ✅ tried: 3 passed, over SSH; button press to hidapi read p50 6.4 ms, p99 14.3 ms ([below](#latency)) |
 | Finding the board's HID device by its address | ✅ `hostos.windows.hid_paths`: Windows puts the address in the HID device path (`..._983dae522d9a#...`); pair-assist's HID-device check uses it too (not yet tried) |
-| `-m sinput` | not yet tried: a Python probe with libsdl.org's `SDL3.dll`, which Smart App Control lets load ([below](#-m-sinput-on-windows)) |
+| `-m sinput` | ✅ tried: 40 passed, and the 2 xfails the Mac has too, with an esp32dev; a Python probe on libsdl.org's `SDL3.dll`, as Smart App Control blocks ours ([below](#-m-sinput-on-windows)) |
 | `-m unity` | needs a Windows build of the Unity probe; this is the lane where hats mirror on Windows |
 | Soak sessions | ✅ tried, by hand ([below](#an-ad-hoc-soak)): 10 min, 10 cycles, no input dropped, 2/2 reconnects |
 | Unattended runs | `unattended.py --force` / `--soak` run by hand (start a long one detached: below); shipping is a tar stream through ssh (no rsync on Windows: [unattended.md](unattended.md)); no Task Scheduler setup yet |
@@ -250,6 +250,11 @@ Smart App Control blocks it (2026-12-30): `sdl3probe.exe` and the `SDL3.dll` bui
 with a pop-up on the PC's screen. libsdl.org's own `SDL3.dll` 3.4.22 loads. So on Windows the tests run
 `desktop/sdl3pyprobe.py`, the same probe in Python, on that DLL. On a Mac, with the same SDL and board, it printed the same
 facts as the original, and `-m sinput` passed with it (40 passed, 2 xfailed).
+
+On the PC the first run gave the same: 40 passed, 2 xfailed (2026-12-30, Windows 11 with Smart App Control on, an
+esp32dev). SDL's own SInput driver opened the board in 0.7 s; buttons, sticks, triggers, motion, touchpad and battery
+came in, and rumble, light and player number reached the board. Windows gives SDL the board's model (`HIL-MODEL`) for its
+name, so the tests know the board by the Bluetooth address in its HID path.
 
 Put the DLL in `~\sdl3\current`, where the tests look:
 
