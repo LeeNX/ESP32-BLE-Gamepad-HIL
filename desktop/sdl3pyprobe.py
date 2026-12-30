@@ -257,13 +257,13 @@ def main():
     fact("hidapi", int(not a.no_hidapi))
 
     ev = C.create_string_buffer(128)
-    pad = None
+    pad = ours = None
     end = time.monotonic() + a.wait
     while not pad and time.monotonic() < end and not stop.is_set():
         while sdl.PollEvent(ev):
             kind, which = struct.unpack_from("<I", ev)[0], struct.unpack_from("<I", ev, 16)[0]
             if kind == EV_ADDED and not pad:
-                pad = sdl.OpenGamepad(which)
+                pad, ours = sdl.OpenGamepad(which), which
         time.sleep(0.02)
     n = C.c_int(0)
     ids = sdl.GetJoysticks(C.byref(n))
@@ -307,6 +307,8 @@ def main():
                 kind, _, ts = struct.unpack_from("<IIQ", ev)
                 if kind == EV_QUIT:
                     stop.set()
+                if struct.unpack_from("<I", ev, 16)[0] != ours:
+                    continue  # another gamepad's
                 said = event_fields(sdl, kind, ev, last)
                 if said:
                     # Both clocks now, not once at the start, so their drift can't build up over a long run.

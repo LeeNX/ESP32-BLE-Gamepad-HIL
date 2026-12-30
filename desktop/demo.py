@@ -33,6 +33,7 @@ import webbrowser
 HERE = pathlib.Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "host"))
 import sdl3pyprobe as probe  # noqa: E402 -- desktop/, beside this script
+from hidgamepad import board_addr  # noqa: E402
 from serial.tools import list_ports  # noqa: E402
 
 from hil.serialdev import REPLY_PREFIXES, SerialDev, SerialError  # noqa: E402
@@ -129,7 +130,14 @@ class Show(threading.Thread):
         for a, v in zip(axes, (x, y), strict=True):
             self.tell(f"AXIS {a} {round(max(-1, min(1, v)) * FULL)}")
 
+    def button(self, n, down):
+        if down != self.told.get(n, False):
+            self.dut.ok(f"{'PRESS' if down else 'RELEASE'} {n}")
+            self.told[n] = down
+
     def rest(self):
+        for n in range(1, 7):  # a slow reply can end the buttons' scene with one still down
+            self.button(n, False)
         for a in "xyz":
             self.tell(f"AXIS {a} 0")
         self.tell("AXIS rz 0")
@@ -163,9 +171,7 @@ class Show(threading.Thread):
         n = int(u * 24)
         want = {(4, 2, 1, 3, 5, 6)[n % 6]} if n < 23 else set()
         for b in range(1, 7):
-            if (b in want) != self.told.get(b, False):
-                self.dut.ok(f"{'PRESS' if b in want else 'RELEASE'} {b}")
-                self.told[b] = b in want
+            self.button(b, b in want)
         self.tell(f"HAT 1 {n % 8 + 1 if n < 23 else 0}")
 
     def triggers(self, u):
@@ -241,6 +247,26 @@ class Show(threading.Thread):
         except (SerialError, OSError) as e:
             self.error = e
             over.set()
+        finally:
+            self.leave()
+
+    def leave(self):
+        """Leave the board at rest. Here, not in main(): only one thread may talk to it."""
+        try:
+            self.dut.ok("RESET")
+            self.told.clear()
+            self.rest()
+            self.dut.ok("POWERSTATE 0 0 0 0")
+        except (SerialError, OSError) as e:
+            self.error = self.error or e
+
+
+def is_board(sdl, which, name, addr):
+    """Whether SDL's device is this board: by the name it advertises (macOS), or by the Bluetooth address in the
+    device's path (Windows, which names it by its model). Every SInput board has the same vendor and product."""
+    said = probe.text(sdl.GetJoystickNameForID(which))
+    path = probe.text(sdl.GetJoystickPathForID(which)).lower()
+    return said == name or said.endswith(" " + name) or bool(addr) and addr.replace("-", "") in path
 
 
 def find_board(port):
@@ -296,21 +322,15 @@ def main():
         sdl.SetHint(hint, b"1")
     if not sdl.Init(probe.INIT):
         sys.exit(f"SDL3: {probe.text(sdl.GetError())}")
-    # The board says which gamepad is its own, so another one plugged in isn't taken for it.
-    cfg = dut.config()
-    vid, pid = int(cfg["vid"], 16), int(cfg["pid"], 16)
-    ev, pad = ctypes.create_string_buffer(128), None
+    addr = board_addr(dut)
+    ev, pad, ours = ctypes.create_string_buffer(128), None, None
     end = time.monotonic() + 15
     while not pad and time.monotonic() < end:
         while sdl.PollEvent(ev):
             kind = int.from_bytes(ev[0:4], "little")
             which = int.from_bytes(ev[16:20], "little")
-            ours = (sdl.GetJoystickVendorForID(which), sdl.GetJoystickProductForID(which)) == (
-                vid,
-                pid,
-            )
-            if kind == probe.EV_ADDED and not pad and ours:
-                pad = sdl.OpenGamepad(which)
+            if kind == probe.EV_ADDED and not pad and is_board(sdl, which, name, addr):
+                pad, ours = sdl.OpenGamepad(which), which
         time.sleep(0.02)
     if not pad:
         sys.exit(
@@ -351,6 +371,8 @@ def main():
         while not over.is_set():
             while sdl.PollEvent(ev):
                 kind = int.from_bytes(ev[0:4], "little")
+                if int.from_bytes(ev[16:20], "little") != ours:
+                    continue  # another gamepad's
                 what, f = probe.event_fields(sdl, kind, ev, last) or (None, None)
                 if what == "button":
                     (down.add if f["down"] else down.discard)(f["name"])
@@ -389,23 +411,16 @@ def main():
     finally:
         over.set()
         show.go.set()
-        show.join(3)
+        show.join(20)  # a command it is waiting on can take 12 s to give up
         if browser:
             browser.terminate()
             browser.wait(10)
             shutil.rmtree(profile, ignore_errors=True)
-        try:
-            sdl.RumbleGamepad(pad, 0, 0, 0)
-            dut.ok("RESET")
-            show.told.clear()
-            show.rest()
-            dut.ok("POWERSTATE 0 0 0 0")
-        except SerialError as e:
-            show.error = show.error or e
+        sdl.RumbleGamepad(pad, 0, 0, 0)
         sdl.CloseGamepad(pad)
         sdl.Quit()
-        if show.error:
-            print(f"The board stopped answering: {show.error}")
+    if show.error:
+        sys.exit(f"The board stopped answering: {show.error}")
 
 
 if __name__ == "__main__":
