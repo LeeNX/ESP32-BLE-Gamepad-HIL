@@ -71,6 +71,8 @@ Numbered v0.26.0 for the end of 2026: there is no v0.19 to v0.25.
 
 ### Fixed
 
+- **The hand-run `pytest` command works as written** in REPRODUCE.md, the docs and `tester/bootstrap.sh`: it needs
+  `--port=<port>`. After a space, pytest took `/dev/...` for a test path and refused every option.
 - **The Mac agents' soaks reach their level.** launchd ran them as `Background` jobs, whose short waits macOS stretches
   by about 100 ms, so `peak` sent about 9,000 inputs in 30 min, no more than `busy`. `install-agent.sh` now makes them
   `Interactive`; run it again on each board to change an installed agent.
