@@ -33,7 +33,7 @@ cp hil_config.toml hil_config.local.toml
 
 # 3. flash a bundle and run the suite
 .venv/bin/python tester/flash.py ../firmware-bundles/esp32dev-default-<libsha8>/ --port <port>
-.venv/bin/pytest --board esp32dev --profile default --no-flash --port <port>
+.venv/bin/pytest --board esp32dev --profile default --no-flash --port=<port>
 ```
 
 `tester/test.sh <bundle-dir> --bench` does flash + suite + the latency benchmark

@@ -18,6 +18,8 @@ What a bump means:
 
 ## [Unreleased]
 
+Numbered v0.26.0 for the end of 2026: there is no v0.19 to v0.25.
+
 ### Added
 
 - **A demo to watch**: `desktop/demo.py` plays a board on `sinput` and shows it in a browser page: sticks with their
@@ -61,8 +63,16 @@ What a bump means:
   special of a `specials` / `maxfeat` board and checks that SDL shows it as a button of its own; `menu` is pinned as
   the one SDL doesn't show.
 
+### Changed
+
+- **The README starts with what this is and where to go**, for someone with a board on their desk as well as for the rig. How
+  the rig works moved to [docs/how-it-works.md](docs/how-it-works.md), and what the tests check, with Linux, macOS and
+  Windows compared, to [docs/what-it-checks.md](docs/what-it-checks.md).
+
 ### Fixed
 
+- **The hand-run `pytest` command works as written** in REPRODUCE.md, the docs and `tester/bootstrap.sh`: it needs
+  `--port=<port>`. After a space, pytest took `/dev/...` for a test path and refused every option.
 - **The Mac agents' soaks reach their level.** launchd ran them as `Background` jobs, whose short waits macOS stretches
   by about 100 ms, so `peak` sent about 9,000 inputs in 30 min, no more than `busy`. `install-agent.sh` now makes them
   `Interactive`; run it again on each board to change an installed agent.
