@@ -20,10 +20,25 @@ What a bump means:
 
 ## [0.26.0] — 2026-12-31
 
-**Goodbye 2026, hello 2027!** This is the year's last release, and it's numbered for the occasion: v0.26.0 for the end
-of 2026, so there is no v0.19 to v0.25. The project began in August as a Linux-only test rig. It now also tests boards
-from a Mac or a Windows PC, and this release adds a demo you can watch in a browser. Thank you to everyone who tried
-it, reported a problem or works on the libraries it builds on. Here's to awesome things in 2027. Happy New Year!
+**Goodbye 2026, hello 2027!** This project began in August with a simple question: when a gamepad says it pressed a
+button, did the computer really see it? Answering that took a Linux box, a few ESP32 boards and a lot of patience.
+Four months later the same question is asked of Linux, macOS and Windows, by day and all through the night. On the
+second-last night of the year the boards sent about 569,000 inputs, and every one arrived.
+
+The year's best lesson is that a test rig teaches you as much about your assumptions as about your hardware. More than
+once the "broken" board was fine, and the fault was in the test, the computer or the radio between them. Only this
+morning, a board that had seemed dead for hours turned out to be hearing every command; it just couldn't answer. So
+the habit to take into the new year is a small one: when something goes quiet, look closer before calling it broken,
+and when something works, keep checking that it still does.
+
+Thank you to everyone who tried this, reported a problem, or works on the libraries it is built on. Much of what is
+good here stands on work that people chose to share, and sharing this rig is our way of passing it on. If you have a
+board on your desk and wonder whether it does what it says, 2027 is a fine year to find out. May your links stay up,
+your latency stay low, and your bugs be the kind that can be reproduced. Here's to awesome things in 2027. Happy New
+Year!
+
+This is the year's last release, and it's numbered for the occasion: v0.26.0 for the end of 2026, so there is no v0.19
+to v0.25.
 
 ### Added
 
