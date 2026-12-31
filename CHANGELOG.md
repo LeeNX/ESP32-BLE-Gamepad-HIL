@@ -25,12 +25,13 @@ says it pressed a button, did the computer really see it? Answering that took a 
 lot of patience. Four months later the same question is asked of Linux, macOS and Windows, by day and all through the
 night. On the second-last night of the year the boards sent about 569,000 inputs, and every one arrived.
 
-**A personal note.** I started this project to find the limits of Bluetooth LE for my antBot and eduBot projects:
-could it be an inexpensive alternative to the costly RC gear most competitors use? The rig was meant to be small.
-Instead, the bots have had almost no development time next to it. I think I've simply had too much fun learning about
-hardware, firmware, software, and all the layers between them that are meant to be transparent, and wireless. I'll be
-returning to the bots soon, and thanks to this detour I'll know far better what the link between my hands and theirs
-can do.
+**A personal note.** I started this project to find the limits of Bluetooth LE for two robot projects:
+[Chappie](https://gitlab.com/leet/chappie-da-antbot-battler), my antBot battler, and
+[eduBot](https://gitlab.com/leet/edubot/-/tree/main/docs), a robotics course for students aged 10 to 15. Could it be
+an inexpensive alternative to the costly RC gear most competitors use? The rig was meant to be small. Instead, the
+bots have had almost no development time next to it. I think I've simply had too much fun learning about hardware,
+firmware, software, and all the layers between them that are meant to be transparent, and wireless. I'll be returning
+to the bots soon, and thanks to this detour I'll know far better what the link between my hands and theirs can do.
 
 The year's best lesson is that a test rig teaches you as much about your assumptions as about your hardware. More than
 once the "broken" board was fine, and the fault was in the test, the computer or the radio between them. Only this
