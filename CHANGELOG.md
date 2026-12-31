@@ -20,7 +20,33 @@ What a bump means:
 
 ## [0.26.0] — 2026-12-31
 
-Numbered v0.26.0 for the end of 2026: there is no v0.19 to v0.25.
+**Goodbye 2026, hello 2027!** This project began in August, and it soon came down to a simple question: when a gamepad
+says it pressed a button, did the computer really see it? Answering that took a Linux box, a few ESP32 boards and a
+lot of patience. Four months later the same question is asked of Linux, macOS and Windows, by day and all through the
+night. On the second-last night of the year the boards sent about 569,000 inputs, and every one arrived.
+
+**A personal note.** I started this project to find the limits of Bluetooth LE for two robot projects:
+[Chappie](https://gitlab.com/leet/chappie-da-antbot-battler), my antBot battler, and
+[eduBot](https://gitlab.com/leet/edubot/-/tree/main/docs), a robotics course for students aged 10 to 15. Could it be
+an inexpensive alternative to the costly RC gear most competitors use? The rig was meant to be small. Instead, the
+bots have had almost no development time next to it. I think I've simply had too much fun learning about hardware,
+firmware, software, and all the layers between them that are meant to be transparent, and wireless. I'll be returning
+to the bots soon, and thanks to this detour I'll know far better what the link between my hands and theirs can do.
+
+The year's best lesson is that a test rig teaches you as much about your assumptions as about your hardware. More than
+once the "broken" board was fine, and the fault was in the test, the computer or the radio between them. Only this
+morning, a board that had seemed dead for hours turned out to be hearing every command; it just couldn't answer. So
+the habit to take into the new year is a small one: when something goes quiet, look closer before calling it broken,
+and when something works, keep checking that it still does.
+
+Thank you to everyone who tried this, reported a problem, or works on the libraries it is built on. Much of what is
+good here stands on work that people chose to share, and sharing this rig is my way of passing it on. If you have a
+board on your desk and wonder whether it does what it says, 2027 is a fine year to find out. May your links stay up,
+your latency stay low, and your bugs be the kind that can be reproduced. Here's to awesome things in 2027. Happy New
+Year!
+
+This is the year's last release, and it's numbered for the occasion: v0.26.0 for the end of 2026, so there is no v0.19
+to v0.25.
 
 ### Added
 
@@ -105,9 +131,12 @@ Numbered v0.26.0 for the end of 2026: there is no v0.19 to v0.25.
 
 ### Known issues
 
-- **A C3's USB console can stop answering** on the desktop builds, until the board is unplugged and plugged back in. Seen
-  twice on one Mac, on 2026-12-30 and in a soak on 2026-12-31. The second time its Bluetooth link stayed up. The cause
-  isn't known yet. The rig's builds use the UART console, where it hasn't been seen.
+- **A C3's USB console can stop answering** on the desktop builds, until the board is unplugged and plugged back in.
+  Seen on one Mac, on 2026-12-30 and 2026-12-31. The second time the board itself was still working: its Bluetooth
+  link was up and it acted on commands, but its replies were stuck. The cause is in the USB console driver of the
+  ESP32 Arduino core (3.3.12 here), which can miss the signal to send its next reply. A later core [changes that
+  code](https://github.com/espressif/arduino-esp32/pull/13048); a workaround in this firmware is planned. The rig's
+  builds use the UART console, which doesn't go through that driver.
 
 ## [0.18.0] — 2026-12-27
 
