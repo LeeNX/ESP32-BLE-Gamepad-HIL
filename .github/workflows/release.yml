@@ -184,13 +184,14 @@ jobs:
 
       # The release's own CHANGELOG section (## [X.Y.Z] up to the next ## [) opens the notes. Relative links are
       # pointed at the tag's tree, since the release page isn't the repo root.
+      # Wrapped lines are joined: the release page shows each newline as a line break.
       - name: Assemble changelog notes
         id: changelog
         run: |
           mkdir -p dist
           awk -v v="${TAG#v}" 'index($0, "## [" v "]") == 1 { f = 1; next } /^## \[/ { if (f) exit } f' CHANGELOG.md \
             | sed -E "s#\]\((\./)?([^)\#:][^):]*)\)#](https://github.com/${{ github.repository }}/blob/$TAG/\2)#g" \
-            > dist/changelog-body.md
+            | python3 scripts/unwrap-md.py > dist/changelog-body.md
           if grep -q '[^[:space:]]' dist/changelog-body.md; then
             { echo "## Changelog"; cat dist/changelog-body.md; echo; } > dist/changelog-notes.md
             echo "has_changelog=true" >> "$GITHUB_OUTPUT"

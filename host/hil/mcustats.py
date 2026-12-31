@@ -51,6 +51,7 @@ FIELDS = (
     "live",  # those peers NimBLE still has a link for: below peers = stale entries
     "adv_refresh",  # advertising-data resends the board made since boot (hil_runner advRefresh())
     "adv_refresh_err",  # those resends the stack refused
+    "usb_nudge",  # times the board got its stuck USB console going since boot; empty with a UART console
 )
 
 _INT_KEYS = {
@@ -74,6 +75,7 @@ _INT_KEYS = {
     "live",
     "adv_refresh",
     "adv_refresh_err",
+    "usb_nudge",
 }
 _FLOAT_KEYS = {"temp", "cpu0", "cpu1", "bt"}
 
@@ -168,6 +170,7 @@ def row_from_stats(stats, board, profile, phase, test=""):
         "live": stats.get("live"),
         "adv_refresh": stats.get("adv_refresh"),
         "adv_refresh_err": stats.get("adv_refresh_err"),
+        "usb_nudge": stats.get("usb_nudge"),
     }
 
 

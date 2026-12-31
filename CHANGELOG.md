@@ -18,6 +18,15 @@ What a bump means:
 
 ## [Unreleased]
 
+### Fixed
+
+- **A C3's or S3's USB console no longer stays silent** on the desktop builds (v0.26.0's known issue). When replies get
+  stuck in the USB driver, the board now gets them going itself within about 0.3 s. `STATS?` gains `usb_nudge=` on those
+  builds, the times it had to since boot, and a soak's `soak.csv` and `summary.md` have it too. The rig's builds use the
+  UART console and don't change.
+- **The release notes no longer break off mid-sentence**: GitHub shows every newline as a line break, so the changelog's
+  wrapped lines are now joined (`scripts/unwrap-md.py`). Done by hand for v0.26.0.
+
 ## [0.26.0] — 2026-12-31
 
 **Goodbye 2026, hello 2027!** This project began in August, and it soon came down to a simple question: when a gamepad

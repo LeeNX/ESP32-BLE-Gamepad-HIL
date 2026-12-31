@@ -26,6 +26,11 @@
 #include <esp_mac.h>
 #include <new>
 #include <soc/soc_caps.h>
+// The console is the chip's own USB Serial/JTAG port (desktop builds, builder/build.sh --desktop), not UART0.
+#if SOC_USB_SERIAL_JTAG_SUPPORTED && ARDUINO_USB_MODE && ARDUINO_USB_CDC_ON_BOOT
+#define HIL_USB_CONSOLE 1
+#include <hal/usb_serial_jtag_ll.h>
+#endif
 #include "hil_profile.h"
 #include "hil_slots.h"
 #include "hil_stats.h"
@@ -509,15 +514,46 @@ static void linkWatchStart()
     }
 }
 
+#if HIL_USB_CONSOLE
+// Times since boot usbConsoleNudge() got a stuck console going: STATS? usb_nudge=.
+static uint32_t usbNudges = 0;
+static int usbTxRoom = 0;  // the console's transmit buffer when empty, bytes (setup())
+
+// A C3's console went silent on the Mac (2026-12-30 and 31) until replugged: commands still arrived, the replies
+// stayed in the core's buffer. arduino-esp32 3.3.12's driver (HWCDC.cpp) moves that buffer on only from the "endpoint
+// empty" interrupt, and that one had been lost: read over JTAG, the endpoint was free, the interrupt enabled and none
+// pending. Nothing raises it again, as writing only enables it. Sending an (empty) packet does, so this sends one when
+// output waits, the endpoint is free and nothing has moved for HIL_USB_NUDGE_MS. A host that has stopped reading
+// doesn't look like that: its unread packet keeps the endpoint busy.
+static const uint32_t HIL_USB_NUDGE_MS = 250;
+static void usbConsoleNudge()
+{
+    static int lastRoom = -1;
+    static uint32_t since = 0;
+    int room = Serial.availableForWrite();
+    uint32_t now = millis();
+    if (room >= usbTxRoom || room != lastRoom || !usb_serial_jtag_ll_txfifo_writable() || !Serial.isPlugged())
+    {
+        lastRoom = room;
+        since = now;
+        return;
+    }
+    if (now - since < HIL_USB_NUDGE_MS) return;
+    since = now;
+    usb_serial_jtag_ll_txfifo_flush();
+    usbNudges++;
+}
+#endif
+
 // STATS <shared fields> conn=<0|1> stack_loop=<b> stack_ble=<b|na> reports=<n> rssi=<dBm|na> links=<n>
 //       link_ms=<ms|na> disc=<0xNN|hsN|na> adv_rescue=<n> adv=<0|1> peers=<n> live=<n>
-//       adv_refresh=<n> adv_refresh_err=<n> took_us=<us>
+//       adv_refresh=<n> adv_refresh_err=<n> [usb_nudge=<n>] took_us=<us>
 // The loop task polls serial without sleeping, so its core reads ~100% busy whatever BLE is doing: bt= is the number
 // that tracks BLE load. Takes ~5 ms on the MCU (it walks the task list), so the host samples between tests.
 static void printStats()
 {
     int64_t t0 = esp_timer_get_time();
-    char buf[448];
+    char buf[480];
     int n = snprintf(buf, sizeof buf, "STATS ");
     n += hil_stats_body(&statsState, buf + n, sizeof buf - n, HIL_BT_TASKS);
     TaskHandle_t ble = xTaskGetHandle("nimble_host");
@@ -566,6 +602,9 @@ static void printStats()
     if (n < (int)sizeof buf)
         n += snprintf(buf + n, sizeof buf - n, " adv_refresh=%lu adv_refresh_err=%lu", (unsigned long)advRefreshes,
                       (unsigned long)advRefreshErrs);
+#if HIL_USB_CONSOLE
+    if (n < (int)sizeof buf) n += snprintf(buf + n, sizeof buf - n, " usb_nudge=%lu", (unsigned long)usbNudges);
+#endif
     if (n < (int)sizeof buf)
         snprintf(buf + n, sizeof buf - n, " took_us=%lu", (unsigned long)(esp_timer_get_time() - t0));
     Serial.println(buf);
@@ -1783,6 +1822,9 @@ static void handle(const String &cmd)
 void setup()
 {
     Serial.begin(115200);
+#if HIL_USB_CONSOLE
+    usbTxRoom = Serial.availableForWrite();
+#endif
     line.reserve(64);
     ledLoad();
     ledSetup();
@@ -1829,4 +1871,7 @@ void loop()
     advRescue();
     advRefresh();
     banCheck();
+#if HIL_USB_CONSOLE
+    usbConsoleNudge();
+#endif
 }

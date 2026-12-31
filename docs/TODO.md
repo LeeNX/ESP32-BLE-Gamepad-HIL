@@ -14,7 +14,6 @@ change it freely. The details are below, by topic, in the same order; finished i
 | Item | Effort | Interest | Status | Details |
 |---|---|---|---|---|
 | Quick x64-only rig runs | Easy | High | started | [Infrastructure](#reporting--infrastructure) |
-| Free a C3's USB console when its replies get stuck | Easy | High | - | [Infrastructure](#reporting--infrastructure) |
 | Temperature / humidity sensor in the rig box | Easy | High | needs a sensor | [Hardware](#rig-hardware) |
 | TX power level test | Easy | Medium | - | [Features](#feature-coverage-gaps) |
 | Simulation controls on the BlueZ host | Easy | Medium | - | [Features](#feature-coverage-gaps) |
@@ -130,14 +129,6 @@ and the SInput lanes cover the SInput-only features. What's left:
   (a `hil-x64-*` branch prefix or a PR label) for host-side changes; "firmware
   unchanged (cache hit)" in the plan summary; re-queue `main`'s run when a
   branch push cancels it.
-- [ ] **Free a C3's USB console when its replies get stuck.** On the desktop builds the console can stop answering
-  until the board is replugged (2026-12-30 and 31, one Mac). Commands still arrive; the replies wait for an "endpoint
-  empty" interrupt that arduino-esp32 3.3.12's `HWCDC` driver missed. Read over JTAG while stuck: the endpoint was free,
-  the interrupt enabled and none pending. Setting `wr_done` once freed it, without a restart. To do: in `loop()` on
-  USB-console builds, call `usb_serial_jtag_ll_txfifo_flush()` when queued output hasn't moved for about 500 ms. Try
-  the newer core separately: [its change](https://github.com/espressif/arduino-esp32/pull/13048) (3.3.13) should cover
-  this, but [an open report](https://github.com/espressif/arduino-esp32/issues/13141) says it costs about 20% CPU while
-  the port is open.
 - [ ] **NimBLE-Arduino: pinned to `~2.6.0`, and `getPeerInfo()` still broken in 2.6.1.**
   `firmware/platformio.ini` pins `h2zero/NimBLE-Arduino@~2.6.0` (since
   2026-12-17; before that it was unpinned and took 2.6.0 unchosen), which
@@ -170,8 +161,12 @@ and the SInput lanes cover the SInput-only features. What's left:
   ESP32-BLE-Gamepad#362 again, and why pytest's own kept-bond reconnect passes
   there. Only then raise `CONNECT_RETRIES`.
   *Seen 2026-12-24 to 30, in the Pi's soaks:* the esp32c3 gets the Pi at about -90 dBm, the esp32dev at -51 and the
-  esp32s3 at -57. Failed reconnects: 6 of 181 on the C3, 4 of 394 on the other two. Move the C3 or the Pi first. That
-  isn't all of it: about half of all reconnects there need a retry, whatever the signal, and next to none on mimir.
+  esp32s3 at -57. Failed reconnects: 6 of 181 on the C3, 4 of 394 on the other two. About half of all
+  reconnects there needed a retry, whatever the signal, and next to none on mimir.
+  *Since 2026-12-30*, with the Pi's Wi-Fi off and the C3 moved: 2 of 73 soak reconnects needed a retry, and three arm64
+  stages of the full validation passed 18 of 18 without one. Both changed at once, so which one helped isn't known, and
+  the Wi-Fi setting is lost when the Pi restarts. The C3 is still about 40 dB weaker at the Pi than the other two
+  (-71 dBm on 2026-12-31); its heatsink is the next suspect.
 - [ ] **Bench trend history.** `--bench` numbers are only ever compared to the
   checked-in `docs/bench/` snapshot. A small time series (per board / profile,
   p50 / p99 / clean-rate) would catch slow drift, not just step regressions.
@@ -542,9 +537,17 @@ a few minutes of a CI run asking for it.
   `advRefresh()` sends the advertising data again every 5 s, for a controller that
   lost it (#205). Since the Mac's boards got all three (2026-12-27), 14 suite runs
   passed `test_gatt` 10 of 10. `STATS?` `adv_rescue=`, `adv=`, `live=` and
-  `adv_refresh_err=` say what happened if it comes back. Not explained: the C3's USB
-  console that stopped reading once (2026-12-16, only unplugging helped);
-  `host/hil/serialdev.py` gives up on such a port after 5 s.
+  `adv_refresh_err=` say what happened if it comes back. The C3's USB
+  console that stopped (2026-12-16) may have been the lost interrupt below; `host/hil/serialdev.py` gives up on such a
+  port after 5 s.
+- [x] **Free a C3's USB console when its replies get stuck.** Seen on the Mac on 2026-12-30 and 31: commands arrived, the
+  replies stayed in arduino-esp32 3.3.12's USB driver (`HWCDC`), which had lost its "endpoint empty" interrupt.
+  `usbConsoleNudge()` sends an empty packet when output waits, the endpoint is free and nothing moves for 250 ms;
+  `STATS?` `usb_nudge=` counts it, and a soak's summary names it. Throwing that interrupt away over JTAG silences the old
+  firmware at once. What loses it in normal use isn't known. A later core
+  ([its change](https://github.com/espressif/arduino-esp32/pull/13048), 3.3.13) should cover it too, but
+  [an open report](https://github.com/espressif/arduino-esp32/issues/13141) says it costs about 20% CPU while the port is
+  open, so try that apart from other changes.
 - [x] **No grab-back race.** `flock` doesn't queue waiters fairly, so a soak that
   released the lock could take it straight back. Done: each waiter writes its own
   `pending.<id>` and `yield-request.<id>` and removes them once it has the lock or
