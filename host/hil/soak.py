@@ -117,6 +117,7 @@ FIELDS = (
     "live",  # those peers that still have a link: below peers = stale entries
     "adv_refresh",  # advertising-data resends since boot (blank: older firmware)
     "adv_refresh_err",  # those resends the board's stack refused
+    "usb_nudge",  # times since boot the board got its stuck USB console going (blank: UART console, older firmware)
     # The live connection's parameters (`PEERINFO?`), sampled with STATS?: the connection this cycle's latency is
     # measured on. A host can hand a board a long peripheral latency, which some controllers (the classic ESP32's)
     # wait out even with a report queued, so one connection's input lags for its whole life.
@@ -485,13 +486,13 @@ def _med(vals):
     return vals[mid] if len(vals) % 2 else (vals[mid - 1] + vals[mid]) / 2
 
 
-def _rescues(meta, rows):
-    """adv_rescue's rise over a session: baseline sample, the rows, the final sample (each where present), summed over
-    the steps the board didn't restart in, by restarts()' test (uptime grew by the wall time between the samples, 5 s
-    of slack): its counter starts again at 0 on a restart. A step without both wall times can't show that it didn't,
-    so it isn't counted. 0 for firmware without the counter."""
+def _rise(meta, rows, key):
+    """The rise of the board's `key` counter (adv_rescue, usb_nudge) over a session: baseline sample, the rows, the
+    final sample (each where present), summed over the steps the board didn't restart in, by restarts()' test (uptime
+    grew by the wall time between the samples, 5 s of slack): its counter starts again at 0 on a restart. A step
+    without both wall times can't show that it didn't, so it isn't counted. 0 for firmware without the counter."""
     pts = [
-        (_num(p.get(up)), _num(p.get(wall)), _num(p.get("adv_rescue")))
+        (_num(p.get(up)), _num(p.get(wall)), _num(p.get(key)))
         for p, up, wall in [
             (meta.get("baseline") or {}, "up", "wall"),
             *((r, "up_ms", "up_wall") for r in rows),
@@ -679,11 +680,17 @@ def summary(session_dir):
     # Bounded by the samples before cycle 1 and after the last cycle (session.json), so a rescue during the last
     # cycle's reconnect counts too. Summed over the steps where the board didn't restart (uptime went up), so a
     # restart loses only the step it falls in.
-    n = _rescues(meta, rows)
+    n = _rise(meta, rows, "adv_rescue")
     if n:
         lines.append(
             f"- **Advertising the board restarted by itself (adv_rescue):** {n} "
             "(each one a board that would have gone dark until a reset)"
+        )
+    n = _rise(meta, rows, "usb_nudge")
+    if n:
+        lines.append(
+            f"- **Stuck USB console the board got going by itself (usb_nudge):** {n} "
+            "(each one a console that would have stayed silent until replugged)"
         )
     # One sample per cycle, after that cycle's reconnect was asked for in the cycle before: so with a reconnect every
     # cycle, each sample's reason is one disconnect. 0x13 is the host closing the link (the soak's own disconnect).
