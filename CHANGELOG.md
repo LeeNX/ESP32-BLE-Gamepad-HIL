@@ -20,10 +20,17 @@ What a bump means:
 
 ## [0.26.0] — 2026-12-31
 
-**Goodbye 2026, hello 2027!** This project began in August with a simple question: when a gamepad says it pressed a
-button, did the computer really see it? Answering that took a Linux box, a few ESP32 boards and a lot of patience.
-Four months later the same question is asked of Linux, macOS and Windows, by day and all through the night. On the
-second-last night of the year the boards sent about 569,000 inputs, and every one arrived.
+**Goodbye 2026, hello 2027!** This project began in August, and it soon came down to a simple question: when a gamepad
+says it pressed a button, did the computer really see it? Answering that took a Linux box, a few ESP32 boards and a
+lot of patience. Four months later the same question is asked of Linux, macOS and Windows, by day and all through the
+night. On the second-last night of the year the boards sent about 569,000 inputs, and every one arrived.
+
+**A personal note.** I started this project to find the limits of Bluetooth LE for my antBot and eduBot projects:
+could it be an inexpensive alternative to the costly RC gear most competitors use? The rig was meant to be small.
+Instead, the bots have had almost no development time next to it. I think I've simply had too much fun learning about
+hardware, firmware, software, and all the layers between them that are meant to be transparent, and wireless. I'll be
+returning to the bots soon, and thanks to this detour I'll know far better what the link between my hands and theirs
+can do.
 
 The year's best lesson is that a test rig teaches you as much about your assumptions as about your hardware. More than
 once the "broken" board was fine, and the fault was in the test, the computer or the radio between them. Only this
@@ -32,7 +39,7 @@ the habit to take into the new year is a small one: when something goes quiet, l
 and when something works, keep checking that it still does.
 
 Thank you to everyone who tried this, reported a problem, or works on the libraries it is built on. Much of what is
-good here stands on work that people chose to share, and sharing this rig is our way of passing it on. If you have a
+good here stands on work that people chose to share, and sharing this rig is my way of passing it on. If you have a
 board on your desk and wonder whether it does what it says, 2027 is a fine year to find out. May your links stay up,
 your latency stay low, and your bugs be the kind that can be reproduced. Here's to awesome things in 2027. Happy New
 Year!
