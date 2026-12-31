@@ -18,6 +18,8 @@ What a bump means:
 
 ## [Unreleased]
 
+## [0.26.0] — 2026-12-31
+
 Numbered v0.26.0 for the end of 2026: there is no v0.19 to v0.25.
 
 ### Added
@@ -100,6 +102,12 @@ Numbered v0.26.0 for the end of 2026: there is no v0.19 to v0.25.
 - **A Windows host's line in "Desktop runs" gives its OS and SDL** (`host/hil/desktopruns.py`), as a Mac's does. The
   report looked for the run's details under its whole Windows path, so it found none. v0.18.0's notes had both
   corrected by hand.
+
+### Known issues
+
+- **A C3's USB console can stop answering** on the desktop builds, until the board is unplugged and plugged back in. Seen
+  twice on one Mac, on 2026-12-30 and in a soak on 2026-12-31. The second time its Bluetooth link stayed up. The cause
+  isn't known yet. The rig's builds use the UART console, where it hasn't been seen.
 
 ## [0.18.0] — 2026-12-27
 
@@ -2003,7 +2011,8 @@ descriptor + latency suite, and the Tailscale-based CI. Plus:
   `HIL_RIG_ENABLED=true` is set — so a fork with no tester wired gets a clean
   skipped run, not a failure on the missing Tailscale secret.
 
-[Unreleased]: https://github.com/LeeNX/ESP32-BLE-Gamepad-HIL/compare/v0.18.0...HEAD
+[Unreleased]: https://github.com/LeeNX/ESP32-BLE-Gamepad-HIL/compare/v0.26.0...HEAD
+[0.26.0]: https://github.com/LeeNX/ESP32-BLE-Gamepad-HIL/releases/tag/v0.26.0
 [0.18.0]: https://github.com/LeeNX/ESP32-BLE-Gamepad-HIL/releases/tag/v0.18.0
 [0.17.0]: https://github.com/LeeNX/ESP32-BLE-Gamepad-HIL/releases/tag/v0.17.0
 [0.16.0]: https://github.com/LeeNX/ESP32-BLE-Gamepad-HIL/releases/tag/v0.16.0
