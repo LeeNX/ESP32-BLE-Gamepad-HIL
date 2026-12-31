@@ -20,7 +20,10 @@ What a bump means:
 
 ## [0.26.0] — 2026-12-31
 
-Numbered v0.26.0 for the end of 2026: there is no v0.19 to v0.25.
+**Goodbye 2026, hello 2027!** This is the year's last release, and it's numbered for the occasion: v0.26.0 for the end
+of 2026, so there is no v0.19 to v0.25. The project began in August as a Linux-only test rig. It now also tests boards
+from a Mac or a Windows PC, and this release adds a demo you can watch in a browser. Thank you to everyone who tried
+it, reported a problem or works on the libraries it builds on. Here's to awesome things in 2027. Happy New Year!
 
 ### Added
 
@@ -105,9 +108,12 @@ Numbered v0.26.0 for the end of 2026: there is no v0.19 to v0.25.
 
 ### Known issues
 
-- **A C3's USB console can stop answering** on the desktop builds, until the board is unplugged and plugged back in. Seen
-  twice on one Mac, on 2026-12-30 and in a soak on 2026-12-31. The second time its Bluetooth link stayed up. The cause
-  isn't known yet. The rig's builds use the UART console, where it hasn't been seen.
+- **A C3's USB console can stop answering** on the desktop builds, until the board is unplugged and plugged back in.
+  Seen on one Mac, on 2026-12-30 and 2026-12-31. The second time the board itself was still working: its Bluetooth
+  link was up and it acted on commands, but its replies were stuck. The cause is in the USB console driver of the
+  ESP32 Arduino core (3.3.12 here), which can miss the signal to send its next reply. A later core [changes that
+  code](https://github.com/espressif/arduino-esp32/pull/13048); a workaround in this firmware is planned. The rig's
+  builds use the UART console, which doesn't go through that driver.
 
 ## [0.18.0] — 2026-12-27
 

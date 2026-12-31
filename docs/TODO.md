@@ -14,6 +14,7 @@ change it freely. The details are below, by topic, in the same order; finished i
 | Item | Effort | Interest | Status | Details |
 |---|---|---|---|---|
 | Quick x64-only rig runs | Easy | High | started | [Infrastructure](#reporting--infrastructure) |
+| Free a C3's USB console when its replies get stuck | Easy | High | - | [Infrastructure](#reporting--infrastructure) |
 | Temperature / humidity sensor in the rig box | Easy | High | needs a sensor | [Hardware](#rig-hardware) |
 | TX power level test | Easy | Medium | - | [Features](#feature-coverage-gaps) |
 | Simulation controls on the BlueZ host | Easy | Medium | - | [Features](#feature-coverage-gaps) |
@@ -129,6 +130,14 @@ and the SInput lanes cover the SInput-only features. What's left:
   (a `hil-x64-*` branch prefix or a PR label) for host-side changes; "firmware
   unchanged (cache hit)" in the plan summary; re-queue `main`'s run when a
   branch push cancels it.
+- [ ] **Free a C3's USB console when its replies get stuck.** On the desktop builds the console can stop answering
+  until the board is replugged (2026-12-30 and 31, one Mac). Commands still arrive; the replies wait for an "endpoint
+  empty" interrupt that arduino-esp32 3.3.12's `HWCDC` driver missed. Read over JTAG while stuck: the endpoint was free,
+  the interrupt enabled and none pending. Setting `wr_done` once freed it, without a restart. To do: in `loop()` on
+  USB-console builds, call `usb_serial_jtag_ll_txfifo_flush()` when queued output hasn't moved for about 500 ms. Try
+  the newer core separately: [its change](https://github.com/espressif/arduino-esp32/pull/13048) (3.3.13) should cover
+  this, but [an open report](https://github.com/espressif/arduino-esp32/issues/13141) says it costs about 20% CPU while
+  the port is open.
 - [ ] **NimBLE-Arduino: pinned to `~2.6.0`, and `getPeerInfo()` still broken in 2.6.1.**
   `firmware/platformio.ini` pins `h2zero/NimBLE-Arduino@~2.6.0` (since
   2026-12-17; before that it was unpinned and took 2.6.0 unchosen), which
